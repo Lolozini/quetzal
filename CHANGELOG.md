@@ -7,6 +7,46 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Security
+
+- **A server's email channel on the panel's mail server writes only to the
+  server's own people, from the panel's address.** A channel that names no SMTP
+  server of its own sends through the panel's, from the operator's domain and
+  signed as theirs; the server's owner, or a subuser allowed its settings, could
+  set any sender and any recipients, and press Test without end. Such a channel
+  now writes only to the addresses of the server's owner and subusers (an
+  address of no member is refused when the channel is saved, and left out when
+  it sends), always from the panel's address; a stored sender is ignored. A
+  channel with an SMTP server of its own is unchanged. Only a superadministrator
+  picks the sender of a global channel on the panel's server, and channel tests
+  are limited to 20 an hour per account.
+- **One Quetzal instance per cluster, and the chart and the setup manifest say
+  so.** Every instance names its namespaces `quetzal-srv-*` and `quetzal-db-*`,
+  and its admission policy tells its own apart by that prefix only: a second
+  instance on a cluster, or two panels registering the same cluster with the
+  setup manifest (which then share its account), could bind their role into the
+  other's namespaces, relabel them or delete them. The chart now refuses to
+  install where another release of it runs, or on a cluster another panel
+  registered; the setup manifest records the instance it was made for in an
+  immutable ConfigMap, `quetzal-system/quetzal-instance`, on which another
+  panel's manifest fails. Nothing changes for a single instance.
+- **Storage counts against quotas.** Quotas bounded an account's servers, memory
+  and CPU, never their volumes: any account allowed a server could ask for a 50Ti
+  one, provisioned as asked. Without the servers admin permission, a server's
+  volume is now at most the chart's new `maxVolumeSize` (100Gi by default), and
+  an account has a storage quota beside its others (`maxStorageMB`, in GiB in the
+  admin page): unbounded by default, like memory and CPU, and for every account
+  that existed before. On local-path and other provisioners that do not enforce
+  a volume's size, a server can still write past it: `docs/INSTALL.md` says what
+  to use instead when tenants are not trusted.
+- **A server's node ports follow its port list in one step.** A change of a
+  server's ports gave back the node ports of the list it had read, then drew the
+  new ones, then saved the list: a refused change had already freed the old
+  ones, and changes sent together left node ports held that nothing freed, until
+  the shared pool was empty. Both now happen in one transaction. Without the
+  servers admin permission, a server's port list holds at most 32 port numbers
+  (TCP and UDP on one number count once), or no more than the list it replaces.
+
 ## [0.21.2] - 2026-12-11
 
 A security release: the fixes from a review of the whole code base, and Go 1.27.5
