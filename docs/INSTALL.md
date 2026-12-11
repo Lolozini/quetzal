@@ -84,6 +84,14 @@ The panel itself can still run there: give the chart a matching toleration
 
 ## Install with Helm
 
+Quetzal runs **one instance per cluster**. Every instance names the namespaces
+of its servers and database hosts `quetzal-srv-*` and `quetzal-db-*`, and tells
+its own apart by that prefix: a second instance on the same cluster could reach
+the first one's servers. The chart refuses to install where another release of
+it already runs, or on a cluster another panel registered with its setup
+manifest (below). That check reads the cluster, so `helm template` and the tools
+built on it skip it: keep to one instance there yourself.
+
 The chart is published to the GitHub Container Registry, at the release's
 version and pointing at its image, so there is nothing to clone (Helm 3.8 or
 later):
@@ -387,6 +395,14 @@ configuration restriction.
 The permissions in that manifest are the same set the chart grants on the
 cluster Quetzal runs on, less leader election, which only happens where the
 control plane lives. A test keeps the two from drifting apart.
+
+A cluster serves one Quetzal instance, here too: two panels registering it with
+this manifest would share its account and the namespaces it creates. The
+manifest records the instance it was made for in a ConfigMap that cannot change
+(`quetzal-system/quetzal-instance`), so another panel's manifest fails on it
+when you apply it. The chart, in turn, refuses a cluster that carries this
+manifest; but the manifest cannot see a Quetzal the chart installed: do not
+register a cluster that runs a panel of its own.
 
 ## Security notes
 

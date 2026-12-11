@@ -41,7 +41,13 @@ func TestE2ERemoteClusterFromTheSetupManifest(t *testing.T) {
 		t.Fatalf("kube config: %v", err)
 	}
 
-	applyManifest(ctx, t, c, cluster.RemoteManifest())
+	applyManifest(ctx, t, c, cluster.RemoteManifestFor("e2e-instance"))
+
+	// Another instance's manifest is refused here: it would share this
+	// account and the namespaces it creates.
+	if err := applyKind(ctx, c, cluster.RemoteManifestFor("e2e-other-instance"), "ConfigMap"); !apierrors.IsInvalid(err) {
+		t.Errorf("another instance's manifest = %v, want its instance record refused as immutable", err)
+	}
 
 	// What the kubeconfig script prints: the address the operator already
 	// uses, and the token of the account the manifest created.
@@ -180,6 +186,28 @@ current-context: remote
 
 // applyManifest applies a multi-document manifest as an operator would, and
 // deletes what it created when the test ends.
+// applyKind applies the documents of manifest of one kind, and returns the
+// first refusal.
+func applyKind(ctx context.Context, c client.Client, manifest, kind string) error {
+	dec := utilyaml.NewYAMLOrJSONDecoder(strings.NewReader(manifest), 4096)
+	for {
+		u := &unstructured.Unstructured{}
+		err := dec.Decode(&u.Object)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if u.GetKind() != kind {
+			continue
+		}
+		if err := c.Patch(ctx, u, client.Apply, client.FieldOwner("e2e"), client.ForceOwnership); err != nil {
+			return err
+		}
+	}
+}
+
 func applyManifest(ctx context.Context, t *testing.T, c client.Client, manifest string) {
 	t.Helper()
 	var applied []*unstructured.Unstructured

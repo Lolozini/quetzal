@@ -61,8 +61,15 @@ func (s *Server) handleClusterSetupManifest(w http.ResponseWriter, r *http.Reque
 	if !s.requireAdminPerm(w, r, models.AdminPermClusters) {
 		return
 	}
+	// The instance's own manifest: applied on a cluster another instance has
+	// registered, it fails (see cluster.RemoteManifestFor).
+	instance, err := s.Store.InstanceID()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not read the instance's identity")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{
-		"manifest":         cluster.RemoteManifest(),
+		"manifest":         cluster.RemoteManifestFor(instance),
 		"kubeconfigScript": cluster.RemoteKubeconfigScript(),
 		"namespace":        cluster.RemoteNamespace,
 		"serviceAccount":   cluster.RemoteServiceAccount,

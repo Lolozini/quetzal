@@ -315,3 +315,35 @@ func TestProbeExplainsALoopbackAddress(t *testing.T) {
 		}
 	}
 }
+
+// Two instances registering one cluster with the manifest shared its account,
+// its token and the namespaces it creates, and either reached the other's
+// servers. The manifest now records its instance where nothing can change it,
+// right after the namespace, so another instance's fails on it.
+func TestTheRemoteManifestRecordsItsInstance(t *testing.T) {
+	docs := strings.Split(RemoteManifestFor("0123abcd"), "\n---\n")
+	if len(docs) != 9 {
+		t.Fatalf("got %d documents, want the 8 of the manifest and its instance record", len(docs))
+	}
+	var cm struct {
+		Kind     string `yaml:"kind"`
+		Metadata struct {
+			Name      string `yaml:"name"`
+			Namespace string `yaml:"namespace"`
+		} `yaml:"metadata"`
+		Immutable bool              `yaml:"immutable"`
+		Data      map[string]string `yaml:"data"`
+	}
+	if err := yaml.Unmarshal([]byte(docs[1]), &cm); err != nil {
+		t.Fatalf("instance record does not parse: %v\n%s", err, docs[1])
+	}
+	if cm.Kind != "ConfigMap" || cm.Metadata.Name != RemoteInstanceConfigMap || cm.Metadata.Namespace != RemoteNamespace {
+		t.Errorf("second document is %s %s/%s, want the instance record right after the namespace", cm.Kind, cm.Metadata.Namespace, cm.Metadata.Name)
+	}
+	if !cm.Immutable || cm.Data["instance"] != "0123abcd" {
+		t.Errorf("instance record immutable=%v data=%v, want an immutable record of 0123abcd", cm.Immutable, cm.Data)
+	}
+	if RemoteManifestFor("") != RemoteManifest() {
+		t.Error("with no instance, the manifest changed")
+	}
+}

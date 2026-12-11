@@ -230,6 +230,42 @@ func writeRules(b *strings.Builder, rules []PolicyRule) {
 	}
 }
 
+// RemoteInstanceConfigMap records, in RemoteNamespace, which Quetzal instance a
+// cluster was registered for (see RemoteManifestFor).
+const RemoteInstanceConfigMap = "quetzal-instance"
+
+// RemoteManifestFor is RemoteManifest for the instance instanceID. Quetzal runs
+// one instance per cluster: two registering the same cluster would share the
+// manifest's account, its token and the quetzal-srv- and quetzal-db-
+// namespaces, and either could reach the other's servers. So the manifest also
+// records the instance in a ConfigMap that cannot change: applied there for
+// another instance, it fails on it ("field is immutable").
+func RemoteManifestFor(instanceID string) string {
+	m := RemoteManifest()
+	if instanceID == "" {
+		return m
+	}
+	marker := `---
+# Quetzal runs one instance per cluster: two would share this account and the
+# namespaces it creates. This records which instance the manifest is for and
+# cannot change, so the manifest of another instance fails here, on it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ` + RemoteInstanceConfigMap + `
+  namespace: ` + RemoteNamespace + `
+immutable: true
+data:
+  instance: "` + instanceID + `"
+`
+	// Right after the namespace it lives in, before anything else is created.
+	i := strings.Index(m, "\n---\n")
+	if i < 0 {
+		return m + marker
+	}
+	return m[:i+1] + marker + m[i+1:]
+}
+
 // RemoteKubeconfigScript prints the kubeconfig to paste back into Quetzal. It
 // reads the cluster's own address and CA from the current context, so it works
 // wherever the operator already has access.

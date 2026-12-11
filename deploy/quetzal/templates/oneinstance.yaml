@@ -1,0 +1,24 @@
+{{- /*
+Quetzal runs one instance per cluster. Every instance names the namespaces of
+its servers and database hosts quetzal-srv-* and quetzal-db-*, and its
+admission policy tells its own apart by that prefix only: a second instance on
+the cluster, or a panel elsewhere that registered this cluster with its setup
+manifest, could bind its role into the other's namespaces, relabel them or
+delete them. So installing one where another already is fails here.
+
+lookup reads the cluster on install and upgrade only: `helm template` without
+--dry-run=server, and the tools built on it, render this as nothing.
+*/ -}}
+{{- range $role := (lookup "rbac.authorization.k8s.io/v1" "ClusterRole" "" "").items | default list }}
+{{- $meta := $role.metadata }}
+{{- $labels := $meta.labels | default dict }}
+{{- $ann := $meta.annotations | default dict }}
+{{- if eq $meta.name "quetzal-remote" }}
+{{- fail "this cluster is registered with another Quetzal panel (its setup manifest created ClusterRole quetzal-remote here): Quetzal runs one instance per cluster, since two share the quetzal-srv- and quetzal-db- namespaces" }}
+{{- end }}
+{{- $release := get $ann "meta.helm.sh/release-name" | toString }}
+{{- $namespace := get $ann "meta.helm.sh/release-namespace" | toString }}
+{{- if and (hasPrefix "quetzal-" (get $labels "helm.sh/chart" | toString)) $release (or (ne $release $.Release.Name) (ne $namespace $.Release.Namespace)) }}
+{{- fail (printf "another Quetzal instance already runs on this cluster (release %s in namespace %s): Quetzal runs one instance per cluster, since two share the quetzal-srv- and quetzal-db- namespaces" $release $namespace) }}
+{{- end }}
+{{- end }}
