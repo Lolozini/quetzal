@@ -2854,6 +2854,13 @@ components:
           description: >-
             What the server is waiting on or why it failed, e.g. the done line
             a Starting server has not printed yet.
+        crashLog:
+          type: string
+          description: >-
+            The last error line of a Crashed server's log. A log can echo the
+            server's secret variables, so it is given only to readers who hold
+            the console permission on the server, in lists as on the server
+            itself, and no event carries it.
         crashCount: { type: integer }
         startedContainer:
           type: string

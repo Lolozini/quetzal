@@ -465,6 +465,12 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
             <span>{srv.status.message}</span>
           </div>
         )}
+        {srv.status.crashLog && (
+          <div className="kv">
+            <span className="k">{t("Its log ends with")}</span>
+            <code>{srv.status.crashLog}</code>
+          </div>
+        )}
         {srv.transfer && (
           <div className="notice" style={{ marginTop: 12 }}>
             {t("Transferring to {cluster} ({phase})… power and edits are paused until it finishes.", {

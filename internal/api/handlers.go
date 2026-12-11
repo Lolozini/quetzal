@@ -334,10 +334,15 @@ func (s *Server) handleListServers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// The environment only for those who may change it, as viewOf answers.
+	// The environment only for those who may change it, and a crashed server's
+	// log line only for the readers who hold its console (the owner, the
+	// servers' administrators and the subusers given it), as viewOf answers.
 	for i := range srvs {
 		if !s.can(u, &srvs[i], models.PermSettings) {
 			srvs[i].Env = nil
+		}
+		if srvs[i].Status.CrashLog != "" && !s.can(u, &srvs[i], models.PermConsole) {
+			srvs[i].Status.CrashLog = ""
 		}
 	}
 	writeJSON(w, http.StatusOK, srvs)

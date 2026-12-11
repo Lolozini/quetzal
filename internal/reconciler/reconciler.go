@@ -1132,6 +1132,7 @@ func (r *Reconciler) writeStatus(ctx context.Context, s *models.Server, t *model
 		case h.crashloop:
 			st.Phase = models.PhaseCrashed
 			st.Message = h.msg
+			st.CrashLog = h.crashLog
 		case h.stuck != "":
 			// Still Starting, not an error: a registry that is down for a minute
 			// is retried and recovers. The message is what was missing.
@@ -1379,6 +1380,7 @@ type podHealth struct {
 	oomKilled  bool
 	termReason string // last termination reason, e.g. "OOMKilled", "Error"
 	exitCode   int32  // last termination exit code (0 when unknown)
+	crashLog   string // last error line of the crashed run's log: console data
 
 	// The init containers — the egg's install step and the config render — are
 	// the part nothing used to look at. A failure there never reaches
@@ -1451,7 +1453,7 @@ func (r *Reconciler) inspectPods(ctx context.Context, ns, slug string) podHealth
 			h.restarts += int(cs.RestartCount)
 			if cs.State.Waiting != nil && cs.State.Waiting.Reason == "CrashLoopBackOff" {
 				h.crashloop = true
-				h.msg = r.crashMessageWithLog(ctx, ns, p.Name, cs)
+				h.msg, h.crashLog = r.crashMessageWithLog(ctx, ns, p.Name, cs)
 			}
 			// Down after a failed run is a crash too, whatever the kubelet calls
 			// the wait before the next one. Kubernetes 1.35 reports the failed
@@ -1460,7 +1462,7 @@ func (r *Reconciler) inspectPods(ctx context.Context, ns, slug string) podHealth
 			// at every start stayed "Starting" for five minutes.
 			if t := cs.State.Terminated; t != nil && t.ExitCode != 0 && current {
 				h.crashloop = true
-				h.msg = r.crashMessageWithLog(ctx, ns, p.Name, cs)
+				h.msg, h.crashLog = r.crashMessageWithLog(ctx, ns, p.Name, cs)
 			}
 			// The previous run's exit explains a restart even once the container is
 			// back up; a container terminated right now is captured too.
@@ -1556,30 +1558,32 @@ func (r *Reconciler) replicaFailure(ctx context.Context, ns string) string {
 	return ""
 }
 
-// crashMessageWithLog is crashMessage with the last error line of the run's
+// crashMessageWithLog is crashMessage and the last error line of the run's
 // log, when LogTail can read it. How a run ended is not always why: Paper out
 // of heap prints java.lang.OutOfMemoryError and exits 0, and its server read
 // "the game exited with code 0", which sent nobody towards the memory.
-func (r *Reconciler) crashMessageWithLog(ctx context.Context, ns, pod string, cs corev1.ContainerStatus) string {
-	msg := crashMessage(cs)
+//
+// The line is returned apart from the message, for Status.CrashLog. A log is
+// console data and can echo the server's secret variables, while the message
+// is shown to anyone who may view the server and goes into its crash event:
+// the message only says that the game ran out of memory.
+func (r *Reconciler) crashMessageWithLog(ctx context.Context, ns, pod string, cs corev1.ContainerStatus) (msg, line string) {
+	msg = crashMessage(cs)
 	if r.LogTail == nil || cs.Name != workloadName {
-		return msg
+		return msg, ""
 	}
 	// The run that ended is the current container while it is down, the
 	// previous one once the kubelet has started another.
 	previous := cs.State.Terminated == nil
 	tail, err := r.LogTail(ctx, ns, pod, cs.Name, previous, 50)
 	if err != nil {
-		return msg
+		return msg, ""
 	}
-	line := lastErrorLine(tail)
-	switch {
-	case line == "":
-		return msg
-	case strings.Contains(line, "OutOfMemoryError"):
-		return msg + ", out of memory: " + line + " — give it more memory"
+	line = lastErrorLine(tail)
+	if strings.Contains(line, "OutOfMemoryError") {
+		return msg + ", out of memory — give it more memory", line
 	}
-	return msg + "; its log ends with: " + line
+	return msg, line
 }
 
 // errorLine is what a line that says why a game stopped tends to hold.

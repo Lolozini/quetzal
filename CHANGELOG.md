@@ -19,6 +19,13 @@ releases may include breaking changes).
   a Deployment in that namespace and holds its Jobs there to the Pod Security
   `baseline` checks. `helm upgrade` swaps the `-own-namespace` RoleBinding for a
   `-backup-purge` Role and RoleBinding.
+- A crashed server's status and its `server.crashed` event quoted the last error line
+  of the game's log to everyone who may view the server, while a log can echo the
+  server's secret variables and the console is refused to a subuser not given it. The
+  line is kept apart now, in `status.crashLog`, which only readers holding the console
+  are given, on the server's page as in the server list; no event or notification
+  carries it, and the message still says when the game ran out of memory. The line is
+  taken out of the status and the events written before.
 
 ## [0.21.1] - 2026-11-21
 

@@ -163,6 +163,7 @@ export const fr: Record<string, string> = {
   Hibernation: "Hibernation",
   Exposure: "Exposition",
   Message: "Message",
+  "Its log ends with": "Son journal se termine par",
   Endpoints: "Points d'accès",
 
   // Transfer

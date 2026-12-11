@@ -39,6 +39,9 @@ func (s *Server) viewOf(u *models.User, srv *models.Server) serverView {
 	if !slices.Contains(perms, models.PermSettings) {
 		srv = withoutEnv(srv)
 	}
+	if srv.Status.CrashLog != "" && !slices.Contains(perms, models.PermConsole) {
+		srv = withoutCrashLog(srv)
+	}
 	return serverView{Server: srv, MyPermissions: perms}
 }
 
@@ -49,6 +52,15 @@ func (s *Server) viewOf(u *models.User, srv *models.Server) serverView {
 func withoutEnv(srv *models.Server) *models.Server {
 	cp := *srv
 	cp.Env = nil
+	return &cp
+}
+
+// withoutCrashLog is srv without the line of its game's log that its status
+// keeps after a crash. A log is console data, which can echo the server's
+// secret variables, and a reader without the console is not given it.
+func withoutCrashLog(srv *models.Server) *models.Server {
+	cp := *srv
+	cp.Status.CrashLog = ""
 	return &cp
 }
 

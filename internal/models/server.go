@@ -199,6 +199,10 @@ type Status struct {
 	// start is then reported Running as soon as its container is up, rather
 	// than after the same long wait, until a done line shows again.
 	StartupMissed bool `json:"startupMissed,omitempty"`
+	// CrashLog is the last error line of a crashed run's log, kept out of
+	// Message: a log can echo the server's secret variables, so the API gives
+	// it only to readers who hold the console, and no event carries it.
+	CrashLog string `json:"crashLog,omitempty"`
 }
 
 // PortEndpoint is where one of a server's ports is reached from.

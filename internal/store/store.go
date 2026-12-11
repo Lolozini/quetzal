@@ -226,6 +226,9 @@ func (s *Store) Migrate() error {
 	if err := s.migratePublicSecrets(); err != nil {
 		return err
 	}
+	if err := s.scrubLegacyCrashLogs(); err != nil {
+		return fmt.Errorf("take the game's log lines out of crash messages: %w", err)
+	}
 	if n := s.resealPlainSecrets(); n > 0 {
 		log.Printf("sealed %d secrets that were stored in clear text while this instance ran without a usable QUETZAL_SECRET_KEY", n)
 	}

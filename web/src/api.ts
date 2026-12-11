@@ -319,6 +319,9 @@ export interface ServerStatus {
   // lolozini.fr:30025.
   portEndpoints?: PortEndpoint[];
   message?: string;
+  // The last error line of a crashed run's log, for readers who hold the
+  // console only.
+  crashLog?: string;
 }
 
 export interface PortEndpoint {
