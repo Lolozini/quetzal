@@ -3245,7 +3245,9 @@ components:
           description: >-
             The restic image the backup jobs run, restic/restic:0.19.1 when
             empty. It must be restic 0.17 or later, which says when a
-            repository does not exist yet (exit code 10).
+            repository does not exist yet (exit code 10). Only a superadmin
+            can change it: from anyone else, a value other than the stored one
+            is refused with 403.
         accessKey: { type: string }
         secretKey: { type: string }
         repoPassword: { type: string }

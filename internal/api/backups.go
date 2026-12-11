@@ -78,9 +78,9 @@ type backupConfigRequest struct {
 	RepoPassword string `json:"repoPassword"` // optional on update
 }
 
-// describeBackupTarget says where a backup target points and which of its
-// secrets a change replaced, for the audit log.
-func describeBackupTarget(cfg *models.BackupConfig, req backupConfigRequest) string {
+// describeBackupTarget says where a backup target points, which of its secrets
+// a change replaced and the runner image it switched to, for the audit log.
+func describeBackupTarget(cfg *models.BackupConfig, req backupConfigRequest, imageChanged bool) string {
 	d := strings.TrimSpace(cfg.Endpoint) + "/" + strings.TrimSpace(cfg.Bucket)
 	if p := strings.Trim(strings.TrimSpace(cfg.Prefix), "/"); p != "" {
 		d += "/" + p
@@ -91,6 +91,9 @@ func describeBackupTarget(cfg *models.BackupConfig, req backupConfigRequest) str
 	}
 	if req.RepoPassword != "" {
 		replaced = append(replaced, "new repository password")
+	}
+	if imageChanged {
+		replaced = append(replaced, "runner image "+backup.Image(cfg))
 	}
 	if len(replaced) > 0 {
 		d += " (" + strings.Join(replaced, ", ") + ")"
@@ -113,6 +116,22 @@ func (s *Server) handleSetBackupConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	existing, _ := s.Store.GetBackupConfig()
 	firstTime := existing == nil
+	// The runner image is what every backup, restore and purge Job runs, in
+	// each server's namespace and in the control plane's: it is handed the
+	// repository password, the object store keys and the server's database
+	// passwords, and mounts the server's data (writable on a restore). Whoever
+	// picks it reads all of that, which is more than the settings permission
+	// hands out, so changing it is superadmin-only, like the email settings. A
+	// scoped admin may still save the target with the image already stored.
+	storedImage := ""
+	if existing != nil {
+		storedImage = existing.RunnerImage
+	}
+	imageChanged := req.RunnerImage != storedImage
+	if imageChanged && !userFrom(r.Context()).IsAdmin {
+		writeError(w, http.StatusForbidden, "only a superadmin can change the backup runner image")
+		return
+	}
 	// On first configuration the credentials + repo password are mandatory.
 	if firstTime && (req.AccessKey == "" || req.SecretKey == "" || req.RepoPassword == "") {
 		writeError(w, http.StatusBadRequest, "accessKey, secretKey and repoPassword are required on first setup")
@@ -145,7 +164,7 @@ func (s *Server) handleSetBackupConfig(w http.ResponseWriter, r *http.Request) {
 	// Where every server's backups go, and with them its data: whoever can set
 	// it could send them to a bucket of their own, so the change is recorded
 	// with the place it points to (never the secrets).
-	s.audit(r, 0, "backup.settings.update", describeBackupTarget(cfg, req))
+	s.audit(r, 0, "backup.settings.update", describeBackupTarget(cfg, req, imageChanged))
 	if warning != "" {
 		writeJSON(w, http.StatusOK, map[string]string{"warning": warning})
 		return
