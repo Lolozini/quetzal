@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"regexp"
@@ -720,14 +721,14 @@ func withinResourceQuota(u *models.User, servers []models.Server, memory, cpu st
 	memMB, cpuM := int64(0), int64(0)
 	for i := range servers {
 		mb, c := resourceTotals(servers[i].Resources)
-		memMB += mb
-		cpuM += c
+		memMB = addCapped(memMB, mb)
+		cpuM = addCapped(cpuM, c)
 	}
 	nmb, ncpu := resourceTotals(models.Resources{Memory: memory, CPU: cpu})
-	if models.Bounded(u.MaxMemoryMB) && memMB+nmb > u.MaxMemoryMB {
+	if models.Bounded(u.MaxMemoryMB) && addCapped(memMB, nmb) > u.MaxMemoryMB {
 		return quotaErrorf("quota exceeded: memory limit %d MB", u.MaxMemoryMB)
 	}
-	if models.Bounded(u.MaxCPUMilli) && cpuM+ncpu > u.MaxCPUMilli {
+	if models.Bounded(u.MaxCPUMilli) && addCapped(cpuM, ncpu) > u.MaxCPUMilli {
 		return quotaErrorf("quota exceeded: CPU limit %dm", u.MaxCPUMilli)
 	}
 	return nil
@@ -738,15 +739,39 @@ func withinResourceQuota(u *models.User, servers []models.Server, memory, cpu st
 func resourceTotals(rsc models.Resources) (mb, milli int64) {
 	if rsc.Memory != "" {
 		if q, err := resource.ParseQuantity(rsc.Memory); err == nil {
-			mb = q.Value() / (1024 * 1024)
+			mb = cappedScaledValue(q, 0) / (1024 * 1024)
 		}
 	}
 	if rsc.CPU != "" {
 		if q, err := resource.ParseQuantity(rsc.CPU); err == nil {
-			milli = q.MilliValue()
+			milli = cappedScaledValue(q, resource.Milli)
 		}
 	}
 	return mb, milli
+}
+
+// cappedScaledValue is q.ScaledValue(scale) held within [0, math.MaxInt64].
+// ScaledValue (Value, MilliValue) wraps a quantity too large for an int64, such
+// as "12345678901234567890e0", which ParseQuantity does not cap, often to a
+// negative number that a quota sum would take as room to spare. A limit that
+// large counts as the most it can, and a negative one as nothing.
+func cappedScaledValue(q resource.Quantity, scale resource.Scale) int64 {
+	if q.Sign() <= 0 {
+		return 0
+	}
+	if q.Cmp(*resource.NewScaledQuantity(math.MaxInt64, scale)) > 0 {
+		return math.MaxInt64
+	}
+	return q.ScaledValue(scale)
+}
+
+// addCapped adds two non-negative totals, held at math.MaxInt64 rather than
+// wrapping negative.
+func addCapped(a, b int64) int64 {
+	if a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
 }
 
 // httpErr carries a status + message out of the per-field update helpers.

@@ -124,6 +124,37 @@ func TestValidateResources(t *testing.T) {
 	}
 }
 
+// A limit too large for an int64 must count as using the quota up, not wrap to
+// a negative total that leaves the owner room for more; nor may totals that
+// each fit an int64 wrap once added up.
+func TestResourceQuotaHugeLimits(t *testing.T) {
+	u := &models.User{MaxServers: 2, MaxMemoryMB: 4096, MaxCPUMilli: 2000}
+	for _, huge := range []string{"12345678901234567890e0", "12345678901234567890", "1e30", "100E", "100Ei"} {
+		for _, rsc := range []models.Resources{{Memory: huge, CPU: "500m"}, {Memory: "1Gi", CPU: huge}} {
+			if mb, milli := resourceTotals(rsc); mb < 0 || milli < 0 {
+				t.Errorf("resourceTotals(%+v) = (%d, %d), want no negative total", rsc, mb, milli)
+			}
+			if err := withinResourceQuota(u, []models.Server{{Resources: rsc}}, "1Gi", "500m"); err == nil {
+				t.Errorf("a server limited to %+v left room in a 4096 MB / 2000m quota", rsc)
+			}
+			if err := withinResourceQuota(u, nil, rsc.Memory, rsc.CPU); err == nil {
+				t.Errorf("limits %+v fit a 4096 MB / 2000m quota", rsc)
+			}
+		}
+	}
+
+	owned := []models.Server{{Resources: models.Resources{Memory: "1Gi", CPU: "500m"}}}
+	if err := withinResourceQuota(u, owned, "1Gi", "9223372036854775807m"); err == nil {
+		t.Error("math.MaxInt64 millicores fit the quota once added to another server's 500m")
+	}
+	if err := withinResourceQuota(u, owned, "3Gi", "1500m"); err != nil {
+		t.Errorf("4096 MB / 2000m in all: %v, want nil", err)
+	}
+	if err := withinResourceQuota(u, owned, "3Gi", "1501m"); err == nil {
+		t.Error("2001m fit a 2000m quota")
+	}
+}
+
 func TestResolveEnvToleratesNonEditableAtDefault(t *testing.T) {
 	tmpl := testTemplate()
 	// A client (e.g. the create form) that echoes a non-editable variable back
