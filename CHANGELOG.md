@@ -9,6 +9,12 @@ releases may include breaking changes).
 
 ### Security
 
+- **The activators reach the panel's pod alone again.** 0.21.2 narrowed what
+  the panel may do in its own namespace, and with it took away reading its own
+  Service, which the controller needs to scope each activator's way back to the
+  panel: their NetworkPolicy fell back to every pod of the panel's namespace, on
+  any port (the controller logged it once). The chart grants reading that one
+  Service again, in a Role of its own (`-wake-service`).
 - **A server's email channel on the panel's mail server writes only to the
   server's own people, from the panel's address.** A channel that names no SMTP
   server of its own sends through the panel's, from the operator's domain and

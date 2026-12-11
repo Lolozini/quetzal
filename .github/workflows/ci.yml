@@ -167,6 +167,11 @@ jobs:
           echo "$role" | grep -q 'resources: \["secrets"\]' || fail "backup-purge Role: secrets"
           echo "$role" | grep -q 'resources: \["jobs"\]' || fail "backup-purge Role: jobs"
           ! echo "$role" | grep -Eq '"(get|list|watch|patch|\*)"' || fail "backup-purge Role grants more than create, update and delete"
+          # The controller reads the panel's own Service, to scope the activators' egress to it.
+          wake="$(echo "$out" | awk 'BEGIN { RS = "\n---\n" } /\nkind: Role\n/ && /name: quetzal-wake-service\n/')"
+          echo "$wake" | grep -q 'resources: \["services"\]' || fail "no Role to read the panel's Service: the activators' egress falls back to the whole namespace"
+          echo "$wake" | grep -q 'resourceNames: \["quetzal"\]' || fail "the wake-service Role is not limited to the panel's Service"
+          ! echo "$wake" | grep -Eq '"(list|watch|create|update|patch|delete|\*)"' || fail "the wake-service Role grants more than get"
           helm template quetzal deploy/quetzal --set admissionPolicy.enabled=false \
             | grep -q 'name: quetzal-own-namespace-workloads$' || fail "own-namespace policy missing with admissionPolicy.enabled=false"
           # What Kubernetes accepts but mishandles: a port name shared by two

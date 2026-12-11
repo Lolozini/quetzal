@@ -145,6 +145,40 @@ subjects:
     name: {{ include "quetzal.serviceAccountName" . }}
     namespace: {{ .Release.Namespace }}
 ---
+# The activators call the panel back to wake a server, and their NetworkPolicy
+# lets them reach the pods behind its Service, on the port it sends that call
+# to. The controller reads that Service to know which: this Service alone. Left
+# out with the role above (0.21.2), the policy fell back to every pod of this
+# namespace on any port.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "quetzal.fullname" . }}-wake-service
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "quetzal.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["services"]
+    resourceNames: [{{ include "quetzal.fullname" . | quote }}]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "quetzal.fullname" . }}-wake-service
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "quetzal.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "quetzal.fullname" . }}-wake-service
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "quetzal.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
 # Leader election lease lives in the release namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
