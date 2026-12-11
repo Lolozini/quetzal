@@ -352,6 +352,23 @@ func (s *Server) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// A cluster transfer needs its own backup and restore records until it
+	// is done: the restore is made from that backup's snapshot, and the
+	// transfer only finishes once it finds its restore succeeded. Dropping
+	// either mid-way -- the restore once the transfer commits, when it can no
+	// longer be cancelled -- would leave the server frozen for good. The
+	// server is read after the backup on purpose: a record is linked to a
+	// transfer from the moment it exists until that transfer is cleared, so a
+	// later read cannot miss the link.
+	srv, err := s.Store.GetServer(b.ServerID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if t := srv.Transfer; t != nil && (b.ID == t.BackupID || b.ID == t.RestoreID) {
+		writeError(w, http.StatusConflict, "this operation belongs to the cluster transfer in progress; it can be deleted once the transfer has finished")
+		return
+	}
 	// A running operation owns a Job — and, for a restore, the exclusive write
 	// mount on the data volume (the reconciler keeps the data manager scaled
 	// down while a restore row is Pending/Running). Dropping the row would lift
