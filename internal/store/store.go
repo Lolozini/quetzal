@@ -2031,6 +2031,35 @@ func (s *Store) ListAccessForServer(serverID uint) ([]models.ServerAccess, error
 	return as, nil
 }
 
+// ServerMemberEmails returns the addresses of a server's owner and subusers,
+// lowercased, leaving out accounts without one. An account's address is one
+// its owner confirmed or an administrator set: one given to oneself waits in
+// PendingEmail until confirmed. Nil for a server that is gone.
+func (s *Store) ServerMemberEmails(serverID uint) ([]string, error) {
+	var srv models.Server
+	if err := s.db.Select("id", "owner_id").First(&srv, serverID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var ids []uint
+	if err := s.db.Model(&models.ServerAccess{}).Where("server_id = ?", serverID).
+		Pluck("user_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	ids = append(ids, srv.OwnerID)
+	var emails []string
+	if err := s.db.Model(&models.User{}).Where("id IN ? AND email <> ''", ids).
+		Pluck("email", &emails).Error; err != nil {
+		return nil, err
+	}
+	for i := range emails {
+		emails[i] = strings.ToLower(strings.TrimSpace(emails[i]))
+	}
+	return emails, nil
+}
+
 // RevokeAccess removes a subuser grant.
 func (s *Store) RevokeAccess(serverID, userID uint) error {
 	return s.db.Where("server_id = ? AND user_id = ?", serverID, userID).Delete(&models.ServerAccess{}).Error

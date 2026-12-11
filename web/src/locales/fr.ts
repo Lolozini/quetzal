@@ -453,6 +453,8 @@ export const fr: Record<string, string> = {
   "SMTP host (blank: the panel's email settings)": "Hôte SMTP (vide : celui des réglages e-mail du panneau)",
   "From address (blank: the panel's)": "Adresse d'expéditeur (vide : celle du panneau)",
   "To (comma-separated)": "Destinataires (séparés par des virgules)",
+  "Through the panel's mail server, a server's channel writes only to the addresses of the server's owner and subusers, from the panel's address. To write to anyone else, give it an SMTP server of its own.":
+    "Par le serveur de mail du panneau, un canal de serveur n'écrit qu'aux adresses du propriétaire et des sous-utilisateurs du serveur, depuis l'adresse du panneau. Pour écrire à quelqu'un d'autre, donnez-lui un serveur SMTP à lui.",
   "Username (optional)": "Nom d'utilisateur (optionnel)",
   "Password (optional)": "Mot de passe (optionnel)",
 

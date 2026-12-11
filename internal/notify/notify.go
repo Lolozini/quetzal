@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -70,6 +71,10 @@ type Store interface {
 	// GetSMTPConfig returns the panel's own SMTP settings, which an email
 	// channel naming no server of its own sends through.
 	GetSMTPConfig() (map[string]string, error)
+	// ServerMemberEmails returns the addresses of a server's owner and
+	// subusers, lowercased: all a server's channel may write to through the
+	// panel's SMTP server.
+	ServerMemberEmails(serverID uint) ([]string, error)
 }
 
 // Dispatcher delivers events to channels.
@@ -462,9 +467,16 @@ func (d *Dispatcher) DeliverTo(ctx context.Context, c *models.NotificationChanne
 // mailConfig is the SMTP an email channel sends through: its own, or the
 // panel's when it names no host. A channel needed a server of its own, the one
 // the panel already sends its password resets through typed in again. The
-// channel's "from", if it sets one, still wins. The returned trust flag belongs
-// to the selected transport's provenance, never to a channel-supplied setting.
-func (d *Dispatcher) mailConfig(cfg map[string]string) (map[string]string, bool, error) {
+// returned trust flag belongs to the selected transport's provenance, never to
+// a channel-supplied setting.
+//
+// On the panel's server, mail leaves from the operator's domain, signed as
+// theirs. A server's channel -- which the server's owner, or a subuser allowed
+// its settings, sets up -- sends from the panel's own address, and only to the
+// server's owner and subusers: it could send anyone mail as anyone of that
+// domain. Only a global channel, which an administrator sets up, keeps a
+// "from" of its own (see validateChannelConfig in the API).
+func (d *Dispatcher) mailConfig(serverID uint, cfg map[string]string) (map[string]string, bool, error) {
 	if strings.TrimSpace(cfg["host"]) != "" {
 		return cfg, false, nil
 	}
@@ -480,10 +492,38 @@ func (d *Dispatcher) mailConfig(cfg map[string]string) (map[string]string, bool,
 		out[k] = v
 	}
 	out["to"] = cfg["to"]
-	if from := strings.TrimSpace(cfg["from"]); from != "" {
-		out["from"] = from
+	if serverID == 0 {
+		if from := strings.TrimSpace(cfg["from"]); from != "" {
+			out["from"] = from
+		}
+		return out, true, nil
 	}
+	to, err := d.memberRecipients(serverID, cfg["to"])
+	if err != nil {
+		return nil, false, err
+	}
+	out["to"] = strings.Join(to, ",")
 	return out, true, nil
+}
+
+// memberRecipients keeps the addresses of to that belong to the server's
+// owner or subusers. One that no longer does, an account since gone or its
+// address changed, is left out rather than failing the rest.
+func (d *Dispatcher) memberRecipients(serverID uint, to string) ([]string, error) {
+	members, err := d.Store.ServerMemberEmails(serverID)
+	if err != nil {
+		return nil, err
+	}
+	var kept []string
+	for _, addr := range Recipients(to) {
+		if slices.Contains(members, strings.ToLower(addr)) {
+			kept = append(kept, addr)
+		}
+	}
+	if len(kept) == 0 {
+		return nil, permanent(errors.New("email: through the panel's mail server, a server's channel writes only to the addresses of the server's owner and subusers, and it names none of them"))
+	}
+	return kept, nil
 }
 
 // deliverTo is DeliverTo with the event's server already resolved.
@@ -496,7 +536,7 @@ func (d *Dispatcher) deliverTo(ctx context.Context, c *models.NotificationChanne
 	case models.ChannelWebhook:
 		return deliverWebhook(ctx, d.Client, cfg, e, name, slug)
 	case models.ChannelEmail:
-		mail, trusted, err := d.mailConfig(cfg)
+		mail, trusted, err := d.mailConfig(c.ServerID, cfg)
 		if err != nil {
 			return err
 		}

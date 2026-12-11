@@ -251,6 +251,9 @@ export function Notifications({ serverId }: { serverId: number }) {
             </div>
           );
         })}
+        {form.type === "email" && serverId !== 0 && !(form.config.host || "").trim() && (
+          <div className="notice">{t("Through the panel's mail server, a server's channel writes only to the addresses of the server's owner and subusers, from the panel's address. To write to anyone else, give it an SMTP server of its own.")}</div>
+        )}
 
         <div id={`${fieldId}-events-label`} style={{ display: "block", margin: "10px 0 4px", color: "var(--ink-muted)", fontSize: 13, marginTop: 8 }}>{t("Events (none selected = all, except schedule runs and changes to channels)")}</div>
         <div role="group" aria-labelledby={`${fieldId}-events-label`} className="row" style={{ flexWrap: "wrap", gap: 8 }}>

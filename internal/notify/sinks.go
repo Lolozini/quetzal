@@ -582,6 +582,10 @@ func writeQP(mw *multipart.Writer, contentType, body string) error {
 	return qp.Close()
 }
 
+// Recipients splits an email channel's "to" into its addresses, as sending
+// does.
+func Recipients(to string) []string { return splitList(to) }
+
 func splitList(s string) []string {
 	var out []string
 	for _, p := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' }) {

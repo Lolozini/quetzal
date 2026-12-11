@@ -89,6 +89,9 @@ type Server struct {
 	// send: a request the panel makes, from its own address, where the caller
 	// says.
 	TestMailLimiter *ratelimit.Limiter
+	// ChannelTestLimiter counts, by account, the test deliveries it has a
+	// notification channel make.
+	ChannelTestLimiter *ratelimit.Limiter
 	// ConfirmMailLimiter counts, by account, the confirmation links it has
 	// the panel mail to an address of its choosing.
 	ConfirmMailLimiter *ratelimit.Limiter
@@ -169,6 +172,7 @@ func New(st *store.Store, cs kubernetes.Interface, cfg *rest.Config) *Server {
 		// Invitations: each is a mail to an address of the sender's choosing.
 		InviteLimiter:      ratelimit.New(20, time.Hour),
 		TestMailLimiter:    ratelimit.New(10, time.Hour),
+		ChannelTestLimiter: ratelimit.New(20, time.Hour),
 		ConfirmMailLimiter: ratelimit.New(5, time.Hour),
 		Mailer:             notify.Send,
 		processKey:         newProcessKey(),
@@ -202,6 +206,7 @@ func (s *Server) GCRateLimiters() {
 	s.ForgotLimiter.GC()
 	s.InviteLimiter.GC()
 	s.TestMailLimiter.GC()
+	s.ChannelTestLimiter.GC()
 }
 
 // clientIP returns the caller's IP, honoring X-Forwarded-For only when behind a

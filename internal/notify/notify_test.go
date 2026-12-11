@@ -30,6 +30,7 @@ type fakeStore struct {
 	servers  map[uint][2]string // id -> {displayName, slug}
 	results  []deliveryResult
 	smtp     map[string]string // the panel's email settings
+	members  map[uint][]string // server id -> its owner's and subusers' addresses
 	lease    struct {
 		holder string
 		until  time.Time
@@ -60,6 +61,9 @@ func (f *fakeStore) ReleaseLease(_ string, holder string) error {
 }
 
 func (f *fakeStore) GetSMTPConfig() (map[string]string, error) { return f.smtp, nil }
+func (f *fakeStore) ServerMemberEmails(id uint) ([]string, error) {
+	return f.members[id], nil
+}
 
 type deliveryResult struct {
 	channel uint

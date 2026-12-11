@@ -5,6 +5,8 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -118,39 +120,85 @@ func validChannelType(t models.ChannelType) bool {
 	return false
 }
 
-// validateChannelConfig checks the minimum required keys are present for a type.
-func (s *Server) validateChannelConfig(t models.ChannelType, cfg map[string]string) string {
+// validateChannelConfig checks a channel's settings: the keys its type needs,
+// and, for an email channel on the panel's SMTP server, who it may write to and
+// as whom. serverID is the channel's scope (0 = global), prev its stored
+// settings (nil at creation). Nil when they are fine.
+//
+// Mail through the panel's server leaves from the operator's domain, signed as
+// theirs. So a server's channel, which the server's owner or a subuser allowed
+// its settings sets up, writes only to the server's owner and subusers, from
+// the panel's own address; and only a superadministrator picks another sender
+// for a global channel. With an SMTP server of its own, a channel is free of
+// both: it sends as whoever that server lets it.
+func (s *Server) validateChannelConfig(u *models.User, serverID uint, t models.ChannelType, cfg, prev map[string]string) *httpErr {
+	bad := func(msg string) *httpErr { return &httpErr{http.StatusBadRequest, msg} }
 	switch t {
 	case models.ChannelDiscord, models.ChannelWebhook:
 		raw := strings.TrimSpace(cfg["url"])
 		if raw == "" {
-			return "url is required"
+			return bad("url is required")
 		}
 		// gopher:// and file:// were taken here, and refused only when the
 		// first event was sent.
 		if u, err := url.Parse(raw); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return "url must be an http:// or https:// address"
+			return bad("url must be an http:// or https:// address")
 		}
 	case models.ChannelEmail:
 		if strings.TrimSpace(cfg["to"]) == "" {
-			return "to is required"
+			return bad("to is required")
 		}
-		// A channel may send through the panel's own SMTP server, the one its
-		// password resets go through: it needed one typed in again.
-		if strings.TrimSpace(cfg["host"]) == "" {
-			if panel, _ := s.Store.GetSMTPConfig(); strings.TrimSpace(panel["host"]) == "" {
-				return "host and from are required: the panel's email settings have no SMTP server for this channel to use"
+		from := strings.TrimSpace(cfg["from"])
+		if strings.TrimSpace(cfg["host"]) != "" {
+			if from == "" {
+				return bad("from is required with a host of the channel's own")
 			}
-		} else if strings.TrimSpace(cfg["from"]) == "" {
-			return "from is required with a host of the channel's own"
+		} else {
+			// A channel may send through the panel's own SMTP server, the one
+			// its password resets go through: it needed one typed in again.
+			if panel, _ := s.Store.GetSMTPConfig(); strings.TrimSpace(panel["host"]) == "" {
+				return bad("host and from are required: the panel's email settings have no SMTP server for this channel to use")
+			}
+			newFrom := from != "" && from != strings.TrimSpace(prev["from"])
+			if serverID != 0 {
+				if newFrom {
+					return bad("through the panel's mail server, a server's channel sends from the panel's address: leave from empty, or give the channel an SMTP server of its own")
+				}
+				if msg := s.checkMemberRecipients(serverID, cfg["to"]); msg != "" {
+					return bad(msg)
+				}
+			} else if newFrom && (u == nil || !u.IsAdmin) {
+				return &httpErr{http.StatusForbidden, "only a superadministrator can choose the sender of mail sent through the panel's mail server"}
+			}
 		}
-		if from := strings.TrimSpace(cfg["from"]); from != "" {
+		if from != "" {
 			if _, err := notify.ParseFrom(from); err != nil {
-				return err.Error()
+				return bad(err.Error())
 			}
 		}
 	}
+	return nil
+}
+
+// checkMemberRecipients says which address of to is not the server's owner's
+// or a subuser's, if one is not.
+func (s *Server) checkMemberRecipients(serverID uint, to string) string {
+	members, err := s.Store.ServerMemberEmails(serverID)
+	if err != nil {
+		return "could not read the server's members"
+	}
+	for _, addr := range notify.Recipients(to) {
+		if !slices.Contains(members, strings.ToLower(addr)) {
+			return fmt.Sprintf("through the panel's mail server, a server's channel writes only to the addresses of the server's owner and subusers, and %s is not one: give the channel an SMTP server of its own to write to it", addr)
+		}
+	}
 	return ""
+}
+
+// panelRelayServerChannel says whether a channel is a server's, sending
+// through the panel's SMTP server, which then ignores any "from" it holds.
+func panelRelayServerChannel(serverID uint, t models.ChannelType, cfg map[string]string) bool {
+	return serverID != 0 && t == models.ChannelEmail && strings.TrimSpace(cfg["host"]) == ""
 }
 
 func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
@@ -169,8 +217,8 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 	if req.Config == nil {
 		req.Config = map[string]string{}
 	}
-	if msg := s.validateChannelConfig(req.Type, req.Config); msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
+	if bad := s.validateChannelConfig(userFrom(r.Context()), req.ServerID, req.Type, req.Config, nil); bad != nil {
+		writeError(w, bad.code, bad.msg)
 		return
 	}
 	if msg := checkEvents(cleanEvents(req.Events)); msg != "" {
@@ -314,9 +362,12 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		if msg := s.validateChannelConfig(c.Type, merged); msg != "" {
-			writeError(w, http.StatusBadRequest, msg)
+		if bad := s.validateChannelConfig(userFrom(r.Context()), c.ServerID, c.Type, merged, existing); bad != nil {
+			writeError(w, bad.code, bad.msg)
 			return
+		}
+		if panelRelayServerChannel(c.ServerID, c.Type, merged) {
+			delete(merged, "from") // set before the rule above, and unused since
 		}
 	}
 	if err := s.Store.UpdateChannel(c, merged); err != nil {
@@ -351,6 +402,13 @@ func (s *Server) handleDeleteChannel(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleTestChannel(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.lookupChannel(w, r)
 	if !ok {
+		return
+	}
+	// Each press is a delivery the panel makes: through its own SMTP server,
+	// mail from the operator's domain. It was free to repeat without end.
+	key := strconv.FormatUint(uint64(userFrom(r.Context()).ID), 10)
+	if !s.ChannelTestLimiter.Allow(key) {
+		tooManyRequests(w, s.ChannelTestLimiter.RetryAfter(key))
 		return
 	}
 	if s.Dispatch == nil {
