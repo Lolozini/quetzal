@@ -66,8 +66,16 @@ type channelRequest struct {
 	ServerID uint               `json:"serverId"`
 	Events   []string           `json:"events"`
 	// Config carries both public and secret settings. On update, omitting a
-	// secret key (or sending it empty) keeps the stored value.
+	// secret key (or sending it empty) keeps the stored value, unless the same
+	// update changes where the channel sends (see endpointConfigKeys).
 	Config map[string]string `json:"config"`
+}
+
+// endpointConfigKeys lists, per type, the settings that decide where a
+// channel's stored secrets are sent. Discord's only secret is its URL.
+var endpointConfigKeys = map[models.ChannelType][]string{
+	models.ChannelEmail:   {"host", "port", "tls"},
+	models.ChannelWebhook: {"url"},
 }
 
 // channelPatch is the update body: every field optional, so a PATCH that touches
@@ -290,6 +298,21 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 				continue // blank secret => keep existing
 			}
 			merged[k] = v
+		}
+		// A stored secret belongs to the endpoint it was entered for. Kept
+		// across a change of SMTP host, port or TLS mode (or of webhook URL),
+		// it went to whatever server the caller named next -- the SMTP
+		// password in an AUTH the API otherwise never reveals. So it is not
+		// carried over: only a value sent in this same request is kept.
+		for _, k := range endpointConfigKeys[c.Type] {
+			if strings.TrimSpace(merged[k]) != strings.TrimSpace(existing[k]) {
+				for sk := range secretKeys {
+					if strings.TrimSpace(req.Config[sk]) == "" {
+						delete(merged, sk)
+					}
+				}
+				break
+			}
 		}
 		if msg := s.validateChannelConfig(c.Type, merged); msg != "" {
 			writeError(w, http.StatusBadRequest, msg)
