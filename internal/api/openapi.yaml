@@ -2794,7 +2794,10 @@ components:
       description: >-
         A port on TCP and UDP is two entries, one per protocol. Each needs a
         name of its own, or none: unnamed, they are called p<port>-tcp and
-        p<port>-udp (a port on one protocol only is p<port>).
+        p<port>-udp (a port on one protocol only is p<port>). Without the
+        servers admin permission, a list may hold at most 32 port numbers
+        (TCP and UDP on one number count once), or no more than the list it
+        replaces: 403 otherwise.
       properties:
         name: { type: string }
         port: { type: integer }

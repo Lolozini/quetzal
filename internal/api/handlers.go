@@ -476,6 +476,10 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, perr.Error())
 			return
 		}
+		if err := checkPortCount(userFrom(r.Context()), ports, tmpl.Ports); err != nil {
+			writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
 	} else if len(ports) > 0 {
 		// Template-declared ports get the same treatment as user-supplied ones:
 		// they end up in a Service, where a blank or duplicated port name is fatal
@@ -577,14 +581,10 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 	// NodePort exposure draws stable ports from the control-plane pool, which
 	// needs the server's ID, so allocate after the row exists.
 	if req.Expose.ServiceType() == models.ExposeNodePort {
-		allocated, err := s.allocateNodePorts(srv.ID, srv.Ports)
+		allocated, err := s.setServerNetworking(srv.ID, req.Expose, srv.Ports)
 		if err != nil {
 			_ = s.Store.DeleteServer(srv.ID) // avoid a half-configured record
 			writeError(w, nodePortStatus(err), err.Error())
-			return
-		}
-		if err := s.Store.UpdateServerNetworking(srv.ID, req.Expose, allocated); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		srv.Ports = allocated
@@ -1249,6 +1249,10 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, perr.Error())
 			return
 		}
+		if err := checkPortCount(userFrom(r.Context()), sanitized, srv.Ports); err != nil {
+			writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
 		newPorts = sanitized
 	}
 	expose := srv.Expose
@@ -1264,37 +1268,16 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Free node ports for game ports no longer present so the pool set matches
-	// the new list. Ports that survive keep their allocation (allocateNodePorts
-	// reuses by key), so unchanged external ports stay stable -- also while the
-	// server is not published on node ports: they went back to the pool then,
-	// and switching back gave the server new ones, the address its players,
-	// a box's port forwarding and an SRV record knew all to redo. The SFTP port
-	// has its own allocation key and is left untouched.
-	if portsChanged {
-		keep := map[string]bool{}
-		for _, p := range newPorts {
-			keep[portAllocKey(p)] = true
-		}
-		for _, p := range srv.Ports {
-			if !keep[portAllocKey(p)] {
-				_ = s.Store.ReleaseNodePort(srv.ID, portAllocKey(p))
-			}
-		}
-	}
-	var ports []models.PortSpec
-	if expose.ServiceType() == models.ExposeNodePort {
-		allocated, err := s.allocateNodePorts(srv.ID, newPorts)
-		if err != nil {
-			writeError(w, nodePortStatus(err), err.Error())
-			return
-		}
-		ports = allocated
-	} else {
-		ports = clearNodePorts(newPorts)
-	}
-	if err := s.Store.UpdateServerNetworking(srv.ID, expose, ports); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	// The server's node port entries follow the new list in the same
+	// transaction that saves it: those of ports it no longer has go back to the
+	// pool, the others stay, so unchanged external ports keep their number --
+	// also while the server is not published on node ports, since switching
+	// back used to give it new ones, and the address its players, a box's port
+	// forwarding and an SRV record knew all to redo. A refused request changes
+	// nothing.
+	ports, err := s.setServerNetworking(srv.ID, expose, newPorts)
+	if err != nil {
+		writeError(w, nodePortStatus(err), err.Error())
 		return
 	}
 	srv.Expose = expose
@@ -1498,28 +1481,47 @@ func (s *Server) handleReinstallServer(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// allocateNodePorts reserves a stable pool node port for each of a server's
-// ports, returning the port list with NodePort fields set. Ports sharing a
-// number (TCP + UDP) resolve to the same pool entry, so they publish the same
-// external port — which is the point of exposing both protocols on one number.
-func (s *Server) allocateNodePorts(serverID uint, ports []models.PortSpec) ([]models.PortSpec, error) {
-	out := make([]models.PortSpec, len(ports))
-	copy(out, ports)
-	for i := range out {
-		key := portAllocKey(out[i])
-		// Adopt an allocation still held under a legacy, name-based key so an
-		// upgrade (or a template that names its ports) keeps the published port
-		// instead of drawing a new one.
-		if name := out[i].Name; name != "" && name != key {
-			_ = s.Store.RenameNodePort(serverID, name, key)
-		}
-		np, err := s.Store.AllocateNodePort(serverID, key, s.NodePortMin, s.NodePortMax)
-		if err != nil {
-			return nil, err
-		}
-		out[i].NodePort = np
+// setServerNetworking saves a server's exposure and ports, publishing them on
+// stable node ports from the control-plane pool when it is exposed that way.
+// Ports sharing a number (TCP + UDP) resolve to the same pool entry, so they
+// publish the same external port -- which is the point of exposing both
+// protocols on one number. The SFTP port's entry is the reconciler's to keep.
+func (s *Server) setServerNetworking(serverID uint, expose models.Expose, ports []models.PortSpec) ([]models.PortSpec, error) {
+	return s.Store.SetServerNetworking(serverID, expose, ports,
+		expose.ServiceType() == models.ExposeNodePort,
+		[]string{reconciler.SFTPPortName}, s.NodePortMin, s.NodePortMax)
+}
+
+// maxTenantPortNumbers caps the port numbers of a server whose ports someone
+// without the servers admin permission sets. Published on node ports, each
+// number takes an entry of the pool that every server shares, which a single
+// tenant's list of thousands used to empty for all the others. An
+// administrator, or a template they wrote, may go beyond it.
+const maxTenantPortNumbers = 32
+
+// checkPortCount refuses a port list with more than maxTenantPortNumbers
+// numbers from a caller without the servers admin permission, unless it has no
+// more than prev, the list it replaces (or the template's): editing a server
+// an administrator set up with more stays possible.
+func checkPortCount(u *models.User, ports, prev []models.PortSpec) error {
+	if u != nil && u.HasAdminPerm(models.AdminPermServers) {
+		return nil
 	}
-	return out, nil
+	n := portNumbers(ports)
+	if n <= maxTenantPortNumbers || n <= portNumbers(prev) {
+		return nil
+	}
+	return fmt.Errorf("a server may have at most %d port numbers; an administrator can give it more", maxTenantPortNumbers)
+}
+
+// portNumbers counts the distinct numbers of a port list: TCP and UDP on one
+// number share a node port.
+func portNumbers(ports []models.PortSpec) int {
+	seen := map[int32]bool{}
+	for _, p := range ports {
+		seen[p.Port] = true
+	}
+	return len(seen)
 }
 
 // nodePortStatus is the status for a failed node-port allocation: a conflict
@@ -1530,21 +1532,6 @@ func nodePortStatus(err error) int {
 		return http.StatusConflict
 	}
 	return http.StatusInternalServerError
-}
-
-// portAllocKey is a port's key in the node-port pool (store.NodePortKey). Must
-// match between allocation and release so a port frees the key it reserved.
-func portAllocKey(p models.PortSpec) string {
-	return store.NodePortKey(p.Port)
-}
-
-func clearNodePorts(ports []models.PortSpec) []models.PortSpec {
-	out := make([]models.PortSpec, len(ports))
-	copy(out, ports)
-	for i := range out {
-		out[i].NodePort = 0
-	}
-	return out
 }
 
 // authorizeExpose settles what of a server's exposure only an administrator

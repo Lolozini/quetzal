@@ -833,6 +833,76 @@ func (s *Store) UpdateServerNetworking(id uint, expose models.Expose, ports []mo
 		Updates(models.Server{Expose: expose, Ports: ports}).Error
 }
 
+// SetServerNetworking saves a server's exposure and ports and makes its node
+// port entries match them, all in one transaction under the pool lock. Each
+// entry of the server that no port of the list (nor keep, such as the SFTP
+// port's key) names goes back to the pool; with publish, each port gets its
+// entry, an existing one kept, so the address its players know stays put;
+// without, the ports keep their entries for when they are published again. It
+// returns the ports as saved. On error nothing changes.
+//
+// Done in steps, a refused request had already given back the old entries,
+// and two requests at once each gave back only those it had read: the entries
+// of the list that the other overwrote stayed held with nothing to free them,
+// until a tenant's repeated requests had the whole pool.
+func (s *Store) SetServerNetworking(id uint, expose models.Expose, ports []models.PortSpec, publish bool, keep []string, min, max int32) ([]models.PortSpec, error) {
+	out := make([]models.PortSpec, len(ports))
+	copy(out, ports)
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := lockNodePorts(tx); err != nil {
+			return err
+		}
+		wanted := map[string]bool{}
+		for _, name := range keep {
+			wanted[name] = true
+		}
+		for _, p := range out {
+			key := NodePortKey(p.Port)
+			wanted[key] = true
+			// Adopt an entry still held under a legacy, name-based key so an
+			// upgrade (or a template that names its ports) keeps the published
+			// port instead of drawing a new one. A port named like a kept
+			// entry (a game port called "sftp") does not take it over.
+			if slices.Contains(keep, p.Name) {
+				continue
+			}
+			if err := renameNodePort(tx, id, p.Name, key); err != nil {
+				return err
+			}
+		}
+		var held []models.PortAllocation
+		if err := tx.Where("server_id = ?", id).Find(&held).Error; err != nil {
+			return err
+		}
+		for _, a := range held {
+			if wanted[a.PortName] {
+				continue
+			}
+			if err := tx.Where("id = ?", a.ID).Delete(&models.PortAllocation{}).Error; err != nil {
+				return err
+			}
+		}
+		for i := range out {
+			out[i].NodePort = 0
+			if !publish {
+				continue
+			}
+			np, err := allocateNodePort(tx, id, NodePortKey(out[i].Port), min, max)
+			if err != nil {
+				return err
+			}
+			out[i].NodePort = np
+		}
+		return tx.Model(&models.Server{}).Where("id = ?", id).
+			Select("expose", "ports").
+			Updates(models.Server{Expose: expose, Ports: out}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DeleteServer removes a server record and frees any node ports it held. Its
 // open invitations go with it: an ID can be given again to a later server,
 // which an old link must not open. So do its unfinished uploads.
@@ -1033,22 +1103,26 @@ func (s *Store) ReleaseNodePort(serverID uint, name string) error {
 // published port survives a change in how keys are derived. A no-op when the
 // old key isn't held or the new one already is.
 func (s *Store) RenameNodePort(serverID uint, from, to string) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		return renameNodePort(tx, serverID, from, to)
+	})
+}
+
+func renameNodePort(tx *gorm.DB, serverID uint, from, to string) error {
 	if from == "" || to == "" || from == to {
 		return nil
 	}
-	return s.db.Transaction(func(tx *gorm.DB) error {
-		var existing int64
-		if err := tx.Model(&models.PortAllocation{}).
-			Where("server_id = ? AND port_name = ?", serverID, to).Count(&existing).Error; err != nil {
-			return err
-		}
-		if existing > 0 {
-			return nil // the destination already holds a port; nothing to adopt
-		}
-		return tx.Model(&models.PortAllocation{}).
-			Where("server_id = ? AND port_name = ?", serverID, from).
-			Update("port_name", to).Error
-	})
+	var existing int64
+	if err := tx.Model(&models.PortAllocation{}).
+		Where("server_id = ? AND port_name = ?", serverID, to).Count(&existing).Error; err != nil {
+		return err
+	}
+	if existing > 0 {
+		return nil // the destination already holds a port; nothing to adopt
+	}
+	return tx.Model(&models.PortAllocation{}).
+		Where("server_id = ? AND port_name = ?", serverID, from).
+		Update("port_name", to).Error
 }
 
 // ReleaseServerPorts frees every node port held by a server.
