@@ -156,6 +156,19 @@ jobs:
           svc="$(helm template quetzal deploy/quetzal --show-only templates/service.yaml)"
           ! echo "$svc" | grep -q '9091' || fail "the Service publishes the metrics port"
           ! echo "$svc" | grep -q 'metrics' || fail "the Service publishes the metrics port"
+          # In its own namespace, which nothing labels for Pod Security, the
+          # panel holds only what purging a deleted server's backups takes --
+          # never the namespaced role (Deployments, exec, every Secret) -- and
+          # a policy that holds its Jobs there is rendered whatever
+          # admissionPolicy.enabled says.
+          ! echo "$out" | grep -q 'name: quetzal-own-namespace$' || fail "the namespaced role is still bound in the release namespace"
+          role="$(echo "$out" | awk 'BEGIN { RS = "\n---\n" } /\nkind: Role\n/ && /name: quetzal-backup-purge\n/')"
+          [ -n "$role" ] || fail "no backup-purge Role"
+          echo "$role" | grep -q 'resources: \["secrets"\]' || fail "backup-purge Role: secrets"
+          echo "$role" | grep -q 'resources: \["jobs"\]' || fail "backup-purge Role: jobs"
+          ! echo "$role" | grep -Eq '"(get|list|watch|patch|\*)"' || fail "backup-purge Role grants more than create, update and delete"
+          helm template quetzal deploy/quetzal --set admissionPolicy.enabled=false \
+            | grep -q 'name: quetzal-own-namespace-workloads$' || fail "own-namespace policy missing with admissionPolicy.enabled=false"
           # What Kubernetes accepts but mishandles: a port name shared by two
           # containers in the pod (a probe selecting it resolves to the first
           # one), and a namespaced object with no namespace of its own (kubectl
