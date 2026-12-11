@@ -220,7 +220,8 @@ func dropMinecraft(conn net.Conn, w *waker) {
 	name := readMCLoginName(conn)
 	_ = mcDisconnect(conn, mcWakingReason)
 	_ = conn.Close()
-	log.Printf("activator: %s joining from %s wakes the server", name, conn.RemoteAddr())
+	// The name is whatever the client sent: quoted, so it cannot break the line.
+	log.Printf("activator: %q joining from %s wakes the server", name, conn.RemoteAddr())
 	w.trigger()
 }
 

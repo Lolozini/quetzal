@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net"
+	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -197,6 +200,37 @@ func TestDropWakesOnlyOnAMinecraftLogin(t *testing.T) {
 	}
 	_ = c.Close()
 	eventually(t, func() bool { return wakes.Load() == 1 })
+}
+
+// The player's name is whatever the client sent: a line break in it must not
+// forge a log entry, nor an escape sequence reach an operator's terminal.
+func TestDropLogsTheLoginNameQuoted(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	name := "x\n2026/12/07 03:14:15 forged\x1b[2J"
+	client, server := net.Pipe()
+	w, wakes := countingWaker()
+	done := make(chan struct{})
+	go func() { dropMinecraft(server, w); close(done) }()
+	_ = client.SetDeadline(time.Now().Add(5 * time.Second))
+	_, _ = client.Write(mcHandshakeBytes(767, "x", 25565, mcStateLogin))
+	_, _ = client.Write(mcLoginStart(name))
+	_, _ = io.ReadAll(client) // the disconnect, then closed by the activator
+	_ = client.Close()
+	<-done
+	log.SetOutput(os.Stderr) // nothing more is written to logged after this
+	out := logged.String()
+
+	if wakes.Load() != 1 {
+		t.Errorf("%d wakes, want 1", wakes.Load())
+	}
+	if !strings.Contains(out, strconv.Quote(name)+" joining from") {
+		t.Errorf("the name is not logged quoted: %q", out)
+	}
+	if strings.Contains(out, "\n2026/12/07 03:14:15 forged") || strings.ContainsRune(out, '\x1b') {
+		t.Errorf("the name was logged raw: %q", out)
+	}
 }
 
 // On a Minecraft server, the other ports (RCON, query) are not a player.
