@@ -1,0 +1,105 @@
+# The control plane's own namespace is the one place the chart itself lets its
+# account create a workload: the Job that purges a deleted server's backups
+# (rbac.yaml). Nothing else holds that workload in check there. The chart does
+# not create the namespace, so it carries no Pod Security label, and the account
+# may relabel namespaces. A privileged or hostPath pod would be root on the
+# node; this refuses one.
+#
+# Not behind admissionPolicy.enabled. That switch guards the RoleBindings and
+# namespaces the account makes; this goes with the Job right the chart grants,
+# and has to hold whatever role the account ends up with here. Without the other
+# policy it can bind its namespaced role in this namespace too, which is why
+# Deployments are matched as well.
+#
+# The checks are the Pod Security Standards' baseline, written out because no
+# label can be relied on here, and stricter in three places a purge Job never
+# needs: no added capability at all, no SELinux options, no sysctls.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "quetzal.fullname" . }}-own-namespace-workloads
+  labels:
+    {{- include "quetzal.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs"]
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments"]
+  matchConditions:
+    # Only this account, and only in this namespace. The namespaces it creates
+    # enforce Pod Security through their label, and everyone else's workloads
+    # are none of this policy's business.
+    - name: only-the-control-plane-in-its-namespace
+      expression: >-
+        request.namespace == '{{ .Release.Namespace }}' &&
+        request.userInfo.username ==
+        'system:serviceaccount:{{ .Release.Namespace }}:{{ include "quetzal.serviceAccountName" . }}'
+  variables:
+    - name: pod
+      expression: object.spec.template.spec
+    - name: containers
+      expression: >-
+        variables.pod.containers +
+        (has(variables.pod.initContainers) ? variables.pod.initContainers : [])
+  validations:
+    - expression: request.resource.resource == 'jobs'
+      message: Quetzal runs no Deployment in its own namespace, only the Job that purges a deleted server's backups
+    - expression: >-
+        !(has(variables.pod.hostNetwork) && variables.pod.hostNetwork) &&
+        !(has(variables.pod.hostPID) && variables.pod.hostPID) &&
+        !(has(variables.pod.hostIPC) && variables.pod.hostIPC)
+      message: Quetzal's Jobs in its own namespace may not use the node's network, process or IPC namespace
+    - expression: >-
+        !has(variables.pod.volumes) || variables.pod.volumes.all(v, !has(v.hostPath))
+      message: Quetzal's Jobs in its own namespace may not mount a path of the node
+    - expression: >-
+        !has(variables.pod.securityContext) || (
+          (!has(variables.pod.securityContext.sysctls) || size(variables.pod.securityContext.sysctls) == 0) &&
+          !has(variables.pod.securityContext.seLinuxOptions) &&
+          !(has(variables.pod.securityContext.seccompProfile) &&
+            variables.pod.securityContext.seccompProfile.type == 'Unconfined') &&
+          !(has(variables.pod.securityContext.appArmorProfile) &&
+            variables.pod.securityContext.appArmorProfile.type == 'Unconfined') &&
+          !(has(variables.pod.securityContext.windowsOptions) &&
+            has(variables.pod.securityContext.windowsOptions.hostProcess) &&
+            variables.pod.securityContext.windowsOptions.hostProcess))
+      message: Quetzal's Jobs in its own namespace may not set sysctls or SELinux options, run unconfined or as a Windows host process
+    - expression: >-
+        variables.containers.all(c, !has(c.securityContext) || (
+          !(has(c.securityContext.privileged) && c.securityContext.privileged) &&
+          (!has(c.securityContext.capabilities) || !has(c.securityContext.capabilities.add) ||
+            size(c.securityContext.capabilities.add) == 0) &&
+          (!has(c.securityContext.procMount) || c.securityContext.procMount == 'Default') &&
+          !has(c.securityContext.seLinuxOptions) &&
+          !(has(c.securityContext.seccompProfile) && c.securityContext.seccompProfile.type == 'Unconfined') &&
+          !(has(c.securityContext.appArmorProfile) && c.securityContext.appArmorProfile.type == 'Unconfined') &&
+          !(has(c.securityContext.windowsOptions) && has(c.securityContext.windowsOptions.hostProcess) &&
+            c.securityContext.windowsOptions.hostProcess)))
+      message: Quetzal's Jobs in its own namespace may not run a privileged container, add capabilities, unmask /proc, set SELinux options, run unconfined or as a Windows host process
+    - expression: >-
+        variables.containers.all(c, !has(c.ports) ||
+          c.ports.all(p, !has(p.hostPort) || p.hostPort == 0))
+      message: Quetzal's Jobs in its own namespace may not take a port on the node
+    - expression: >-
+        !has(object.spec.template.metadata) || !has(object.spec.template.metadata.annotations) ||
+        object.spec.template.metadata.annotations.all(k,
+          !k.startsWith('container.apparmor.security.beta.kubernetes.io/') ||
+          object.spec.template.metadata.annotations[k] != 'unconfined')
+      message: Quetzal's Jobs in its own namespace may not run unconfined by AppArmor
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "quetzal.fullname" . }}-own-namespace-workloads
+  labels:
+    {{- include "quetzal.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "quetzal.fullname" . }}-own-namespace-workloads
+  validationActions: [Deny]

@@ -7,6 +7,19 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Security
+
+- **The panel's account can no longer run a privileged or hostPath pod in the
+  namespace the chart is installed in.** The chart bound its whole namespaced
+  role there (Deployments, Jobs, exec, every Secret), in a namespace nothing
+  labels for Pod Security, so a stolen token could start a privileged Job and be
+  root on the node. It now holds only what purging a deleted server's backups
+  takes there: creating the Job and its credentials Secret. A new admission
+  policy, installed whatever `admissionPolicy.enabled` says, refuses the account
+  a Deployment in that namespace and holds its Jobs there to the Pod Security
+  `baseline` checks. `helm upgrade` swaps the `-own-namespace` RoleBinding for a
+  `-backup-purge` Role and RoleBinding.
+
 ## [0.21.1] - 2026-11-21
 
 A maintenance release. The `latest` and `main` images can no longer fall back to an

@@ -394,6 +394,13 @@ older than 1.30, leave the policy out of that manifest and the scoping still
 stands, but the escalation becomes possible again — noisily, since creating a
 RoleBinding in kube-system is an audited write where reading a Secret is not.
 
+The namespace the chart is installed in is not one Quetzal creates, so nothing
+labels it for Pod Security. There the account may only create the Job that
+purges a deleted server's backups and that Job's credentials Secret, and a
+second admission policy, which the chart installs whatever
+`admissionPolicy.enabled` says, refuses it a Deployment there and holds those
+Jobs to the `baseline` checks.
+
 Still treat the namespace it runs in with care: it holds the database, the
 encryption key and every stored credential. If you host for others and want a
 hard boundary, register a second cluster and put the game servers there; the

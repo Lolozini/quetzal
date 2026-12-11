@@ -178,6 +178,10 @@ networkPolicy:
 #
 # A ValidatingAdmissionPolicy (GA in Kubernetes 1.30, the chart's minimum).
 # Quetzal runs exactly the same without it; you only lose this guard.
+#
+# The policy over the chart's own namespace (templates/ownnamespacepolicy.yaml)
+# is not under this switch: it goes with the purge Job right the chart grants
+# there, and keeps that Job from being a privileged or hostPath pod.
 admissionPolicy:
   enabled: true
   # The prefix of the namespaces Quetzal owns. Change it only if you have also

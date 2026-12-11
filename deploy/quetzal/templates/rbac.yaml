@@ -103,20 +103,43 @@ subjects:
     name: {{ include "quetzal.serviceAccountName" . }}
     namespace: {{ .Release.Namespace }}
 ---
-# The control plane's own namespace is one it does not create, so its binding is
-# shipped rather than made at runtime. The purge Job and its credentials live
-# here.
+# The control plane's own namespace is one it does not create, so its rights
+# there are shipped rather than granted at runtime. They are only what purging a
+# deleted server's backups takes: the Job, and the Secret with its credentials —
+# created, rewritten when one is left over, handed to the Job or removed. Not
+# the namespaced role: that carries Deployments, exec and reading every Secret,
+# none of which the panel does here, in a namespace the chart does not create
+# and so cannot label for Pod Security. The Jobs it does create are held to the
+# baseline checks by ownnamespacepolicy.yaml.
+#
+# Named apart from the binding it replaces (-own-namespace): a RoleBinding's
+# roleRef is immutable, so an upgrade that repointed that one would be refused.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "quetzal.fullname" . }}-backup-purge
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "quetzal.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create", "update", "delete"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create"]
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ include "quetzal.fullname" . }}-own-namespace
+  name: {{ include "quetzal.fullname" . }}-backup-purge
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "quetzal.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: {{ include "quetzal.fullname" . }}-namespaced
+  kind: Role
+  name: {{ include "quetzal.fullname" . }}-backup-purge
 subjects:
   - kind: ServiceAccount
     name: {{ include "quetzal.serviceAccountName" . }}
