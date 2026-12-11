@@ -1,7 +1,6 @@
 package sshd
 
 import (
-	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -85,11 +84,15 @@ func TestASetstatOfSizeAndModeNamesBoth(t *testing.T) {
 	}
 	r := rootedHandlers(dir).FileCmd.(*root)
 	t.Cleanup(func() { _ = r.Close() })
-	req := sftp.NewRequest("Setstat", "/level.dat")
-	// SSH_FXP_SETSTAT's attributes: the size, then the permissions.
-	req.Flags = 0x1 | 0x4
-	req.Attrs = binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint64(nil, 0), 0o600)
-	made, err := r.setstatOps(req)
+	// One SSH_FXP_SETSTAT with a size and permissions, as a client may send it
+	// (pkg/sftp's own client sends them apart). The library fills a request's
+	// attribute flags only from a packet, so the parsed attributes go to
+	// setAttrs directly.
+	p, err := r.safe("/level.dat", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := r.setAttrs(p, sftp.FileAttrFlags{Size: true, Permissions: true}, &sftp.FileStat{Size: 0, Mode: 0o600})
 	if err != nil {
 		t.Fatal(err)
 	}

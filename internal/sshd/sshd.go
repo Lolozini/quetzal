@@ -465,9 +465,13 @@ func (r *root) symlink(target, link string) error {
 // "chmod" for the mode. A change already made when a later one fails is named
 // with the error, so that the log misses no change.
 func (r *root) setstat(p string, req *sftp.Request) ([]string, error) {
-	attr := req.Attributes()
-	if !req.AttrFlags().Size {
-		if req.AttrFlags().Permissions {
+	return r.setAttrs(p, req.AttrFlags(), req.Attributes())
+}
+
+// setAttrs is setstat for the attributes and flags a request was parsed into.
+func (r *root) setAttrs(p string, flags sftp.FileAttrFlags, attr *sftp.FileStat) ([]string, error) {
+	if !flags.Size {
+		if flags.Permissions {
 			// Chmod must also work on a file the owner cannot read. Root.Chmod
 			// uses a pinned parent and AT_SYMLINK_NOFOLLOW on Linux: a swap
 			// can affect the link itself, never a target outside the root.
@@ -486,7 +490,7 @@ func (r *root) setstat(p string, req *sftp.Request) ([]string, error) {
 	if err := f.Truncate(int64(attr.Size)); err != nil {
 		return nil, err
 	}
-	if req.AttrFlags().Permissions {
+	if flags.Permissions {
 		if err := f.Chmod(attr.FileMode()); err != nil {
 			// The file is truncated all the same.
 			return []string{"truncate"}, err
