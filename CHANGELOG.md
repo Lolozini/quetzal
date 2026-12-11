@@ -96,6 +96,9 @@ releases may include breaking changes).
   the address holding the most is closed instead.
 - The player name of a Minecraft login is escaped in the activator's log, so a
   crafted name can no longer forge log lines.
+- Go 1.27.5, `github.com/pkg/sftp` 1.13.13 and `golang.org/x/net` 0.64.0. The SFTP
+  library could be crashed by a client pipelining OPEN with READ or WRITE
+  (GO-2026-7077), and HTTP/2 spent excessive CPU on many trailers (GO-2026-7052).
 
 ### Documentation
 
