@@ -90,7 +90,11 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := s.Store.CreateSchedule(sc); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		if errors.Is(err, store.ErrTooManySchedules) {
+			writeError(w, http.StatusConflict, err.Error()+"; delete one first")
+		} else {
+			writeError(w, http.StatusInternalServerError, err.Error())
+		}
 		return
 	}
 	s.audit(r, srv.ID, "schedule.create", sc.Name+" ("+summarizeTasks(tasks)+" @ "+sc.Cron+")")
@@ -282,6 +286,13 @@ func validateSchedule(req scheduleRequest) ([]models.ScheduleTask, error) {
 	}
 	if _, err := scheduler.NextRunIn(req.Cron, time.Now(), req.Timezone); err != nil {
 		return nil, errors.New("invalid cron expression: " + err.Error())
+	}
+	// An enabled schedule must not fire on every controller tick. Only an
+	// enabled one fires, so one saved before this check can still be disabled.
+	if req.Enabled {
+		if err := scheduler.CheckFiring(req.Cron, time.Now(), req.Timezone); err != nil {
+			return nil, errors.New("invalid cron expression: " + err.Error())
+		}
 	}
 	tasks := req.Tasks
 	if len(tasks) == 0 && req.Action != "" {

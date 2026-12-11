@@ -93,6 +93,28 @@ func NextRunIn(expr string, after time.Time, tz string) (time.Time, error) {
 	return sched.Next(after.In(loc)), nil
 }
 
+// MinInterval is the shortest time a schedule may leave between two firings. A
+// five-field expression cannot go below a minute; "@every" can, down to a
+// second, and the controller would then start the chain on every tick.
+const MinInterval = time.Minute
+
+// CheckFiring refuses an expression the controller would fire on every tick:
+// one that repeats sooner than MinInterval ("@every 1s"), or one that never
+// comes round ("0 0 30 2 *"), whose next run reads as the zero time.
+func CheckFiring(expr string, after time.Time, tz string) error {
+	next, err := NextRunIn(expr, after, tz)
+	if err != nil {
+		return err
+	}
+	if next.IsZero() {
+		return errors.New("it never fires")
+	}
+	if then, err := NextRunIn(expr, next, tz); err == nil && !then.IsZero() && then.Sub(next) < MinInterval {
+		return errors.New("it fires more often than once a minute")
+	}
+	return nil
+}
+
 // LoadZone resolves an IANA zone name, with empty meaning the process's own.
 // The binary embeds the zone database (see the time/tzdata import in the
 // commands): the runtime image is distroless and carries no /usr/share/zoneinfo,
@@ -139,7 +161,9 @@ func (s *Scheduler) Tick(ctx context.Context) {
 			}
 			continue
 		}
-		if now.Before(*sc.NextRun) {
+		// A zero NextRun is a cron that never comes round: it is never due,
+		// where reading it as a time long past fired it on every tick.
+		if sc.NextRun.IsZero() || now.Before(*sc.NextRun) {
 			continue
 		}
 		// Claim the run and advance NextRun together: no stale snapshot may

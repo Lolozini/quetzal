@@ -19,6 +19,12 @@ const (
 	MaxTaskOffsetSeconds = 24 * 3600 // 24h cap on an inter-task delay
 )
 
+// MaxSchedulesPerServer bounds how many schedules one server may have. Every
+// enabled schedule is looked at on each controller tick, which all tenants
+// share, so a server with no limit could keep that loop, the database and the
+// kube API busy for everyone.
+const MaxSchedulesPerServer = 50
+
 // ScheduleTask is one step in a schedule's chain. Tasks run in order; TimeOffset
 // is how long to wait before this task (after the previous one), enabling
 // patterns like "warn players → wait → stop → wait → backup → start". A failing

@@ -1567,9 +1567,28 @@ func pruneBackups(tx *gorm.DB, serverID uint, target string, keepLast int) error
 
 // ---- Schedules ----
 
-// CreateSchedule inserts a schedule.
+// ErrTooManySchedules means the server already has MaxSchedulesPerServer
+// schedules.
+var ErrTooManySchedules = fmt.Errorf("a server can have at most %d schedules", models.MaxSchedulesPerServer)
+
+// CreateSchedule inserts a schedule, unless its server already has
+// MaxSchedulesPerServer of them. The server's row serializes the count across
+// API replicas (SQLite already runs one write transaction at a time).
 func (s *Store) CreateSchedule(sc *models.Schedule) error {
-	return s.db.Create(sc).Error
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		var srv []models.Server
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", sc.ServerID).Find(&srv).Error; err != nil {
+			return err
+		}
+		var n int64
+		if err := tx.Model(&models.Schedule{}).Where("server_id = ?", sc.ServerID).Count(&n).Error; err != nil {
+			return err
+		}
+		if n >= models.MaxSchedulesPerServer {
+			return ErrTooManySchedules
+		}
+		return tx.Create(sc).Error
+	})
 }
 
 // GetSchedule returns a schedule by ID.

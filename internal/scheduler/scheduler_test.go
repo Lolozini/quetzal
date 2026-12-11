@@ -486,6 +486,42 @@ func TestNextRunRejectsBadCron(t *testing.T) {
 	}
 }
 
+func TestCheckFiringRefusesEveryTickCrons(t *testing.T) {
+	now := time.Now()
+	for _, expr := range []string{"@every 1s", "@every 59s", "@every -1h", "0 0 30 2 *"} {
+		if err := CheckFiring(expr, now, ""); err == nil {
+			t.Errorf("%q accepted, want refused", expr)
+		}
+	}
+	for _, expr := range []string{"* * * * *", "@every 1m", "@hourly", "0 4 * * *", "0 0 29 2 *"} {
+		if err := CheckFiring(expr, now, "Europe/Paris"); err != nil {
+			t.Errorf("%q refused: %v", expr, err)
+		}
+	}
+}
+
+// A cron that never comes round has a zero next run, which read as a time long
+// past and fired the chain on every tick.
+func TestTickNeverFiresAZeroNextRun(t *testing.T) {
+	st := testStore(t)
+	srv := &models.Server{Slug: "s", Namespace: "ns", DesiredState: models.StateStopped}
+	if err := st.CreateServer(srv); err != nil {
+		t.Fatal(err)
+	}
+	sc := &models.Schedule{ServerID: srv.ID, Name: "feb 30", Cron: "0 0 30 2 *", Action: models.SchedStart, Enabled: true}
+	if err := st.CreateSchedule(sc); err != nil {
+		t.Fatal(err)
+	}
+	m := &mockExec{st: st}
+	s := New(st, m)
+	for range 3 {
+		runTick(s, context.Background())
+	}
+	if m.started != 0 {
+		t.Errorf("Start called %d times, want 0", m.started)
+	}
+}
+
 // A scheduled start during a cross-cluster transfer would put a pod back on the
 // volume the transfer is waiting to have to itself, and the transfer would wait
 // for good. The API refuses it; the scheduler must too.

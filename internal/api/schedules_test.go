@@ -99,6 +99,54 @@ func TestScheduleChainValidation(t *testing.T) {
 	}
 }
 
+// A schedule whose cron repeats faster than the controller's tick, or never
+// comes round (a zero next run, always due), fired on every tick, and a server
+// could have any number of them: one tenant kept the loop, the database and the
+// kube API that every tenant shares busy.
+func TestScheduleFiringAndCountAreBounded(t *testing.T) {
+	_, admin, base := newServerForSchedules(t)
+	tasks := []map[string]any{{"action": "restart"}}
+
+	for _, cron := range []string{"@every 1s", "@every 59s", "@every -1h", "0 0 30 2 *"} {
+		r := post(t, admin, base, map[string]any{"name": "x", "cron": cron, "enabled": true, "tasks": tasks})
+		r.Body.Close()
+		if r.StatusCode != http.StatusBadRequest {
+			t.Errorf("cron %q = %d, want 400", cron, r.StatusCode)
+		}
+	}
+
+	// A disabled one fires nothing; arming it is what is refused.
+	r := post(t, admin, base, map[string]any{"name": "off", "cron": "@every 1s", "enabled": false, "tasks": tasks})
+	var off models.Schedule
+	json.NewDecoder(r.Body).Decode(&off)
+	r.Body.Close()
+	if r.StatusCode != http.StatusCreated {
+		t.Fatalf("disabled schedule = %d, want 201", r.StatusCode)
+	}
+	pr := doPatch(t, admin, base+"/"+itoa(off.ID), map[string]any{"enabled": true})
+	pr.Body.Close()
+	if pr.StatusCode != http.StatusBadRequest {
+		t.Errorf("enabling @every 1s = %d, want 400", pr.StatusCode)
+	}
+
+	for i := 1; i < models.MaxSchedulesPerServer; i++ {
+		cron := "0 4 * * *"
+		if i == 1 {
+			cron = "@every 1m"
+		}
+		r := post(t, admin, base, map[string]any{"name": "x", "cron": cron, "enabled": true, "tasks": tasks})
+		r.Body.Close()
+		if r.StatusCode != http.StatusCreated {
+			t.Fatalf("schedule %d (%s) = %d, want 201", i+1, cron, r.StatusCode)
+		}
+	}
+	r = post(t, admin, base, map[string]any{"name": "one too many", "cron": "0 4 * * *", "enabled": true, "tasks": tasks})
+	r.Body.Close()
+	if r.StatusCode != http.StatusConflict {
+		t.Errorf("schedule past the cap = %d, want 409", r.StatusCode)
+	}
+}
+
 func TestScheduleUpdateToChain(t *testing.T) {
 	_, admin, base := newServerForSchedules(t)
 	r := post(t, admin, base, map[string]any{"name": "x", "cron": "0 4 * * *", "action": "restart", "enabled": true})
