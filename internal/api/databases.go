@@ -196,6 +196,7 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 	h.ConnectPort = req.ConnectPort
 	h.MaxDatabases = req.MaxDatabases
 	if h.Kind == models.DBHostExternal {
+		oldHost, oldPort, oldUser := h.Host, h.Port, h.AdminUser
 		if hh := strings.TrimSpace(req.Host); hh != "" {
 			h.Host = hh
 		}
@@ -204,6 +205,13 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 		}
 		if au := strings.TrimSpace(req.AdminUser); au != "" {
 			h.AdminUser = au
+		}
+		// The stored admin password was entered for one server and one account.
+		// Pointing the host elsewhere while keeping it would hand that secret,
+		// unseen by whoever edits the host, to the new address on the next check.
+		if (h.Host != oldHost || h.Port != oldPort || h.AdminUser != oldUser) && req.AdminPassword == nil {
+			writeError(w, http.StatusBadRequest, "adminPassword is required when host, port or adminUser changes")
+			return
 		}
 	} else {
 		if size := strings.TrimSpace(req.StorageSize); size != "" {
