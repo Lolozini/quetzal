@@ -9,10 +9,31 @@
 package ratelimit
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"math"
 	"sync"
 	"time"
 )
+
+// maxKeyLen bounds the key a limiter keeps, in its map and in shared storage.
+// A key is often what a client sent -- the username of an unauthenticated
+// login, the identifier of a password reset -- and a request body may carry a
+// megabyte of it: kept as it came, every attempt held that much memory, and
+// wrote that much to the database, for the length of a window. A longer key is
+// kept as its SHA-256 instead, still one counter per key. The digest's form is
+// longer than maxKeyLen, so it can never be mistaken for a key kept as it came;
+// 64 leaves usernames, addresses and device ids as they are.
+const maxKeyLen = 64
+
+// boundKey returns the form of key the limiter keeps.
+func boundKey(key string) string {
+	if len(key) <= maxKeyLen {
+		return key
+	}
+	sum := sha256.Sum256([]byte(key))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
 
 // Limiter counts attempts per key within a fixed window and blocks once a key
 // exceeds the limit until its window rolls over.
@@ -65,6 +86,7 @@ func (l *Limiter) Allow(key string) bool {
 	if l == nil || l.limit <= 0 {
 		return true
 	}
+	key = boundKey(key)
 	now := time.Now()
 	if b, prefix := l.sharing(); b != nil {
 		ok, reset, err := b.RateAllow(prefix+key, l.limit, l.window, now)
@@ -97,6 +119,7 @@ func (l *Limiter) Reset(key string) {
 	if l == nil {
 		return
 	}
+	key = boundKey(key)
 	if b, prefix := l.sharing(); b != nil {
 		_ = b.RateReset(prefix + key)
 	}
@@ -118,6 +141,7 @@ func (l *Limiter) RetryAfter(key string) int {
 	if l == nil || l.limit <= 0 {
 		return 0
 	}
+	key = boundKey(key)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	c := l.hits[key]
