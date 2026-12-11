@@ -31,6 +31,76 @@ releases may include breaking changes).
   password reset, which does not clear a second factor, no longer let them sign in.
   The API takes `password` in the body of `POST /api/me/2fa/enable`; the panel asks
   for it.
+- **The panel connects to external database hosts over verified TLS.** The admin
+  login and every database password it sets went over the network in clear. Each
+  external host now has a `tlsMode` (`verify` by default, `skip-verify` or
+  `disabled` only when an administrator picks them) and an optional `tlsCA` for a
+  private CA. **Upgrading:** every external host that already exists is checked in
+  `verify` mode, so its server needs a certificate that chains to the system roots
+  (or to the host's `tlsCA`) and names the host's address; otherwise set its mode
+  with `PUT /api/database-hosts/{id}` before or right after the upgrade. Managed
+  hosts are reached in-cluster and do not change.
+- **Moving an external database host, or weakening its TLS, asks for its admin
+  password again.** A `PATCH` that changes `host`, `port` or `adminUser`, lowers
+  `tlsMode` or changes `tlsCA` is refused (400) without `adminPassword`, so the
+  stored password is never sent to an address or a certificate it was not entered
+  for.
+- **Only superadmins can change the backup runner image.** The image runs with the
+  backup credentials, the servers' database passwords and their data, and an
+  administrator holding only the settings permission could pick it. Such a change
+  is now refused (403), and the audit log records image changes. An image stored
+  before this release stays: check it in the backup settings.
+- **Changing a notification channel's endpoint drops its stored secret.** Changing
+  an email channel's SMTP host, port or TLS, or a webhook's URL, kept the stored
+  password or signing secret, which then went to the new endpoint. Send it again
+  with the new endpoint.
+- **A template slug can no longer turn a click into a request on another object.**
+  The panel put slugs into API paths unencoded, so an imported template named
+  `../servers/7` made an administrator's "Delete template" delete server 7. Slugs are
+  encoded now, and an import refuses a slug holding `/` or `\`, or equal to `.` or
+  `..`.
+- Listing a large directory no longer holds the whole listing in the panel's
+  memory: it is streamed, and a single entry is capped at 4 KiB.
+- **Subusers without the settings permission no longer see a server's
+  environment.** An imported egg can keep an RCON or admin password there without
+  marking it secret; `env` is now `null` for them in the server and the server list.
+- Rate-limit keys longer than 64 bytes are kept as a hash, so a login with a huge
+  username no longer stores it in memory and in the database.
+- **Archive extraction stays inside the chosen directory.** Members were written
+  through symbolic links that earlier members of the same archive had created, so
+  an archive could write anywhere in the server's files. Link targets must now stay
+  inside the destination.
+- **Schedules are capped at 50 per server and can no longer fire more than once a
+  minute.** `@every 1s`, or a cron that never comes round, fired on every controller
+  pass and loaded the controller, the database and the audit log for everyone.
+  Creating or enabling such a schedule is refused (400), and a 51st one gets 409.
+  **Upgrading:** schedules saved before keep running as they are until they are
+  edited or disabled.
+- A resource limit too large for a 64-bit number no longer wraps to a negative
+  value in the quota totals: it counts as the largest value, which no quota allows.
+- SFTP truncations and permission changes are recorded in the audit log (they were
+  logged as `setstat` and dropped). It takes effect as each server's SFTP container
+  restarts on the new image.
+- **The client address behind a proxy is read from every `X-Forwarded-For` line.**
+  Only the first line was read, so behind a proxy that adds its own line the client
+  chose the address its rate limits counted against.
+- A forgot-password request answers in the same time whether the account exists or
+  not: the lookup and the mail run after the reply.
+- SFTP sessions are logged under the account the key belongs to, not the name as
+  the client typed it (which matched other accounts by Unicode case folding).
+- A backup that a cluster transfer is committing can no longer be deleted (409):
+  deleting it left the server frozen for good.
+- **One source can no longer keep every player out of a sleeping Minecraft
+  server.** In drop mode, its 64 pending connection slots could all be held by one
+  address; a newcomer is now always let in, and the oldest pending connection of
+  the address holding the most is closed instead.
+- The player name of a Minecraft login is escaped in the activator's log, so a
+  crafted name can no longer forge log lines.
+
+### Documentation
+
+- Every documented install publishes the panel over HTTPS (`ingress.tls`), so its
+  session cookies are `Secure`.
 
 ## [0.21.1] - 2026-11-21
 
