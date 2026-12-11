@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -88,12 +89,14 @@ const (
 	mcTimeout = 5 * time.Second
 	// maxPending bounds the connections being read at once on a port, so a
 	// flood costs a bounded amount; past it, connections are closed unread and
-	// a player's client simply retries.
+	// a player's client simply retries. On a Minecraft game port an older one is
+	// closed instead (mcPending).
 	maxPending = 64
 )
 
 func dropListen(ln net.Listener, port string, w *waker, gate wakeGate) {
 	slots := make(chan struct{}, maxPending)
+	var logins mcPending
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -120,15 +123,82 @@ func dropListen(ln net.Listener, port string, w *waker, gate wakeGate) {
 			// RCON, query and the like are not a player joining.
 			_ = conn.Close()
 		default:
-			select {
-			case slots <- struct{}{}:
-				go func() {
-					defer func() { <-slots }()
-					dropMinecraft(conn, w)
-				}()
-			default:
-				_ = conn.Close()
-			}
+			e := logins.admit(conn)
+			go func() {
+				defer logins.done(e)
+				dropMinecraft(conn, w)
+			}()
+		}
+	}
+}
+
+// mcPending holds the connections to a Minecraft game port that are still being
+// read, at most maxPending of them. A full pool used to close every newcomer
+// unread, and a connection that never sends a byte holds its place for
+// mcTimeout without waking anything: 64 silent connections, renewed every five
+// seconds, turned every player's login away and the server never woke. A
+// newcomer is now always let in, and room is made by closing the oldest
+// connection of the source holding the most, so a flood from other addresses
+// closes its own connections first. One from the players' own address (a proxy,
+// a NAT) has to open maxPending connections in the instant it takes to read a
+// player's handshake, which the client sends at once. Below maxPending nothing
+// changes.
+type mcPending struct {
+	mu    sync.Mutex
+	conns []*pendingConn // oldest first
+}
+
+type pendingConn struct {
+	conn   net.Conn
+	source string // sourceIP
+}
+
+// admit adds conn to the pool, closing the connection evictable names first
+// when the pool is full. A closed connection's read fails at once, so its
+// handler is gone right after.
+func (p *mcPending) admit(conn net.Conn) *pendingConn {
+	e := &pendingConn{conn: conn, source: sourceIP(conn.RemoteAddr())}
+	var out net.Conn
+	p.mu.Lock()
+	if len(p.conns) >= maxPending {
+		i := p.evictable()
+		out = p.conns[i].conn
+		p.conns = slices.Delete(p.conns, i, i+1)
+	}
+	p.conns = append(p.conns, e)
+	p.mu.Unlock()
+	if out != nil {
+		_ = out.Close()
+	}
+	return e
+}
+
+// evictable is the index of the oldest connection of the source that holds the
+// most. p.mu must be held, with the pool not empty.
+func (p *mcPending) evictable() int {
+	held := make(map[string]int, len(p.conns))
+	most := 0
+	for _, c := range p.conns {
+		held[c.source]++
+		most = max(most, held[c.source])
+	}
+	for i, c := range p.conns {
+		if held[c.source] == most {
+			return i
+		}
+	}
+	return 0
+}
+
+// done gives back e's place once its connection is handled, unless admit
+// already took it.
+func (p *mcPending) done(e *pendingConn) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i, c := range p.conns {
+		if c == e {
+			p.conns = slices.Delete(p.conns, i, i+1)
+			return
 		}
 	}
 }

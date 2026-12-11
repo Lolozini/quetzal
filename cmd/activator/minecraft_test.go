@@ -214,6 +214,95 @@ func TestDropIgnoresTheOtherPortsOfAMinecraftServer(t *testing.T) {
 	}
 }
 
+// A full pool closed every newcomer unread, and a silent connection holds its
+// place for mcTimeout without waking anything: maxPending of them, renewed
+// every few seconds, kept every player from waking the server. A newcomer now
+// takes the place of an older connection.
+func TestDropSilentConnectionsCannotKeepAPlayerOut(t *testing.T) {
+	ln, port := listen(t)
+	w, wakes := countingWaker()
+	go dropListen(ln, port, w, wakeGate{protocol: "minecraft", gamePort: port})
+	addr := ln.Addr().String()
+
+	for i := 0; i < maxPending; i++ {
+		c := dial(t, addr)
+		t.Cleanup(func() { _ = c.Close() })
+	}
+	c := dial(t, addr)
+	defer c.Close()
+	if reason := joinAndReadReason(t, c); reason != mcWakingReason {
+		t.Errorf("disconnect reason %q", reason)
+	}
+	eventually(t, func() bool { return wakes.Load() == 1 })
+}
+
+// fakeConn is a connection from a given address that records being closed.
+type fakeConn struct {
+	net.Conn
+	from   net.Addr
+	closed bool
+}
+
+func (c *fakeConn) RemoteAddr() net.Addr { return c.from }
+func (c *fakeConn) Close() error         { c.closed = true; return nil }
+
+func connFrom(ip string) *fakeConn {
+	return &fakeConn{from: &net.TCPAddr{IP: net.ParseIP(ip), Port: 40000}}
+}
+
+func TestPendingMakesRoomFromTheBusiestSource(t *testing.T) {
+	// Players behind one proxy or NAT keep the whole pool while nobody else
+	// competes for it.
+	var p mcPending
+	var proxied []*pendingConn
+	for i := 0; i < maxPending; i++ {
+		proxied = append(proxied, p.admit(connFrom("192.0.2.1")))
+	}
+	for _, e := range proxied {
+		if e.conn.(*fakeConn).closed {
+			t.Fatal("a connection was closed while the pool had room")
+		}
+		p.done(e)
+	}
+	if len(p.conns) != 0 {
+		t.Fatalf("%d connections still held after they were all done", len(p.conns))
+	}
+
+	// A flood from another address that fills the pool and keeps coming closes
+	// its own connections, oldest first, and never the player's.
+	player := connFrom("192.0.2.10")
+	p.admit(player)
+	var flood []*pendingConn
+	for i := 0; i < 3*maxPending; i++ {
+		flood = append(flood, p.admit(connFrom("198.51.100.7")))
+	}
+	if player.closed {
+		t.Fatal("a flood from another address closed the player's connection")
+	}
+	for i, e := range flood {
+		if want := i < len(flood)-(maxPending-1); e.conn.(*fakeConn).closed != want {
+			t.Fatalf("flood connection %d: closed %v, want %v", i, !want, want)
+		}
+	}
+	p.done(flood[0]) // closed to make room: its place is already gone
+	if len(p.conns) != maxPending {
+		t.Fatalf("the pool holds %d, want %d", len(p.conns), maxPending)
+	}
+
+	// When everyone shares one address, the oldest connection makes room for
+	// the newcomer.
+	var q mcPending
+	var shared []*fakeConn
+	for i := 0; i <= maxPending; i++ {
+		c := connFrom("203.0.113.5")
+		shared = append(shared, c)
+		q.admit(c)
+	}
+	if !shared[0].closed || shared[maxPending].closed {
+		t.Fatalf("one address: oldest closed %v, newcomer closed %v", shared[0].closed, shared[maxPending].closed)
+	}
+}
+
 // Other games wake on any connection but a port scan: see
 // TestDropIgnoresPortScans.
 func TestDropWakesOnAnyConnectionForOtherGames(t *testing.T) {
