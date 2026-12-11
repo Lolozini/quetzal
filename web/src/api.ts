@@ -17,6 +17,7 @@ export interface User {
   maxServers?: number;
   maxMemoryMB?: number;
   maxCpuMilli?: number;
+  maxStorageMB?: number;
   twoFactorEnabled?: boolean;
   // Set when the panel requires a second factor and this account has none: the
   // session reaches only enrolment until it does.

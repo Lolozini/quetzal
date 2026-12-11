@@ -2743,6 +2743,7 @@ components:
         maxServers: { type: integer, description: "Servers the account may own: -1 = unlimited, 0 = none. Admins are exempt." }
         maxMemoryMB: { type: integer, format: int64, description: "Total memory limit (MiB) of its servers: -1 = unlimited, 0 = none" }
         maxCpuMilli: { type: integer, format: int64, description: "Total CPU limit (millicores) of its servers: -1 = unlimited, 0 = none" }
+        maxStorageMB: { type: integer, format: int64, description: "Total data volume size (MiB) of its servers: -1 = unlimited, 0 = none" }
         twoFactorEnabled: { type: boolean }
         createdAt: { type: string, format: date-time }
     AdminRole:
@@ -2777,6 +2778,7 @@ components:
         maxServers: { type: integer, description: "-1 = unlimited, 0 = none. A new account left without it may own no server." }
         maxMemoryMB: { type: integer, format: int64, description: "-1 = unlimited (a new account's default), 0 = none" }
         maxCpuMilli: { type: integer, format: int64, description: "-1 = unlimited (a new account's default), 0 = none" }
+        maxStorageMB: { type: integer, format: int64, description: "-1 = unlimited (a new account's default), 0 = none" }
     Resources:
       type: object
       properties:
@@ -2786,7 +2788,13 @@ components:
       type: object
       properties:
         type: { type: string, enum: [pvc], default: pvc }
-        size: { type: string, example: "10Gi" }
+        size:
+          type: string
+          example: "10Gi"
+          description: >-
+            Without the servers admin permission, at most the panel's maximum
+            (the chart's maxVolumeSize, 100Gi by default) and within the
+            owner's storage quota: 403 otherwise.
         storageClass: { type: string, description: "empty = cluster default" }
         retainOnDelete: { type: boolean }
     Port:

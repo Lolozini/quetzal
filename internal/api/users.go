@@ -51,16 +51,18 @@ type createUserRequest struct {
 	Email    string `json:"email"`
 	IsAdmin  bool   `json:"isAdmin"`
 	// Quotas left out take the defaults of a new account: no server, and no
-	// bound on memory or CPU (see models.User).
-	MaxServers  *int   `json:"maxServers,omitempty"`
-	MaxMemoryMB *int64 `json:"maxMemoryMB,omitempty"`
-	MaxCPUMilli *int64 `json:"maxCpuMilli,omitempty"`
+	// bound on memory, CPU or storage (see models.User).
+	MaxServers   *int   `json:"maxServers,omitempty"`
+	MaxMemoryMB  *int64 `json:"maxMemoryMB,omitempty"`
+	MaxCPUMilli  *int64 `json:"maxCpuMilli,omitempty"`
+	MaxStorageMB *int64 `json:"maxStorageMB,omitempty"`
 }
 
 // validQuotas reports whether quota values mean something: QuotaUnlimited, 0
 // (none) or a bound.
-func validQuotas(servers int, memMB, cpuMilli int64) bool {
-	return servers >= models.QuotaUnlimited && memMB >= models.QuotaUnlimited && cpuMilli >= models.QuotaUnlimited
+func validQuotas(servers int, memMB, cpuMilli, storageMB int64) bool {
+	return servers >= models.QuotaUnlimited && memMB >= models.QuotaUnlimited &&
+		cpuMilli >= models.QuotaUnlimited && storageMB >= models.QuotaUnlimited
 }
 
 // quotasInvalid is the answer to quota values that mean nothing.
@@ -103,9 +105,10 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A new account is closed: it may own no server until an administrator
-	// gives it some. Memory and CPU are left unbounded, so giving it servers
-	// is all it takes to open it.
-	maxServers, maxMem, maxCPU := 0, int64(models.QuotaUnlimited), int64(models.QuotaUnlimited)
+	// gives it some. Memory, CPU and storage are left unbounded, so giving it
+	// servers is all it takes to open it (each volume stays within the panel's
+	// maximum size).
+	maxServers, maxMem, maxCPU, maxStorage := 0, int64(models.QuotaUnlimited), int64(models.QuotaUnlimited), int64(models.QuotaUnlimited)
 	if req.MaxServers != nil {
 		maxServers = *req.MaxServers
 	}
@@ -115,7 +118,10 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	if req.MaxCPUMilli != nil {
 		maxCPU = *req.MaxCPUMilli
 	}
-	if !validQuotas(maxServers, maxMem, maxCPU) {
+	if req.MaxStorageMB != nil {
+		maxStorage = *req.MaxStorageMB
+	}
+	if !validQuotas(maxServers, maxMem, maxCPU, maxStorage) {
 		writeError(w, http.StatusBadRequest, quotasInvalid)
 		return
 	}
@@ -126,7 +132,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	u := &models.User{
 		Username: req.Username, PasswordHash: hash, Email: email, IsAdmin: req.IsAdmin,
-		MaxServers: maxServers, MaxMemoryMB: maxMem, MaxCPUMilli: maxCPU,
+		MaxServers: maxServers, MaxMemoryMB: maxMem, MaxCPUMilli: maxCPU, MaxStorageMB: maxStorage,
 	}
 	if err := s.Store.CreateUser(u); err != nil {
 		if errors.Is(err, store.ErrDuplicate) {
@@ -145,12 +151,13 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 // request that only reset a password -- as the API documents it can -- also set
 // the account's quotas to 0, which then meant unlimited, and demoted an admin.
 type updateUserRequest struct {
-	IsAdmin     *bool   `json:"isAdmin,omitempty"`
-	MaxServers  *int    `json:"maxServers,omitempty"`
-	MaxMemoryMB *int64  `json:"maxMemoryMB,omitempty"`
-	MaxCPUMilli *int64  `json:"maxCpuMilli,omitempty"`
-	Password    *string `json:"password,omitempty"` // optional reset
-	Email       *string `json:"email,omitempty"`    // optional set/clear
+	IsAdmin      *bool   `json:"isAdmin,omitempty"`
+	MaxServers   *int    `json:"maxServers,omitempty"`
+	MaxMemoryMB  *int64  `json:"maxMemoryMB,omitempty"`
+	MaxCPUMilli  *int64  `json:"maxCpuMilli,omitempty"`
+	MaxStorageMB *int64  `json:"maxStorageMB,omitempty"`
+	Password     *string `json:"password,omitempty"` // optional reset
+	Email        *string `json:"email,omitempty"`    // optional set/clear
 }
 
 func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
@@ -170,7 +177,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	if req.IsAdmin != nil {
 		isAdmin = *req.IsAdmin
 	}
-	maxServers, maxMem, maxCPU := target.MaxServers, target.MaxMemoryMB, target.MaxCPUMilli
+	maxServers, maxMem, maxCPU, maxStorage := target.MaxServers, target.MaxMemoryMB, target.MaxCPUMilli, target.MaxStorageMB
 	if req.MaxServers != nil {
 		maxServers = *req.MaxServers
 	}
@@ -179,6 +186,9 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.MaxCPUMilli != nil {
 		maxCPU = *req.MaxCPUMilli
+	}
+	if req.MaxStorageMB != nil {
+		maxStorage = *req.MaxStorageMB
 	}
 	// Admin accounts are superadmin territory: a scoped users-admin may manage
 	// regular users but must not touch any account with admin standing (a
@@ -195,7 +205,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !validQuotas(maxServers, maxMem, maxCPU) {
+	if !validQuotas(maxServers, maxMem, maxCPU, maxStorage) {
 		writeError(w, http.StatusBadRequest, quotasInvalid)
 		return
 	}
@@ -230,7 +240,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.Store.UpdateUserAdminFields(target.ID, isAdmin, maxServers, maxMem, maxCPU); err != nil {
+	if err := s.Store.UpdateUserAdminFields(target.ID, isAdmin, maxServers, maxMem, maxCPU, maxStorage); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

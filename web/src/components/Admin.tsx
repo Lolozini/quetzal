@@ -58,6 +58,10 @@ const UNLIMITED = -1;
 const quotaField = (v: number | undefined) => (v === undefined || v === UNLIMITED ? "" : String(v));
 const quotaValue = (s: string) => (s.trim() === "" ? UNLIMITED : Number(s));
 const quotaText = (v: number | undefined) => (v === undefined || v === UNLIMITED ? "∞" : String(v));
+// The storage quota is kept in MiB and typed in GiB.
+const storageField = (v: number | undefined) => (v === undefined || v === UNLIMITED ? "" : String(Math.ceil(v / 1024)));
+const storageValue = (s: string) => (s.trim() === "" ? UNLIMITED : Math.round(Number(s) * 1024));
+const storageText = (v: number | undefined) => (v === undefined || v === UNLIMITED ? "∞" : `${Math.ceil(v / 1024)} GiB`);
 
 // Users is shown to admins holding the "users" permission. Admin-status and
 // admin-role controls are superadmin-only (me.isAdmin) — a scoped users-admin
@@ -75,11 +79,13 @@ function Users({ me }: { me: User }) {
   // A new account may create no server until it is given some.
   const [maxServers, setMaxServers] = useState("0");
   const [maxMemoryMB, setMaxMemoryMB] = useState("");
+  const [maxStorageGB, setMaxStorageGB] = useState("");
   const [busy, setBusy] = useState(false);
   // The account whose quotas are being edited, and the values in its form.
   const [quotaOf, setQuotaOf] = useState<number | null>(null);
   const [editServers, setEditServers] = useState("");
   const [editMemory, setEditMemory] = useState("");
+  const [editStorage, setEditStorage] = useState("");
 
   async function load() {
     try {
@@ -122,6 +128,7 @@ function Users({ me }: { me: User }) {
       await api.createUser({
         username, password, email: email.trim(), isAdmin,
         maxServers: quotaValue(maxServers), maxMemoryMB: quotaValue(maxMemoryMB),
+        maxStorageMB: storageValue(maxStorageGB),
       });
       setUsername("");
       setPassword("");
@@ -129,6 +136,7 @@ function Users({ me }: { me: User }) {
       setIsAdmin(false);
       setMaxServers("0");
       setMaxMemoryMB("");
+      setMaxStorageGB("");
       await load();
     } catch (err) {
       setError(errorMessage(err, t));
@@ -151,6 +159,7 @@ function Users({ me }: { me: User }) {
     setQuotaOf(u.id);
     setEditServers(quotaField(u.maxServers));
     setEditMemory(quotaField(u.maxMemoryMB));
+    setEditStorage(storageField(u.maxStorageMB));
   }
 
   async function saveQuotas(e: FormEvent) {
@@ -158,7 +167,9 @@ function Users({ me }: { me: User }) {
     if (quotaOf === null) return;
     setError("");
     try {
-      await api.updateUser(quotaOf, { maxServers: quotaValue(editServers), maxMemoryMB: quotaValue(editMemory) });
+      await api.updateUser(quotaOf, {
+        maxServers: quotaValue(editServers), maxMemoryMB: quotaValue(editMemory), maxStorageMB: storageValue(editStorage),
+      });
       setQuotaOf(null);
       await load();
     } catch (err) {
@@ -237,13 +248,17 @@ function Users({ me }: { me: User }) {
                         type="number" min={0} value={editMemory} placeholder="∞" style={{ width: 90 }}
                         aria-label={t("Max memory MB")} onChange={(e) => setEditMemory(e.target.value)}
                       />
+                      <input
+                        type="number" min={0} value={editStorage} placeholder="∞" style={{ width: 80 }}
+                        aria-label={t("Max storage GiB")} onChange={(e) => setEditStorage(e.target.value)}
+                      />
                       <button className="primary">{t("Save")}</button>
                       <button type="button" onClick={() => setQuotaOf(null)}>{t("Cancel")}</button>
                     </form>
                   ) : u.isAdmin ? (
                     <span className="muted">—</span>
                   ) : (
-                    quotaText(u.maxServers) + " / " + quotaText(u.maxMemoryMB)
+                    quotaText(u.maxServers) + " / " + quotaText(u.maxMemoryMB) + " / " + storageText(u.maxStorageMB)
                   )}
                 </td>
                 <td style={{ whiteSpace: "nowrap" }}>
@@ -277,6 +292,7 @@ function Users({ me }: { me: User }) {
         <div className="grid2">
           <div><label htmlFor={`${fieldId}-max-servers`}>{t("Max servers")}</label><input aria-describedby={`${fieldId}-quota-help`} id={`${fieldId}-max-servers`} type="number" min={0} value={maxServers} placeholder="∞" onChange={(e) => setMaxServers(e.target.value)} /></div>
           <div><label htmlFor={`${fieldId}-max-memory`}>{t("Max memory MB")}</label><input aria-describedby={`${fieldId}-quota-help`} id={`${fieldId}-max-memory`} type="number" min={0} value={maxMemoryMB} placeholder="∞" onChange={(e) => setMaxMemoryMB(e.target.value)} /></div>
+          <div><label htmlFor={`${fieldId}-max-storage`}>{t("Max storage GiB")}</label><input aria-describedby={`${fieldId}-quota-help`} id={`${fieldId}-max-storage`} type="number" min={0} value={maxStorageGB} placeholder="∞" onChange={(e) => setMaxStorageGB(e.target.value)} /></div>
         </div>
         <p id={`${fieldId}-quota-help`} className="muted" style={{ fontSize: 13, marginTop: 4 }}>
           {t("0 servers: the account creates none until you change it. Empty: no limit. Servers created by users always need a memory limit.")}

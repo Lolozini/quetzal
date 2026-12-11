@@ -97,7 +97,7 @@ func TestPromoteToSuperadminClearsRole(t *testing.T) {
 
 	// Promote to superadmin: the leftover role must be cleared so it can't
 	// resurface on a later demotion.
-	if err := s.UpdateUserAdminFields(u.ID, true, 0, 0, 0); err != nil {
+	if err := s.UpdateUserAdminFields(u.ID, true, 0, 0, 0, 0); err != nil {
 		t.Fatalf("promote: %v", err)
 	}
 	got, _ := s.GetUser(u.ID)
@@ -106,7 +106,7 @@ func TestPromoteToSuperadminClearsRole(t *testing.T) {
 	}
 
 	// Demote: the user is now a plain user, not a resurrected scoped admin.
-	if err := s.UpdateUserAdminFields(u.ID, false, 0, 0, 0); err != nil {
+	if err := s.UpdateUserAdminFields(u.ID, false, 0, 0, 0, 0); err != nil {
 		t.Fatalf("demote: %v", err)
 	}
 	got, _ = s.GetUser(u.ID)

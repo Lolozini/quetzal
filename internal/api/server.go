@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
@@ -62,6 +63,10 @@ type Server struct {
 	// the Kubernetes default range 30000-32767).
 	NodePortMin int32
 	NodePortMax int32
+	// MaxVolumeSize bounds the data volume of a server created by someone
+	// without the servers admin permission (DefaultMaxVolumeSize unless
+	// QUETZAL_MAX_VOLUME_SIZE says otherwise).
+	MaxVolumeSize resource.Quantity
 	// WakeKey signs/verifies per-server wake-on-connect callback tokens (shared
 	// with the controller via QUETZAL_SECRET_KEY).
 	WakeKey []byte
@@ -171,6 +176,7 @@ func New(st *store.Store, cs kubernetes.Interface, cfg *rest.Config) *Server {
 		ForgotLimiter: ratelimit.New(3, time.Hour),
 		// Invitations: each is a mail to an address of the sender's choosing.
 		InviteLimiter:      ratelimit.New(20, time.Hour),
+		MaxVolumeSize:      DefaultMaxVolumeSize,
 		TestMailLimiter:    ratelimit.New(10, time.Hour),
 		ChannelTestLimiter: ratelimit.New(20, time.Hour),
 		ConfirmMailLimiter: ratelimit.New(5, time.Hour),

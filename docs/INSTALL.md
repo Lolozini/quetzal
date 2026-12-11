@@ -20,6 +20,13 @@ Ingress.
   A local volume ties each server to the node that holds it: if that node goes
   down, its servers can neither start nor show their files until it is back
   (the panel says so). Networked storage lets them start elsewhere.
+  A volume's size is what the panel counts against an account's storage quota
+  and the chart's `maxVolumeSize`, but local-path and other directory-backed
+  provisioners do not enforce it: a server, its uploads and SFTP can write past
+  it until the node's disk is full. If you give servers to people you do not
+  trust, use a storage class that enforces the size (block devices, LVM, a
+  ZFS or Ceph provisioner), or keep the node's volumes on a filesystem of their
+  own so that a full one stops only the servers.
 - For per-server CPU/RAM graphs: [metrics-server](https://github.com/kubernetes-sigs/metrics-server)
   (optional; the panel degrades gracefully without it).
 

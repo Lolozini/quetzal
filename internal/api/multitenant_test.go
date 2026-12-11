@@ -236,9 +236,9 @@ func TestNewAccountsAreClosed(t *testing.T) {
 			nina = u
 		}
 	}
-	if nina.MaxServers != 0 || nina.MaxMemoryMB != models.QuotaUnlimited || nina.MaxCPUMilli != models.QuotaUnlimited {
-		t.Errorf("new account quotas = %d / %d / %d, want 0 servers and unbounded memory and CPU",
-			nina.MaxServers, nina.MaxMemoryMB, nina.MaxCPUMilli)
+	if nina.MaxServers != 0 || nina.MaxMemoryMB != models.QuotaUnlimited || nina.MaxCPUMilli != models.QuotaUnlimited || nina.MaxStorageMB != models.QuotaUnlimited {
+		t.Errorf("new account quotas = %d / %d / %d / %d, want 0 servers and unbounded memory, CPU and storage",
+			nina.MaxServers, nina.MaxMemoryMB, nina.MaxCPUMilli, nina.MaxStorageMB)
 	}
 	c := loginAs(t, srv.URL, "nina", "ninapw123")
 	create := func(body map[string]any) (int, string) {

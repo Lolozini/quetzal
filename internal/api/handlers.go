@@ -519,7 +519,11 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	owner := userFrom(r.Context())
-	withinQuota, err := creationQuota(owner, req.Memory, req.CPU)
+	if err := s.checkVolumeSize(owner, storage.Size); err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
+	withinQuota, err := creationQuota(owner, req.Memory, req.CPU, storage.Size)
 	if err != nil {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
@@ -666,25 +670,83 @@ func quotaErrorf(format string, a ...any) error { return &quotaError{fmt.Sprintf
 // exempt. The rest is checked here; the totals are left to the returned check,
 // which the store runs in the transaction that creates the server, so that
 // parallel requests cannot all fit in the same room.
-func creationQuota(u *models.User, memory, cpu string) (func(owned []models.Server) error, error) {
+func creationQuota(u *models.User, memory, cpu, storage string) (func(owned []models.Server) error, error) {
 	if u.HasAdminPerm(models.AdminPermServers) {
 		return nil, nil
 	}
 	if u.MaxServers == 0 {
 		return nil, &quotaError{"your account may not create servers; an administrator can allow it"}
 	}
+	if u.MaxStorageMB == 0 {
+		return nil, &quotaError{"your account may not have storage, which every server needs; an administrator can allow it"}
+	}
 	if err := requireLimits(u, memory, cpu, "your account"); err != nil {
 		return nil, err
 	}
-	if !models.Bounded(u.MaxServers) && !models.Bounded(u.MaxMemoryMB) && !models.Bounded(u.MaxCPUMilli) {
+	if !models.Bounded(u.MaxServers) && !models.Bounded(u.MaxMemoryMB) && !models.Bounded(u.MaxCPUMilli) && !models.Bounded(u.MaxStorageMB) {
 		return nil, nil
 	}
 	return func(owned []models.Server) error {
 		if models.Bounded(u.MaxServers) && len(owned)+1 > u.MaxServers {
 			return quotaErrorf("quota exceeded: at most %d servers", u.MaxServers)
 		}
+		if err := withinStorageQuota(u, owned, storage); err != nil {
+			return err
+		}
 		return withinResourceQuota(u, owned, memory, cpu)
 	}, nil
+}
+
+// withinStorageQuota adds a new volume of size to those of servers and holds
+// the sum against u's storage quota. A volume is counted at the size it was
+// asked for: what a storage class that does not enforce it lets a server write
+// beyond is not seen here (see docs/INSTALL.md).
+func withinStorageQuota(u *models.User, servers []models.Server, size string) error {
+	if !models.Bounded(u.MaxStorageMB) {
+		return nil
+	}
+	total := storageMB(size)
+	for i := range servers {
+		total = addCapped(total, storageMB(servers[i].Storage.Size))
+	}
+	if total > u.MaxStorageMB {
+		return quotaErrorf("quota exceeded: storage %d MB", u.MaxStorageMB)
+	}
+	return nil
+}
+
+// storageMB is a volume size in MiB, rounded up; an unreadable size counts as
+// nothing (the creation that wrote it validated it).
+func storageMB(size string) int64 {
+	q, err := resource.ParseQuantity(strings.TrimSpace(size))
+	if err != nil || q.Sign() <= 0 {
+		return 0
+	}
+	const mib = 1 << 20
+	b := q.Value()
+	return b/mib + min(b%mib, 1)
+}
+
+// DefaultMaxVolumeSize bounds the data volume of a server created by someone
+// without the servers admin permission, unless QUETZAL_MAX_VOLUME_SIZE sets
+// another bound.
+var DefaultMaxVolumeSize = resource.MustParse("100Gi")
+
+// checkVolumeSize refuses a data volume larger than the panel's maximum from a
+// caller without the servers admin permission. Any size was taken, 50Ti
+// included, and provisioned as asked.
+func (s *Server) checkVolumeSize(u *models.User, size string) error {
+	if u != nil && u.HasAdminPerm(models.AdminPermServers) {
+		return nil
+	}
+	q, err := resource.ParseQuantity(size)
+	if err != nil {
+		return err
+	}
+	if q.Cmp(s.MaxVolumeSize) > 0 {
+		return fmt.Errorf("a server's volume may be at most %s; an administrator can create a bigger one", s.MaxVolumeSize.String())
+	}
+	return nil
 }
 
 // resourceQuota is creationQuota for new limits on a server u owns: the count

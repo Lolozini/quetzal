@@ -65,6 +65,7 @@ instead of being ignored. The ones most installs set:
 | `persistence.existingClaim` | none | Mount a claim you made instead. |
 | `secretKey.existingSecret` | generated | The key that encrypts stored credentials. Generated on first install and kept on upgrade; point it at your own Secret to manage it with SOPS or an external secret operator. |
 | `nodePort.min`, `nodePort.max` | the cluster's range | The node ports Quetzal hands out to game servers. Narrow it to a block reserved for Quetzal and open on your firewall. |
+| `maxVolumeSize` | `100Gi` | The largest data volume a server may ask for when someone without the servers admin permission creates it. Each account's total is its storage quota. |
 | `egressAllow` | none | Private address ranges game servers may reach, on top of the internet. |
 | `resources` | 10m CPU and 64Mi requested per container, no limit | Requests and limits for the apiserver and the controller. The requests keep the pod out of BestEffort; set a memory limit that fits the number of servers you run. |
 | `extraEnv` | none | Environment for the panel. Set `TZ`: schedules run in the panel's local time. |

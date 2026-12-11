@@ -16,6 +16,7 @@ import (
 	// no /usr/share/zoneinfo, so a schedule's named time zone would not load.
 	_ "time/tzdata"
 
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/client-go/kubernetes"
 	ctrlconfig "sigs.k8s.io/controller-runtime/pkg/client/config"
 
@@ -100,6 +101,13 @@ func main() {
 	apiSrv.Secure = env("QUETZAL_SECURE_COOKIES", "") == "true"
 	apiSrv.NodePortMin = envInt32("QUETZAL_NODEPORT_MIN", 0)
 	apiSrv.NodePortMax = envInt32("QUETZAL_NODEPORT_MAX", 0)
+	if v := env("QUETZAL_MAX_VOLUME_SIZE", ""); v != "" {
+		q, err := resource.ParseQuantity(v)
+		if err != nil || q.Sign() <= 0 {
+			log.Fatalf("QUETZAL_MAX_VOLUME_SIZE %q: want a size such as 100Gi", v)
+		}
+		apiSrv.MaxVolumeSize = q
+	}
 	apiSrv.WakeKey = secretKey
 	apiSrv.TrustProxy = env("QUETZAL_TRUST_PROXY", "") == "true"
 	// Only for `npm run dev` against this API; a deployed panel leaves it unset.

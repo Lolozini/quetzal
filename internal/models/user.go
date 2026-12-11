@@ -30,13 +30,15 @@ type User struct {
 	AdminPerms []string `gorm:"-" json:"adminPerms,omitempty"`
 
 	// Per-user quotas: how many servers the account may own, and their total
-	// memory (MiB) and CPU (millicores). QuotaUnlimited (-1) sets no bound and 0
-	// allows none. They are enforced when a server is created or given new
-	// limits; admins are exempt. A new account may own no server until an
-	// administrator gives it some, with no bound on memory or CPU.
-	MaxServers  int   `json:"maxServers"`
-	MaxMemoryMB int64 `json:"maxMemoryMB"`
-	MaxCPUMilli int64 `json:"maxCpuMilli"`
+	// memory (MiB), CPU (millicores) and data volume size (MiB).
+	// QuotaUnlimited (-1) sets no bound and 0 allows none. They are enforced
+	// when a server is created or given new limits; admins are exempt. A new
+	// account may own no server until an administrator gives it some, with no
+	// bound on memory, CPU or storage.
+	MaxServers   int   `json:"maxServers"`
+	MaxMemoryMB  int64 `json:"maxMemoryMB"`
+	MaxCPUMilli  int64 `json:"maxCpuMilli"`
+	MaxStorageMB int64 `json:"maxStorageMB"`
 
 	// Two-factor authentication (opt-in TOTP). TOTPSecretEnc holds the encrypted
 	// base32 secret (reversible: needed to compute codes). TOTPEnabled is set

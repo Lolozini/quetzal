@@ -223,6 +223,9 @@ func (s *Store) Migrate() error {
 	if err := s.migrateUnlimitedQuotas(); err != nil {
 		return err
 	}
+	if err := s.migrateStorageQuota(); err != nil {
+		return err
+	}
 	if err := s.migratePublicSecrets(); err != nil {
 		return err
 	}
@@ -270,6 +273,37 @@ func (s *Store) migrateUnlimitedQuotas() error {
 			}
 		}
 		return nil
+	})
+	if errors.Is(err, errMigrated) {
+		return nil
+	}
+	return err
+}
+
+// settingStorageQuota marks that the accounts there were before the storage
+// quota came were given an unbounded one, after migrateStorageQuota has run.
+const settingStorageQuota = "storage_quota"
+
+// migrateStorageQuota gives every account that existed before the storage
+// quota an unbounded one, as a new account gets, so none loses the volumes it
+// could make: the column comes in at 0, which means none. It runs once per
+// database, as migrateUnlimitedQuotas does.
+func (s *Store) migrateStorageQuota() error {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var n int64
+		if err := tx.Model(&models.Setting{}).Where("key = ?", settingStorageQuota).Count(&n).Error; err != nil {
+			return err
+		}
+		if n > 0 {
+			return errMigrated
+		}
+		if err := tx.Create(&models.Setting{Key: settingStorageQuota, Value: "existing-unlimited"}).Error; err != nil {
+			if errors.Is(err, gorm.ErrDuplicatedKey) {
+				return errMigrated
+			}
+			return err
+		}
+		return tx.Model(&models.User{}).Where("1 = 1").Update("max_storage_mb", models.QuotaUnlimited).Error
 	})
 	if errors.Is(err, errMigrated) {
 		return nil
@@ -1838,10 +1872,11 @@ func (s *Store) ListUsers() ([]models.User, error) {
 }
 
 // UpdateUserAdminFields persists admin-editable fields (role + quotas).
-func (s *Store) UpdateUserAdminFields(id uint, isAdmin bool, maxServers int, maxMemoryMB, maxCPUMilli int64) error {
+func (s *Store) UpdateUserAdminFields(id uint, isAdmin bool, maxServers int, maxMemoryMB, maxCPUMilli, maxStorageMB int64) error {
 	fields := map[string]any{
 		"is_admin": isAdmin, "max_servers": maxServers,
 		"max_memory_mb": maxMemoryMB, "max_cpu_milli": maxCPUMilli,
+		"max_storage_mb": maxStorageMB,
 	}
 	// A superadmin and a scoped role are mutually exclusive: promoting clears
 	// any leftover role so it can't silently resurface on a later demotion.

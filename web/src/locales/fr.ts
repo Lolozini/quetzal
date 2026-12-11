@@ -201,6 +201,7 @@ export const fr: Record<string, string> = {
   "Create user": "Créer l'utilisateur",
   "Max servers": "Serveurs max",
   "Max memory MB": "Mémoire max Mo",
+  "Max storage GiB": "Stockage max Gio",
   "0 servers: the account creates none until you change it. Empty: no limit. Servers created by users always need a memory limit.":
     "0 serveur : le compte n'en crée aucun tant que vous ne le changez pas. Vide : sans limite. Un serveur créé par un utilisateur demande toujours une limite mémoire.",
   Quotas: "Quotas",

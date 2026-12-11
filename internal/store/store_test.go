@@ -1131,3 +1131,37 @@ func TestAuthorizedSSHKeysFollowTheTwoFactorPolicy(t *testing.T) {
 	}
 	check(Require2FAAll, "owner", "owner-enrolled-admin", "subuser-enrolled")
 }
+
+// The storage quota came in at 0, which means none: every account there was
+// would have lost the volumes it could make. They are given an unbounded one,
+// once; an account an administrator later closes stays closed.
+func TestAccountsFromBeforeTheStorageQuotaKeepAnUnboundedOne(t *testing.T) {
+	s := newTestStore(t)
+	old := &models.User{Username: "old", MaxServers: 1}
+	if err := s.CreateUser(old); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := s.db.Where("key = ?", settingStorageQuota).Delete(&models.Setting{}).Error; err != nil {
+		t.Fatalf("unmark: %v", err)
+	}
+	if err := s.Migrate(); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	got, err := s.GetUser(old.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.MaxStorageMB != models.QuotaUnlimited {
+		t.Errorf("an account from before the quota has %d MB, want unlimited", got.MaxStorageMB)
+	}
+	closed := &models.User{Username: "closed", MaxServers: 1}
+	if err := s.CreateUser(closed); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := s.Migrate(); err != nil {
+		t.Fatalf("migrate again: %v", err)
+	}
+	if got, _ := s.GetUser(closed.ID); got.MaxStorageMB != 0 {
+		t.Errorf("an account given no storage after the migration has %d MB, want 0", got.MaxStorageMB)
+	}
+}

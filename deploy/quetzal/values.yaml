@@ -90,6 +90,13 @@ nodePort:
   min: ""
   max: ""
 
+# Largest data volume a server may ask for when someone without the servers
+# admin permission creates it (a Kubernetes quantity; empty = 100Gi). Each
+# account's total is its storage quota, set with its other quotas. On a storage
+# class that does not enforce a volume's size, such as local-path, a server can
+# still write past it: see docs/INSTALL.md.
+maxVolumeSize: ""
+
 ingress:
   enabled: false
   className: ""
