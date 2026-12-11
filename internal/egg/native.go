@@ -88,6 +88,13 @@ func fromNative(data []byte) (*models.Template, error) {
 	if strings.TrimSpace(t.Slug) == "" {
 		t.Slug = Slugify(t.Name)
 	}
+	// The slug becomes one segment of /api/templates/{slug}. A separator or a
+	// dot segment in it would make the panel's own requests for this template
+	// (delete, update, export) land on another resource: "../servers/7" turns
+	// "Delete template" into DELETE /api/servers/7.
+	if s := strings.TrimSpace(t.Slug); strings.ContainsAny(s, `/\`) || s == "." || s == ".." {
+		return nil, fmt.Errorf(`slug %q must be a single path segment: no "/" or "\", and not "." or ".."`, t.Slug)
+	}
 	if p := t.DataPath; p != "" {
 		if !strings.HasPrefix(p, "/") || path.Clean(p) != p || p == "/" {
 			return nil, fmt.Errorf(

@@ -99,6 +99,47 @@ func TestNativeImportRejections(t *testing.T) {
 	}
 }
 
+// A slug is a path segment of the template's API routes: one that would walk
+// out of /api/templates/ is refused, so the panel's "Delete template" cannot be
+// aimed at a server, user or cluster.
+func TestNativeImportRefusesAPathSlug(t *testing.T) {
+	for _, slug := range []string{
+		"../servers/7", "../servers/7/backups/3", "..", ".", " .. ",
+		`..\servers\7`, `a\b`, "a/b",
+	} {
+		doc, err := json.Marshal(map[string]any{
+			"name": "Paper (broken)", "slug": slug, "images": []map[string]string{{"ref": "alpine"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tmpl, err := Parse(doc); err == nil {
+			t.Errorf("slug %q: imported as %q, should have been refused", slug, tmpl.Slug)
+		}
+	}
+}
+
+// Any other slug a document carries is kept exactly as given, so re-importing
+// an export with ifExists=replace still finds the template it came from.
+func TestNativeImportKeepsASafeSlug(t *testing.T) {
+	for _, slug := range []string{"paper", "Paper_1.20", "MyTemplate", "..paper", "a.b"} {
+		doc, err := json.Marshal(map[string]any{
+			"name": "Paper", "slug": slug, "images": []map[string]string{{"ref": "alpine"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmpl, err := Parse(doc)
+		if err != nil {
+			t.Errorf("slug %q: %v", slug, err)
+			continue
+		}
+		if tmpl.Slug != slug {
+			t.Errorf("slug = %q, want %q unchanged", tmpl.Slug, slug)
+		}
+	}
+}
+
 // A native document without a slug gets one from its name, so a hand-written
 // template imports like an egg does.
 func TestNativeImportDerivesASlug(t *testing.T) {

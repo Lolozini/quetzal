@@ -861,16 +861,17 @@ export const api = {
     req<void>("PUT", "/api/network-settings", { endpointHost }),
 
   templates: () => req<Template[]>("GET", "/api/templates"),
-  template: (slug: string) => req<Template>("GET", `/api/templates/${slug}`),
+  template: (slug: string) => req<Template>("GET", `/api/templates/${encodeURIComponent(slug)}`),
   // Egg/template management (admin). Import/update send raw JSON bodies. An
   // import whose slug is taken is refused (409) unless ifExists says to replace
   // that template or to add a copy beside it.
   importEgg: async (eggJson: string, ifExists?: ImportIfExists): Promise<Template> =>
     rawTemplate("POST", `/api/templates/import${ifExists ? `?ifExists=${ifExists}` : ""}`, eggJson),
   updateTemplate: async (slug: string, templateJson: string): Promise<Template> =>
-    rawTemplate("PUT", `/api/templates/${slug}`, templateJson),
-  deleteTemplate: (slug: string) => req<void>("DELETE", `/api/templates/${slug}`),
-  templateExportUrl: (slug: string) => `/api/templates/${slug}/export`,
+    rawTemplate("PUT", `/api/templates/${encodeURIComponent(slug)}`, templateJson),
+  deleteTemplate: (slug: string) =>
+    req<void>("DELETE", `/api/templates/${encodeURIComponent(slug)}`),
+  templateExportUrl: (slug: string) => `/api/templates/${encodeURIComponent(slug)}/export`,
   importEggUrl: (url: string, ifExists?: ImportIfExists) =>
     req<Template>("POST", `/api/templates/import-url${ifExists ? `?ifExists=${ifExists}` : ""}`, { url }),
   // q narrows by slug or display name, filtered in the database rather than
