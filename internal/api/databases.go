@@ -174,6 +174,19 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusCreated, s.checkedHost(r, h))
 }
 
+// tlsStrength orders an external host's TLS modes from none to a verified
+// certificate.
+func tlsStrength(mode string) int {
+	switch mode {
+	case models.DBTLSDisabled:
+		return 0
+	case models.DBTLSSkipVerify:
+		return 1
+	default: // "" and models.DBTLSVerify
+		return 2
+	}
+}
+
 // checkedHost checks an external host at once and returns it as stored, status
 // included. A managed one is not up yet when it is created: the controller
 // checks it on each pass until it answers.
@@ -209,6 +222,7 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 	h.MaxDatabases = req.MaxDatabases
 	if h.Kind == models.DBHostExternal {
 		oldHost, oldPort, oldUser := h.Host, h.Port, h.AdminUser
+		oldTLSMode, oldTLSCA := h.TLSMode, h.TLSCA
 		if hh := strings.TrimSpace(req.Host); hh != "" {
 			h.Host = hh
 		}
@@ -233,6 +247,13 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 		}
 		if err := dbprovision.CheckTLS(h.TLSMode, h.TLSCA); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		// Checking the server's certificate less, or against another CA, lets
+		// whoever can intercept the connection pose as the server. Like a new
+		// address, that must come with the password, not reuse the stored one.
+		if (tlsStrength(h.TLSMode) < tlsStrength(oldTLSMode) || h.TLSCA != oldTLSCA) && req.AdminPassword == nil {
+			writeError(w, http.StatusBadRequest, "adminPassword is required when tlsMode is weakened or tlsCA changes")
 			return
 		}
 	} else {
