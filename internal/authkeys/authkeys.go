@@ -25,15 +25,32 @@ type Key struct {
 // name with any key, so the name a session showed said nothing about whose key
 // it was.
 func (k Key) Allows(user string) bool {
+	_, ok := k.Account(user)
+	return ok
+}
+
+// Account returns the account, by the name the key was written for, that
+// signing in as user with this key is: the name as typed when the key has it,
+// else the one it matches case aside. What a session does is told under that
+// name, not under the one the client typed, which matched case aside --
+// Unicode's, so the Kelvin sign for a k -- and then named another account
+// differing only by case, or none. A key no account is named for gives the
+// name as typed.
+func (k Key) Account(user string) (string, bool) {
 	if len(k.Users) == 0 {
-		return true
+		return user, true
+	}
+	for _, u := range k.Users {
+		if u == user {
+			return u, true
+		}
 	}
 	for _, u := range k.Users {
 		if strings.EqualFold(u, user) {
-			return true
+			return u, true
 		}
 	}
-	return false
+	return "", false
 }
 
 // Line writes an authorized_keys line for a public key (in authorized_keys

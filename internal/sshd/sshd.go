@@ -61,7 +61,8 @@ const defaultMaxPending = 256
 // the auth callback to the connection handler, so we can re-check it later.
 const pubkeyExt = "quetzal-pubkey"
 
-// userExt carries the account the session signed in as, for the log.
+// userExt carries the account the session signed in as, for the log: the name
+// the key was written for, not the one the client typed.
 const userExt = "quetzal-user"
 
 // Config configures the server.
@@ -129,12 +130,13 @@ func New(cfg Config) (*Server, error) {
 				if subtle.ConstantTimeCompare(want, ak.Key.Marshal()) != 1 {
 					continue
 				}
-				if !ak.Allows(conn.User()) {
+				account, ok := ak.Account(conn.User())
+				if !ok {
 					return nil, fmt.Errorf("sshd: key not authorized for %q", conn.User())
 				}
 				return &ssh.Permissions{Extensions: map[string]string{
 					pubkeyExt: base64.StdEncoding.EncodeToString(want),
-					userExt:   conn.User(),
+					userExt:   account,
 				}}, nil
 			}
 			return nil, fmt.Errorf("sshd: unauthorized key")

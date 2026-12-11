@@ -47,3 +47,41 @@ func TestKeysCarryTheirAccounts(t *testing.T) {
 		t.Errorf("an old file: %+v", old)
 	}
 }
+
+// A session is told under the account its key was written for, not the name
+// the client typed: lolozini's key signing in as "Lolozini" -- an older
+// account of that name may exist -- or as "Kelvin", which no account
+// has, is lolozini's or kelvin's.
+func TestAccountIsTheKeysName(t *testing.T) {
+	a, b := pubKey(t), pubKey(t)
+	keys := Parse([]byte(strings.Join([]string{
+		Line(a, []string{"lolozini"}),
+		Line(a, []string{"kelvin"}),
+		Line(b, []string{"lolozini"}),
+		Line(b, []string{"Lolozini"}),
+	}, "\n")))
+	if len(keys) != 2 {
+		t.Fatalf("%d keys, want 2", len(keys))
+	}
+	for _, c := range []struct {
+		key        Key
+		user, want string
+	}{
+		{keys[0], "lolozini", "lolozini"},
+		{keys[0], "Lolozini", "lolozini"},
+		{keys[0], "LOLOZINI", "lolozini"},
+		{keys[0], "Kelvin", "kelvin"},
+		{keys[1], "Lolozini", "Lolozini"}, // a key on both: as typed
+		{keys[1], "lolozini", "lolozini"},
+	} {
+		if got, ok := c.key.Account(c.user); !ok || got != c.want {
+			t.Errorf("Account(%q) = %q, %v; want %q", c.user, got, ok, c.want)
+		}
+	}
+	if got, ok := keys[0].Account("mallory"); ok {
+		t.Errorf("Account(mallory) = %q, let in", got)
+	}
+	if got, ok := Parse([]byte(a + "\n"))[0].Account("anyone"); !ok || got != "anyone" {
+		t.Errorf("an old file: Account(anyone) = %q, %v", got, ok)
+	}
+}

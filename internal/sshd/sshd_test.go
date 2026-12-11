@@ -396,7 +396,9 @@ func TestAKeyGoesWithItsAccountAndChangesAreLogged(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	want := []string{"Alice write /notes.txt", "Alice rename /notes.txt -> /kept.txt", "Alice remove /kept.txt"}
+	// Under the key's account, not the name as typed: "Alice" could be
+	// another account, or none.
+	want := []string{"alice write /notes.txt", "alice rename /notes.txt -> /kept.txt", "alice remove /kept.txt"}
 	if strings.Join(logged, "\n") != strings.Join(want, "\n") {
 		t.Errorf("logged:\n%s\nwant:\n%s", strings.Join(logged, "\n"), strings.Join(want, "\n"))
 	}
