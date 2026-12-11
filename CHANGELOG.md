@@ -7,6 +7,34 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-11
+
+A security release: the fixes from a review of the whole code base, and Go 1.27.5
+with the `pkg/sftp` and `golang.org/x/net` versions that close GO-2026-7077 (a
+crash of the SFTP server) and GO-2026-7052. The most serious: an administrator
+holding only the settings permission could choose the backup runner image, which
+runs with every server's secrets and data; a stolen panel token could run a
+privileged pod in the chart's own namespace; and the admin connection to external
+database hosts carried its passwords in clear.
+
+**Upgrading from 0.21.1** — seven things behave differently:
+
+- **External database hosts are reached over verified TLS.** A host whose server has
+  no certificate matching its address stops provisioning until its `tlsMode` is set
+  (`PUT /api/database-hosts/{id}`, `skip-verify` or `disabled`). Managed hosts do not
+  change.
+- `helm upgrade` replaces the `-own-namespace` RoleBinding with a `-backup-purge`
+  Role and RoleBinding, and installs a ValidatingAdmissionPolicy (Kubernetes 1.30+)
+  whatever `admissionPolicy.enabled` says.
+- A server holds at most 50 schedules, and a schedule that fires more than once a
+  minute, or never, is refused. Schedules saved before keep running until edited.
+- `POST /api/me/2fa/enable` needs the account's `password` in its body.
+- Subusers without the settings permission get `env: null` for a server.
+- Moving an external database host, or weakening its TLS, needs its
+  `adminPassword` again; changing a notification channel's endpoint drops its stored
+  secret.
+- Only superadmins can change the backup runner image.
+
 ### Security
 
 - **The panel's account can no longer run a privileged or hostPath pod in the
@@ -99,9 +127,6 @@ releases may include breaking changes).
 - Go 1.27.5, `github.com/pkg/sftp` 1.13.13 and `golang.org/x/net` 0.64.0. The SFTP
   library could be crashed by a client pipelining OPEN with READ or WRITE
   (GO-2026-7077), and HTTP/2 spent excessive CPU on many trailers (GO-2026-7052).
-
-### Documentation
-
 - Every documented install publishes the panel over HTTPS (`ingress.tls`), so its
   session cookies are `Secure`.
 
@@ -2946,7 +2971,8 @@ game servers, with no per-node agent (Kubernetes itself runs the workloads).
 
 - Licensed under **AGPL-3.0-or-later**.
 
-[Unreleased]: https://github.com/lolozini/quetzal/compare/v0.21.1...HEAD
+[Unreleased]: https://github.com/lolozini/quetzal/compare/v0.21.2...HEAD
+[0.21.2]: https://github.com/lolozini/quetzal/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/lolozini/quetzal/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/lolozini/quetzal/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/lolozini/quetzal/compare/v0.19.0...v0.20.0
