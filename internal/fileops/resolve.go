@@ -12,6 +12,12 @@ import (
 // still perform every operation through the supplied os.Root. Concurrent swaps
 // therefore cannot turn the normalized name into an unconfined filesystem call.
 func Resolve(root *os.Root, name string, deref bool) (string, error) {
+	return resolve(root, name, deref, nil)
+}
+
+// resolve is Resolve with an optional check, called with each symbolic link's
+// root-relative name, Lstat result and target before that link is followed.
+func resolve(root *os.Root, name string, deref bool, follow func(link string, info os.FileInfo, target string) error) (string, error) {
 	if name == "" {
 		name = "."
 	}
@@ -39,6 +45,11 @@ func Resolve(root *os.Root, name string, deref bool) (string, error) {
 			target, err := root.Readlink(probe)
 			if err != nil {
 				return "", err
+			}
+			if follow != nil {
+				if err = follow(probe, fi, target); err != nil {
+					return "", err
+				}
 			}
 			if filepath.IsAbs(target) {
 				target, err = filepath.Rel(root.Name(), target)

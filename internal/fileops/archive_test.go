@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -165,14 +166,10 @@ func TestArchiveExtractRelativeSymlinks(t *testing.T) {
 	for _, format := range []string{"zip", "tar"} {
 		t.Run(format, func(t *testing.T) {
 			root := t.TempDir()
-			if err := os.WriteFile(filepath.Join(root, "shared"), []byte("shared data"), 0600); err != nil {
-				t.Fatal(err)
-			}
 			data := archiveTestBytes(t, format,
 				archiveTestEntry{name: "folder", kind: tar.TypeDir, mode: 0750},
 				archiveTestEntry{name: "folder/data", body: "payload", mode: 0640},
 				archiveTestEntry{name: "folder/link", kind: tar.TypeSymlink, link: "data", mode: 0777},
-				archiveTestEntry{name: "shared-link", kind: tar.TypeSymlink, link: "../shared", mode: 0777},
 			)
 			dest := filepath.Join(root, "unpacked")
 			code, _, stderr := archiveTestRun(t, root, bytes.NewReader(data), "extract", dest, format)
@@ -185,7 +182,6 @@ func TestArchiveExtractRelativeSymlinks(t *testing.T) {
 				t.Fatalf("symlink = %q, %v", target, err)
 			}
 			archiveTestRead(t, link, "payload")
-			archiveTestRead(t, filepath.Join(dest, "shared-link"), "shared data")
 			info, err := os.Stat(filepath.Join(dest, "folder"))
 			if err != nil {
 				t.Fatal(err)
@@ -199,15 +195,11 @@ func TestArchiveExtractRelativeSymlinks(t *testing.T) {
 
 func TestArchiveExtractHardlinks(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "shared"), []byte("shared"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	data := archiveTestBytes(t, "tar",
 		archiveTestEntry{name: "forward-chain", kind: tar.TypeLink, link: "forward"},
 		archiveTestEntry{name: "forward", kind: tar.TypeLink, link: "data"},
 		archiveTestEntry{name: "data", body: "payload", mode: 0640},
 		archiveTestEntry{name: "backward", kind: tar.TypeLink, link: "data"},
-		archiveTestEntry{name: "shared-link", kind: tar.TypeLink, link: "../shared"},
 	)
 	dest := filepath.Join(root, "unpacked")
 	code, _, stderr := archiveTestRun(t, root, bytes.NewReader(data), "extract", dest, "tar")
@@ -227,13 +219,140 @@ func TestArchiveExtractHardlinks(t *testing.T) {
 			t.Fatalf("%s is not a hardlink", name)
 		}
 	}
-	shared, err := os.Stat(filepath.Join(root, "shared"))
-	if err != nil {
-		t.Fatal(err)
+}
+
+// The finding's archive and its variants: a link out of the destination, or a
+// member written through a link the same extraction made, is refused and
+// reaches nothing, even when the archive is extracted again.
+func TestArchiveLinksStayInDestination(t *testing.T) {
+	both, tarOnly := []string{"zip", "tar"}, []string{"tar"}
+	own := func(more ...archiveTestEntry) []archiveTestEntry {
+		return append([]archiveTestEntry{
+			{name: "sub", kind: tar.TypeDir, mode: 0755},
+			{name: "m", kind: tar.TypeSymlink, link: "sub"},
+		}, more...)
 	}
-	linked, err := os.Stat(filepath.Join(dest, "shared-link"))
-	if err != nil || !os.SameFile(shared, linked) {
-		t.Fatalf("root-relative hardlink: %v", err)
+	for _, tc := range []struct {
+		name    string
+		formats []string
+		entries []archiveTestEntry
+	}{
+		{"symlink-parent", both, []archiveTestEntry{
+			{name: "m", kind: tar.TypeSymlink, link: ".."},
+			{name: "m/ops.json", body: "attacker", mode: 0600},
+			{name: "m/plugins/Backdoor.jar", body: "attacker", mode: 0600},
+		}},
+		{"symlink-replaces-file", both, []archiveTestEntry{
+			{name: "ops.json", body: "attacker", mode: 0600},
+			{name: "ops.json", kind: tar.TypeSymlink, link: "../ops.json"},
+		}},
+		{"symlink-dotdot-after-link", both, []archiveTestEntry{
+			{name: "b", kind: tar.TypeSymlink, link: "."},
+			{name: "s", kind: tar.TypeSymlink, link: "b/.."},
+			{name: "s/ops.json", body: "attacker", mode: 0600},
+		}},
+		{"hardlink-parent", tarOnly, []archiveTestEntry{
+			{name: "evil", body: "attacker", mode: 0600},
+			{name: "evil", kind: tar.TypeLink, link: "../server.jar"},
+		}},
+		{"regular-through-own-symlink", both, own(archiveTestEntry{name: "m/f", body: "attacker", mode: 0600})},
+		{"regular-at-own-symlink", both, []archiveTestEntry{
+			{name: "sub", kind: tar.TypeDir, mode: 0755},
+			{name: "m", kind: tar.TypeSymlink, link: "sub/f"},
+			{name: "m", body: "attacker", mode: 0600},
+		}},
+		{"directory-through-own-symlink", both, own(archiveTestEntry{name: "m/d", kind: tar.TypeDir, mode: 0755})},
+		{"symlink-through-own-symlink", both, own(archiveTestEntry{name: "m/f", kind: tar.TypeSymlink, link: "x"})},
+		{"hardlink-name-through-own-symlink", tarOnly, own(
+			archiveTestEntry{name: "data", body: "attacker", mode: 0600},
+			archiveTestEntry{name: "m/f", kind: tar.TypeLink, link: "data"})},
+		{"hardlink-target-through-own-symlink", tarOnly, own(
+			archiveTestEntry{name: "sub/data", body: "attacker", mode: 0600},
+			archiveTestEntry{name: "h", kind: tar.TypeLink, link: "m/data"})},
+	} {
+		for _, format := range tc.formats {
+			t.Run(format+"/"+tc.name, func(t *testing.T) {
+				root := t.TempDir()
+				for _, name := range []string{"ops.json", "server.jar"} {
+					if err := os.WriteFile(filepath.Join(root, name), []byte("original"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				data := archiveTestBytes(t, format, tc.entries...)
+				for run := 1; run <= 2; run++ {
+					code, _, stderr := archiveTestRun(t, root, bytes.NewReader(data), "extract", filepath.Join(root, "world"), format)
+					if code != 4 {
+						t.Fatalf("run %d: expected exit 4, got %d: %s", run, code, stderr)
+					}
+				}
+				for _, name := range []string{"ops.json", "server.jar"} {
+					file := filepath.Join(root, name)
+					archiveTestRead(t, file, "original")
+					info, err := os.Lstat(file)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1 {
+						t.Fatalf("%s was replaced or linked by the archive: %v", name, info.Mode())
+					}
+				}
+				for _, name := range []string{"plugins", "world/sub/f", "world/sub/d", "world/h"} {
+					if _, err := os.Lstat(filepath.Join(root, name)); !os.IsNotExist(err) {
+						t.Fatalf("%s was created: %v", name, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Link members now go to the place their resolved names give, but an absolute
+// directory link on the way is still refused, as os.Root refused it before.
+func TestArchiveLinkMembersUnderExistingDirectoryLinks(t *testing.T) {
+	for _, tc := range []struct {
+		name, format string
+		entry        archiveTestEntry
+		made         string
+	}{
+		{"zip/symlink", "zip", archiveTestEntry{name: "dirlink/link", kind: tar.TypeSymlink, link: "data"}, "real/link"},
+		{"tar/symlink", "tar", archiveTestEntry{name: "dirlink/link", kind: tar.TypeSymlink, link: "data"}, "real/link"},
+		{"tar/hardlink-name", "tar", archiveTestEntry{name: "dirlink/hard", kind: tar.TypeLink, link: "real/data"}, "real/hard"},
+		{"tar/hardlink-target", "tar", archiveTestEntry{name: "hard", kind: tar.TypeLink, link: "dirlink/data"}, "hard"},
+	} {
+		for _, absolute := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/absolute=%v", tc.name, absolute), func(t *testing.T) {
+				root := t.TempDir()
+				real := filepath.Join(root, "real")
+				if err := os.Mkdir(real, 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(real, "data"), []byte("data"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				dirTarget := "real"
+				if absolute {
+					dirTarget = real
+				}
+				if err := os.Symlink(dirTarget, filepath.Join(root, "dirlink")); err != nil {
+					t.Fatal(err)
+				}
+				data := archiveTestBytes(t, tc.format, tc.entry)
+				code, _, stderr := archiveTestRun(t, root, bytes.NewReader(data), "extract", root, tc.format)
+				if absolute {
+					if code != 4 {
+						t.Fatalf("expected exit 4 under an absolute link, got %d: %s", code, stderr)
+					}
+					if _, err := os.Lstat(filepath.Join(root, tc.made)); !os.IsNotExist(err) {
+						t.Fatalf("%s was created: %v", tc.made, err)
+					}
+					return
+				}
+				if code != 0 {
+					t.Fatalf("extract exit %d: %s", code, stderr)
+				}
+				archiveTestRead(t, filepath.Join(root, tc.made), "data")
+			})
+		}
 	}
 }
 

@@ -134,11 +134,14 @@ type archiveHardlink struct {
 	target string
 }
 
+type archiveInode struct{ dev, ino uint64 }
+
 type archiveExtractor struct {
 	root        *os.Root
 	dir         string
 	directories []archiveDirectory
 	links       []archiveHardlink
+	symlinks    map[archiveInode]bool // symbolic links this extraction created
 }
 
 // extractArchive never closes or removes file: the caller owns the pinned spool.
@@ -150,7 +153,7 @@ func extractArchive(root *os.Root, dir string, file *os.File, format string) (er
 	if err = root.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	x := archiveExtractor{root: root, dir: dir}
+	x := archiveExtractor{root: root, dir: dir, symlinks: make(map[archiveInode]bool)}
 	if strings.EqualFold(format, "zip") {
 		err = x.extractZIP(file)
 	} else {
@@ -180,9 +183,33 @@ func (x *archiveExtractor) destination(name string) (string, error) {
 	return filepath.Join(x.dir, filepath.FromSlash(name)), nil
 }
 
+func archiveInodeOf(info os.FileInfo) (archiveInode, bool) {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return archiveInode{}, false
+	}
+	return archiveInode{uint64(stat.Dev), uint64(stat.Ino)}, true
+}
+
+// resolve is Resolve that never follows a symbolic link this extraction
+// created: a later member would otherwise be written through it, away from
+// the place its name gives. strict also refuses an absolute link, as os.Root
+// did for link members and hard-link targets before they were resolved here.
+func (x *archiveExtractor) resolve(name string, deref, strict bool) (string, error) {
+	return resolve(x.root, name, deref, func(link string, info os.FileInfo, target string) error {
+		if inode, ok := archiveInodeOf(info); !ok || x.symlinks[inode] {
+			return bad("refusing to follow archive symlink %q", link)
+		}
+		if strict && filepath.IsAbs(target) {
+			return bad("path escapes the data directory")
+		}
+		return nil
+	})
+}
+
 func (x *archiveExtractor) directory(name string, mode os.FileMode, modified time.Time) error {
 	var err error
-	name, err = Resolve(x.root, name, true)
+	name, err = x.resolve(name, true, false)
 	if err != nil {
 		return err
 	}
@@ -223,7 +250,7 @@ func fileTimes(file *os.File, modified time.Time) error {
 }
 
 func (x *archiveExtractor) regular(name string, mode os.FileMode, modified time.Time, in io.Reader) (err error) {
-	name, err = Resolve(x.root, name, true)
+	name, err = x.resolve(name, true, false)
 	if err != nil {
 		return err
 	}
@@ -254,18 +281,25 @@ func (x *archiveExtractor) regular(name string, mode os.FileMode, modified time.
 	return archiveMetadata(file, mode, modified)
 }
 
-func archiveLinkTarget(base, target string) (string, error) {
+// archiveLinkTarget keeps a link's target inside the extraction directory dir:
+// a link leading elsewhere in the data volume would let this or a later
+// extraction write through it outside the directory the user chose.
+func archiveLinkTarget(dir, base, target string) (string, error) {
 	if target == "" || filepath.IsAbs(target) || strings.ContainsRune(target, '\x00') {
 		return "", bad("invalid archive link target %q", target)
 	}
 	resolved := filepath.Join(base, target)
-	if resolved == ".." || strings.HasPrefix(resolved, ".."+string(filepath.Separator)) {
-		return "", bad("archive link escapes root: %q", target)
+	if inside, err := filepath.Rel(dir, resolved); err != nil || !filepath.IsLocal(inside) {
+		return "", bad("archive link escapes destination: %q", target)
 	}
 	return resolved, nil
 }
 
 func (x *archiveExtractor) symlink(name, target string) error {
+	name, err := x.resolve(name, false, true)
+	if err != nil {
+		return err
+	}
 	// Downloads can contain old absolute links that still point inside this
 	// data volume. Store them relatively so they remain root-confined; an
 	// absolute target outside the volume is still refused.
@@ -279,7 +313,17 @@ func (x *archiveExtractor) symlink(name, target string) error {
 			return err
 		}
 	}
-	resolved, err := archiveLinkTarget(filepath.Dir(name), target)
+	// The kernel resolves a ".." that follows another element from wherever
+	// that element leads, perhaps through a link, which the lexical check
+	// below cannot see: accept ".." only at the start of the target.
+	named := false
+	for _, element := range strings.Split(target, string(filepath.Separator)) {
+		if element == ".." && named {
+			return bad("invalid archive link target %q", target)
+		}
+		named = named || (element != "" && element != "." && element != "..")
+	}
+	resolved, err := archiveLinkTarget(x.dir, filepath.Dir(name), target)
 	if err != nil {
 		return err
 	}
@@ -289,7 +333,19 @@ func (x *archiveExtractor) symlink(name, target string) error {
 	if err := x.prepareLink(name); err != nil {
 		return err
 	}
-	return x.root.Symlink(target, name)
+	if err := x.root.Symlink(target, name); err != nil {
+		return err
+	}
+	info, err := x.root.Lstat(name)
+	if err != nil {
+		return err
+	}
+	inode, ok := archiveInodeOf(info)
+	if !ok {
+		return bad("cannot identify archive symlink %q", name)
+	}
+	x.symlinks[inode] = true
+	return nil
 }
 
 func (x *archiveExtractor) prepareLink(name string) error {
@@ -428,7 +484,7 @@ func (x *archiveExtractor) extractTar(file *os.File, format string) (err error) 
 			err = x.symlink(name, header.Linkname)
 		case tar.TypeLink:
 			var target string
-			target, err = archiveLinkTarget(x.dir, header.Linkname)
+			target, err = archiveLinkTarget(x.dir, x.dir, header.Linkname)
 			if err == nil {
 				x.links = append(x.links, archiveHardlink{name, target})
 			}
@@ -446,7 +502,11 @@ func (x *archiveExtractor) finish() error {
 		pending := x.links[:0]
 		progress := false
 		for _, link := range x.links {
-			info, err := x.root.Lstat(link.target)
+			target, err := x.resolve(link.target, false, true)
+			if err != nil {
+				return err
+			}
+			info, err := x.root.Lstat(target)
 			if errors.Is(err, os.ErrNotExist) {
 				pending = append(pending, link)
 				continue
@@ -457,15 +517,19 @@ func (x *archiveExtractor) finish() error {
 			if !info.Mode().IsRegular() {
 				return bad("archive hardlink target is not a regular file: %q", link.target)
 			}
-			if link.name == link.target {
+			name, err := x.resolve(link.name, false, true)
+			if err != nil {
+				return err
+			}
+			if name == target {
 				return bad("archive hardlink points to itself: %q", link.name)
 			}
-			if err = x.prepareLink(link.name); err != nil {
+			if err = x.prepareLink(name); err != nil {
 				return err
 			}
 			// Root.Link does not follow the source leaf, even if it is swapped
 			// for a symlink after Lstat. Subsequent accesses remain root-bound.
-			if err = x.root.Link(link.target, link.name); err != nil {
+			if err = x.root.Link(target, name); err != nil {
 				return err
 			}
 			progress = true
