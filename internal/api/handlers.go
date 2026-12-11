@@ -333,6 +333,12 @@ func (s *Server) handleListServers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// The environment only for those who may change it, as viewOf answers.
+	for i := range srvs {
+		if !s.can(u, &srvs[i], models.PermSettings) {
+			srvs[i].Env = nil
+		}
+	}
 	writeJSON(w, http.StatusOK, srvs)
 }
 

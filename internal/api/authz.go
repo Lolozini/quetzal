@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/lolozini/quetzal/internal/models"
 )
@@ -34,7 +35,21 @@ type serverView struct {
 }
 
 func (s *Server) viewOf(u *models.User, srv *models.Server) serverView {
-	return serverView{Server: srv, MyPermissions: s.permissionsOn(u, srv)}
+	perms := s.permissionsOn(u, srv)
+	if !slices.Contains(perms, models.PermSettings) {
+		srv = withoutEnv(srv)
+	}
+	return serverView{Server: srv, MyPermissions: perms}
+}
+
+// withoutEnv is srv with its environment left out, for a reader who may not
+// change it (PermSettings). A variable an imported egg did not mark secret is
+// kept there in clear -- an RCON or admin password, a Steam login -- and a
+// subuser allowed only to see the server read it whole.
+func withoutEnv(srv *models.Server) *models.Server {
+	cp := *srv
+	cp.Env = nil
+	return &cp
 }
 
 // permissionsOn lists the permissions u holds on srv, as can decides them.
