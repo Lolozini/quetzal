@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -289,21 +291,174 @@ func fileCommand(root, op string, args ...string) []string {
 func parseListing(out string) []fileEntry {
 	entries := []fileEntry{}
 	for _, rec := range strings.Split(out, "\x00") {
-		parts := strings.SplitN(rec, "\t", 4)
-		if len(parts) != 4 || parts[3] == "" {
-			continue
+		if e, ok := listingEntry(rec); ok {
+			entries = append(entries, e)
 		}
-		size, _ := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
-		// find gives the time with its fraction ("1727800000.1234567890").
-		secs, _, _ := strings.Cut(strings.TrimSpace(parts[2]), ".")
-		mtime, _ := strconv.ParseInt(secs, 10, 64)
-		dir := parts[0] == "d"
-		if dir {
-			size = 0 // find gives a directory's own size, the loop none
-		}
-		entries = append(entries, fileEntry{Name: parts[3], Size: size, ModTime: mtime, Dir: dir})
 	}
 	return entries
+}
+
+// listingEntry reads one record of the helper's listing. ok is false for a
+// record that is not whole, which the listing leaves out.
+func listingEntry(rec string) (e fileEntry, ok bool) {
+	parts := strings.SplitN(rec, "\t", 4)
+	if len(parts) != 4 || parts[3] == "" {
+		return fileEntry{}, false
+	}
+	size, _ := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
+	// find gives the time with its fraction ("1727800000.1234567890").
+	secs, _, _ := strings.Cut(strings.TrimSpace(parts[2]), ".")
+	mtime, _ := strconv.ParseInt(secs, 10, 64)
+	dir := parts[0] == "d"
+	if dir {
+		size = 0 // find gives a directory's own size, the loop none
+	}
+	return fileEntry{Name: parts[3], Size: size, ModTime: mtime, Dir: dir}, true
+}
+
+// listingCommitBytes is how much of a listing's JSON is held back before the
+// response is committed. A listing that fits is answered exactly as one built
+// whole was, a failure included; past it, entries go out as they are parsed,
+// and a failure can only abort the response (see streamFailed).
+const listingCommitBytes = 32 << 10
+
+// maxListingRecord bounds one record of the helper's listing: a type, a size, a
+// time and one file name, which Linux caps at 255 bytes.
+const maxListingRecord = 4 << 10
+
+var (
+	errListingRecordTooLong = errors.New("the file helper printed a listing record longer than any file name")
+	errListingClosed        = errors.New("the listing was already answered")
+)
+
+// listingWriter encodes the helper's listing, as the exec delivers it, into the
+// JSON array writeJSON made of it. The listing used to be collected, parsed and
+// encoded whole before its first byte went out: memory in proportion to a
+// directory that holds as many names as its tenant cares to put there, in a
+// heap every tenant shares, and kept for as long as a client took to read it.
+// What this holds is the start of one record and, until the response is
+// committed, about listingCommitBytes of JSON, however large the directory.
+//
+// The exec calls Write from its own goroutine and may still do so after it has
+// returned, so everything is behind mu, and finish closes the writer.
+type listingWriter struct {
+	w      http.ResponseWriter
+	cancel context.CancelCauseFunc
+
+	mu      sync.Mutex
+	partial []byte       // the start of a record whose NUL has not come yet
+	held    bytes.Buffer // JSON not yet handed to the client
+	count   int          // entries encoded
+	sent    int64        // bytes handed to the client; 0 until it is committed
+	err     error        // why the listing stopped early
+	closed  bool
+}
+
+func newListingWriter(w http.ResponseWriter, cancel context.CancelCauseFunc) *listingWriter {
+	l := &listingWriter{w: w, cancel: cancel}
+	l.held.WriteByte('[')
+	return l
+}
+
+func (l *listingWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch {
+	case l.closed:
+		return 0, errListingClosed
+	case l.err != nil:
+		return 0, l.err
+	}
+	n := len(p)
+	for len(p) > 0 {
+		end := bytes.IndexByte(p, 0)
+		if end < 0 {
+			end = len(p)
+		}
+		if len(l.partial)+end > maxListingRecord {
+			return 0, l.stop(errListingRecordTooLong)
+		}
+		if end == len(p) {
+			l.partial = append(l.partial, p...)
+			break
+		}
+		l.partial = append(l.partial, p[:end]...)
+		l.add(l.partial)
+		l.partial = l.partial[:0]
+		p = p[end+1:]
+		if l.sent > 0 || l.held.Len() >= listingCommitBytes {
+			if err := l.flush(); err != nil {
+				return 0, l.stop(err)
+			}
+		}
+	}
+	return n, nil
+}
+
+// add encodes one record into held.
+func (l *listingWriter) add(rec []byte) {
+	e, ok := listingEntry(string(rec))
+	if !ok {
+		return
+	}
+	b, _ := json.Marshal(e) // a fileEntry always encodes
+	if l.count > 0 {
+		l.held.WriteByte(',')
+	}
+	l.count++
+	l.held.Write(b)
+}
+
+// flush hands what is held to the client, committing the response the first
+// time.
+func (l *listingWriter) flush() error {
+	if l.sent == 0 {
+		// The client decides how fast it reads, and the panel's server sets no
+		// WriteTimeout: without a deadline, one that stops reading keeps this
+		// listing, and the exec behind it, for as long as it likes.
+		_ = http.NewResponseController(l.w).SetWriteDeadline(time.Now().Add(fileOpTimeout))
+		l.w.Header().Set("Content-Type", "application/json")
+		l.w.WriteHeader(http.StatusOK)
+	}
+	l.sent += int64(l.held.Len())
+	_, err := l.w.Write(l.held.Bytes())
+	l.held.Reset()
+	return err
+}
+
+// stop records why the listing ends early and stops the exec, which would
+// otherwise run on to its timeout with nobody reading it.
+func (l *listingWriter) stop(err error) error {
+	l.err = err
+	l.cancel(err)
+	return err
+}
+
+// finish closes the writer once the exec has returned, with execErr its
+// outcome. It sends the rest of the listing, or returns why it failed along
+// with how many bytes the client was already handed.
+func (l *listingWriter) finish(execErr error) (sent int64, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closed = true
+	// The writer giving up is the failure even when the exec reports success:
+	// the helper can exit before the cancellation reaches it, and what it
+	// printed then is not the whole listing.
+	if l.err != nil {
+		return l.sent, l.err
+	}
+	if execErr != nil {
+		return l.sent, execErr
+	}
+	// parseListing reads what follows the last NUL as one more record.
+	l.add(l.partial)
+	l.held.WriteString("]\n")
+	// A client gone by now is not told, as writeJSON did not tell it either.
+	_ = l.flush()
+	// The deadline was set for this response. Cleared here, it is not carried
+	// into the next request the connection serves.
+	_ = http.NewResponseController(l.w).SetWriteDeadline(time.Time{})
+	return l.sent, nil
 }
 
 func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
@@ -312,12 +467,13 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := jail(root, r.URL.Query().Get("path"))
-	var out strings.Builder
-	if err := s.execFile(r.Context(), cs, cfg, srv.Namespace, pod, fileCommand(root, "list", dir), nil, &out); err != nil {
-		writeFileOpError(w, "list failed", err)
-		return
+	ctx, cancel := context.WithCancelCause(r.Context())
+	defer cancel(nil)
+	out := newListingWriter(w, cancel)
+	execErr := s.execFile(ctx, cs, cfg, srv.Namespace, pod, fileCommand(root, "list", dir), nil, out)
+	if sent, err := out.finish(execErr); err != nil {
+		streamFailed(w, "list failed", sent, err)
 	}
-	writeJSON(w, http.StatusOK, parseListing(out.String()))
 }
 
 func (s *Server) handleReadFile(w http.ResponseWriter, r *http.Request) {
