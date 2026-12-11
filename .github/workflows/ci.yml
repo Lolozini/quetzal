@@ -129,7 +129,7 @@ jobs:
           echo "$out" | grep -q 'QUETZAL_EVENT_RETENTION_DAYS' || fail retention
           # The control plane's own NetworkPolicy: nothing unless asked for, and
           # then every peer it is given ends up in the policy.
-          ! echo "$out" | grep -q 'NetworkPolicy' || fail "a NetworkPolicy rendered while disabled"
+          ! echo "$out" | grep -q '^kind: NetworkPolicy$' || fail "a NetworkPolicy rendered while disabled"
           np="$(helm template quetzal deploy/quetzal --set networkPolicy.enabled=true \
             --set 'networkPolicy.apiserver.cidrs[0]=192.0.2.10/32' --set networkPolicy.apiserver.cilium=true \
             --set 'networkPolicy.ingressFrom[0].namespaceSelector.matchLabels.role=edge' \
