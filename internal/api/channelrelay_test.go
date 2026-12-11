@@ -77,6 +77,17 @@ func TestChannelsOnThePanelsMailServer(t *testing.T) {
 	if code, _ := channel(admin, 0, map[string]string{"to": "ops@example.org", "from": "alerts@example.test"}); code != http.StatusCreated {
 		t.Errorf("superadmin picking the panel's sender = %d, want 201", code)
 	}
+	// Nor does a sender come along when a channel moves onto the panel's
+	// server, off one of its own.
+	code, hosted := channel(nora, 0, map[string]string{"host": "smtp.nora.example", "from": "ceo@example.test", "to": "ops@example.org"})
+	if code != http.StatusCreated {
+		t.Fatalf("scoped admin's channel with an SMTP server of its own = %d, want 201", code)
+	}
+	resp = doPatch(t, nora, ts.URL+"/api/notifications/channels/"+itoa(hosted), map[string]any{"config": map[string]string{"host": ""}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("scoped admin moving a sender onto the panel's server = %d, want 403", resp.StatusCode)
+	}
 
 	// Each test is a delivery: they are counted by account.
 	limited := false

@@ -159,7 +159,10 @@ func (s *Server) validateChannelConfig(u *models.User, serverID uint, t models.C
 			if panel, _ := s.Store.GetSMTPConfig(); strings.TrimSpace(panel["host"]) == "" {
 				return bad("host and from are required: the panel's email settings have no SMTP server for this channel to use")
 			}
-			newFrom := from != "" && from != strings.TrimSpace(prev["from"])
+			// A sender is new unless it is the one this channel already sent
+			// as through the panel's server: one kept while the channel moves
+			// onto it, off a server of its own, is new there too.
+			newFrom := from != "" && (strings.TrimSpace(prev["host"]) != "" || from != strings.TrimSpace(prev["from"]))
 			if serverID != 0 {
 				if newFrom {
 					return bad("through the panel's mail server, a server's channel sends from the panel's address: leave from empty, or give the channel an SMTP server of its own")
