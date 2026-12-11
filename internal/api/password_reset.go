@@ -27,8 +27,9 @@ func (s *Server) publicURL() string {
 
 // handleForgotPassword starts a self-service password reset. To avoid leaking
 // which accounts exist, it always responds 200 regardless of whether the
-// identifier matched, and the email (if any) is sent asynchronously so the
-// response time doesn't reveal a hit. Requires SMTP + public URL configured.
+// identifier matched, and everything that depends on a match (the account
+// lookup, the token write, the email) runs in the background so the response
+// time doesn't reveal a hit. Requires SMTP + public URL configured.
 func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 	ip := s.authAddress(r)
 	if !s.AuthIPLimiter.Allow(ip) {
@@ -54,6 +55,15 @@ func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 	if !s.ForgotLimiter.Allow(strings.ToLower(id)) {
 		return
 	}
+	// Past this point the work differs between a hit and a miss (a committed
+	// write transaction on a hit), so none of it may delay the reply.
+	go s.startPasswordReset(id)
+}
+
+// startPasswordReset resolves the identifier and, when it names an account
+// with an email address and mail is configured, stores a fresh reset token and
+// mails the link. It runs in the background; see handleForgotPassword.
+func (s *Server) startPasswordReset(id string) {
 	u := s.lookupResetUser(id)
 	if u == nil || strings.TrimSpace(u.Email) == "" {
 		return
@@ -82,7 +92,7 @@ func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 	// sent to the server, so the token can't land in apiserver or upstream proxy
 	// access logs. The SPA reads it client-side and POSTs it in the request body.
 	link := strings.TrimRight(base, "/") + "/#reset=" + token
-	go s.sendResetEmail(cfg, u, link)
+	s.sendResetEmail(cfg, u, link)
 }
 
 // lookupResetUser resolves a reset identifier as a username first, then email.
