@@ -208,10 +208,14 @@ func (s *Server) GCRateLimiters() {
 // trusted proxy (it is attacker-spoofable otherwise). When trusted, it takes the
 // RIGHTMOST entry: a proxy that appends (Traefik, nginx) puts the real client
 // last, so any client-supplied X-Forwarded-For sits to the left and is ignored.
-// This assumes a single trusted proxy hop.
+// A proxy may instead add its own X-Forwarded-For header line (HAProxy's
+// "option forwardfor"), so the rightmost entry is read from the LAST line: the
+// first line may be entirely the client's. This assumes a single trusted proxy
+// hop.
 func (s *Server) clientIP(r *http.Request) string {
 	if s.TrustProxy {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		if vals := r.Header.Values("X-Forwarded-For"); len(vals) > 0 && vals[len(vals)-1] != "" {
+			xff := vals[len(vals)-1]
 			if i := strings.LastIndexByte(xff, ','); i >= 0 {
 				return strings.TrimSpace(xff[i+1:])
 			}

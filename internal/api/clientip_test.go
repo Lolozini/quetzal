@@ -30,6 +30,15 @@ func TestClientIP(t *testing.T) {
 		t.Errorf("single XFF = %q, want 9.9.9.9", got)
 	}
 
+	// Trusted, proxy adds its own header line (HAProxy "option forwardfor")
+	// after a client-supplied one: the client's line is ignored.
+	r.Header.Del("X-Forwarded-For")
+	r.Header.Add("X-Forwarded-For", "1.1.1.1, 2.2.2.2")
+	r.Header.Add("X-Forwarded-For", "7.7.7.7")
+	if got := s.clientIP(r); got != "7.7.7.7" {
+		t.Errorf("multi-line XFF = %q, want 7.7.7.7 (the proxy's last line, not the client's first)", got)
+	}
+
 	// Trusted but no XFF: fall back to the socket address (host only).
 	r.Header.Del("X-Forwarded-For")
 	if got := s.clientIP(r); got != "10.0.0.1" {
