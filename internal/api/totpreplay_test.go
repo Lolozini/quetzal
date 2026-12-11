@@ -46,7 +46,7 @@ func enrollTOTP(t *testing.T, ts string, admin *http.Client, step uint64) string
 		t.Fatal("setup returned no secret")
 	}
 	if rr := post(t, admin, ts+"/api/me/2fa/enable",
-		map[string]string{"code": codeForStep(t, setup.Secret, step)}); rr.StatusCode != http.StatusOK {
+		map[string]string{"code": codeForStep(t, setup.Secret, step), "password": "supersecret"}); rr.StatusCode != http.StatusOK {
 		t.Fatalf("enable = %d", rr.StatusCode)
 	}
 	return setup.Secret
@@ -139,7 +139,7 @@ func TestReEnrollingInTheSameWindowWorks(t *testing.T) {
 		t.Fatal("re-enrollment should mint a new secret")
 	}
 	if rr := post(t, admin, ts.URL+"/api/me/2fa/enable",
-		map[string]string{"code": codeForStep(t, again.Secret, now)}); rr.StatusCode != http.StatusOK {
+		map[string]string{"code": codeForStep(t, again.Secret, now), "password": "supersecret"}); rr.StatusCode != http.StatusOK {
 		t.Errorf("re-enrolling in the same window = %d, want 200", rr.StatusCode)
 	}
 }

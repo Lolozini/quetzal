@@ -40,6 +40,9 @@ export function TwoFactor({
   const [disabling, setDisabling] = useState(false);
   const [refreshPending, setRefreshPending] = useState(false);
   const [code, setCode] = useState("");
+  // Turning two-factor on asks for the password, so a stolen session cannot
+  // enrol an authenticator the owner does not have.
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -68,11 +71,12 @@ export function TwoFactor({
     setError("");
     setBusy(true);
     try {
-      const res = await api.enable2FA(code.trim());
+      const res = await api.enable2FA(code.trim(), password);
       setRecovery(res.recoveryCodes);
       setEnabled(true);
       setEnroll(null);
       setCode("");
+      setPassword("");
     } catch (e) {
       fail(e);
     } finally {
@@ -166,9 +170,11 @@ export function TwoFactor({
           <code style={{ display: "block", wordBreak: "break-all" }}>{enroll.uri}</code>
           <label htmlFor={`${fieldId}-verification-code`} style={{ marginTop: 12 }}>{t("Verification code")}</label>
           <input aria-describedby={`${fieldId}-verification-help`} id={`${fieldId}-verification-code`} value={code} autoComplete="one-time-code" onChange={(e) => setCode(e.target.value)} />
+          <label htmlFor={`${fieldId}-enable-password`} style={{ marginTop: 12 }}>{t("Current password")}</label>
+          <input id={`${fieldId}-enable-password`} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
           <div className="row" style={{ marginTop: 12 }}>
-            <button className="primary" disabled={busy || !code} onClick={confirm}>{t("Confirm & enable")}</button>
-            <button onClick={() => { setEnroll(null); setCode(""); setError(""); }}>{t("Cancel")}</button>
+            <button className="primary" disabled={busy || !code || !password} onClick={confirm}>{t("Confirm & enable")}</button>
+            <button onClick={() => { setEnroll(null); setCode(""); setPassword(""); setError(""); }}>{t("Cancel")}</button>
           </div>
         </div>
       )}

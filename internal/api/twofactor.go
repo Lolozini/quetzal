@@ -56,12 +56,17 @@ func (s *Server) handle2FASetup(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handle2FAEnable confirms enrollment with a valid code, activates 2FA, and
-// returns freshly generated single-use recovery codes (shown only once).
+// handle2FAEnable confirms enrollment with a valid code and the account's
+// password, activates 2FA, and returns freshly generated single-use recovery
+// codes (shown only once).
 func (s *Server) handle2FAEnable(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r.Context())
 	var req struct {
 		Code string `json:"code"`
+		// Password proves it is the account's owner who turns two-factor on: a
+		// stolen session that could enrol its own authenticator would lock the
+		// owner out, and a password reset does not clear a second factor.
+		Password string `json:"password"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid body")
@@ -69,6 +74,10 @@ func (s *Server) handle2FAEnable(w http.ResponseWriter, r *http.Request) {
 	}
 	if u.TOTPEnabled {
 		writeError(w, http.StatusConflict, "two-factor authentication is already enabled")
+		return
+	}
+	// Two-factor is off here, so the password is the whole proof asked for.
+	if !s.reauthenticate(w, u, req.Password, "") {
 		return
 	}
 	secret, err := s.Store.UserTOTPSecret(u)

@@ -26,6 +26,11 @@ releases may include breaking changes).
   are given, on the server's page as in the server list; no event or notification
   carries it, and the message still says when the game ran out of memory. The line is
   taken out of the status and the events written before.
+- **Turning two-factor on asks for the password.** Whoever held a session could
+  enrol their own authenticator and keep the recovery codes, and the owner's
+  password reset, which does not clear a second factor, no longer let them sign in.
+  The API takes `password` in the body of `POST /api/me/2fa/enable`; the panel asks
+  for it.
 
 ## [0.21.1] - 2026-11-21
 

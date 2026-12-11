@@ -44,10 +44,10 @@ func TestTwoFactorEnrollmentAndLogin(t *testing.T) {
 	}
 
 	// A wrong code is rejected; the right code enables 2FA and returns recovery codes.
-	if r := post(t, admin, ts.URL+"/api/me/2fa/enable", map[string]string{"code": "000000"}); r.StatusCode != http.StatusBadRequest {
+	if r := post(t, admin, ts.URL+"/api/me/2fa/enable", map[string]string{"code": "000000", "password": "supersecret"}); r.StatusCode != http.StatusBadRequest {
 		t.Errorf("enable with bad code = %d, want 400", r.StatusCode)
 	}
-	r = post(t, admin, ts.URL+"/api/me/2fa/enable", map[string]string{"code": codeForStep(t, setup.Secret, step)})
+	r = post(t, admin, ts.URL+"/api/me/2fa/enable", map[string]string{"code": codeForStep(t, setup.Secret, step), "password": "supersecret"})
 	if r.StatusCode != http.StatusOK {
 		t.Fatalf("enable = %d", r.StatusCode)
 	}
@@ -106,6 +106,61 @@ func TestTwoFactorEnrollmentAndLogin(t *testing.T) {
 	}
 }
 
+// Turning two-factor on decides who can sign in, so it asks for the password: a
+// stolen session that could enrol its own authenticator would lock the owner
+// out, and the owner's password reset does not clear a second factor.
+func TestTwoFactorEnableNeedsPassword(t *testing.T) {
+	ts, admin, _ := newTestServerStore(t)
+	post(t, admin, ts.URL+"/api/setup", map[string]string{"username": "admin", "password": "supersecret"})
+	step := alignToStep(t)
+
+	r := post(t, admin, ts.URL+"/api/me/2fa/setup", nil)
+	var setup struct{ Secret string }
+	json.NewDecoder(r.Body).Decode(&setup)
+	r.Body.Close()
+	if setup.Secret == "" {
+		t.Fatal("setup returned no secret")
+	}
+	valid := codeForStep(t, setup.Secret, step)
+
+	// The session and a right code are not enough without the right password.
+	for _, body := range []map[string]string{
+		{"code": valid},
+		{"code": valid, "password": "not-the-password"},
+	} {
+		r := post(t, admin, ts.URL+"/api/me/2fa/enable", body)
+		r.Body.Close()
+		if r.StatusCode != http.StatusUnauthorized {
+			t.Errorf("enable with password %q = %d, want 401", body["password"], r.StatusCode)
+		}
+	}
+	var me struct{ TwoFactorEnabled bool }
+	getJSON(t, admin, ts.URL+"/api/me", &me)
+	if me.TwoFactorEnabled {
+		t.Fatal("two-factor was turned on without the password")
+	}
+	// The owner still signs in with the password alone.
+	fresh, _ := freshClient()
+	r = post(t, fresh, ts.URL+"/api/login", map[string]string{"username": "admin", "password": "supersecret"})
+	var chal map[string]bool
+	json.NewDecoder(r.Body).Decode(&chal)
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK || chal["twoFactorRequired"] {
+		t.Fatalf("password login after refused enrolment = %d, twoFactorRequired=%v", r.StatusCode, chal["twoFactorRequired"])
+	}
+
+	// With the password the same code still enrols: a refused attempt did not spend it.
+	r = post(t, admin, ts.URL+"/api/me/2fa/enable", map[string]string{"code": valid, "password": "supersecret"})
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("enable with the password = %d, want 200", r.StatusCode)
+	}
+	getJSON(t, admin, ts.URL+"/api/me", &me)
+	if !me.TwoFactorEnabled {
+		t.Error("/api/me should report twoFactorEnabled=true")
+	}
+}
+
 func TestTwoFactorAdminReset(t *testing.T) {
 	ts, admin, _ := newTestServerStore(t)
 	post(t, admin, ts.URL+"/api/setup", map[string]string{"username": "admin", "password": "supersecret"})
@@ -115,7 +170,7 @@ func TestTwoFactorAdminReset(t *testing.T) {
 	var setup struct{ Secret string }
 	json.NewDecoder(r.Body).Decode(&setup)
 	r.Body.Close()
-	post(t, admin, ts.URL+"/api/me/2fa/enable", map[string]string{"code": code(t, setup.Secret)})
+	post(t, admin, ts.URL+"/api/me/2fa/enable", map[string]string{"code": code(t, setup.Secret), "password": "supersecret"})
 
 	var me struct{ ID uint }
 	getJSON(t, admin, ts.URL+"/api/me", &me)

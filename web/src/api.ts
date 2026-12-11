@@ -993,8 +993,8 @@ export const api = {
   setSecuritySettings: (body: { requireTwoFactor?: string; inviteSignup?: boolean }) =>
     req<{ requireTwoFactor: string; inviteSignup: boolean }>("PUT", "/api/security-settings", body),
   setup2FA: () => req<{ secret: string; uri: string }>("POST", "/api/me/2fa/setup"),
-  enable2FA: (code: string) =>
-    req<{ recoveryCodes: string[] }>("POST", "/api/me/2fa/enable", { code }),
+  enable2FA: (code: string, password: string) =>
+    req<{ recoveryCodes: string[] }>("POST", "/api/me/2fa/enable", { code, password }),
   disable2FA: (code: string) => req<void>("POST", "/api/me/2fa/disable", { code }),
   adminDisable2FA: (uid: number) => req<void>("POST", `/api/users/${uid}/2fa/disable`),
 
