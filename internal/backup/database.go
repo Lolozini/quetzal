@@ -84,7 +84,8 @@ SELECT CONCAT('DROP EVENT IF EXISTS §', REPLACE(EVENT_NAME, '§', '§§'), '§;
 // when the server offers it, without checking the server's certificate: the
 // MariaDB 11.4 client otherwise insists on a verified one, and refused both a
 // MariaDB 10.6 without TLS and a MySQL 8.4 with its self-signed certificate.
-// The panel's own provisioning connection does not ask for TLS at all.
+// The panel's own provisioning connection to an external host requires TLS
+// with a verified certificate unless the host is set otherwise (dbprovision).
 //
 // Input SQL is untrusted: disable client-side commands and LOCAL INFILE reads.
 // These are client options, not dump options, so they stay out of conn.

@@ -2979,6 +2979,20 @@ components:
         adminUser: { type: string }
         adminPassword: { type: string, format: password }
         maxDatabases: { type: integer, description: "0 = unlimited" }
+        tlsMode:
+          type: string
+          enum: [verify, skip-verify, disabled]
+          description: >-
+            External only. How the panel's admin connection is protected: verify
+            (the default) requires TLS with a verified certificate; skip-verify
+            accepts any certificate; disabled sends the admin login and every
+            database password in plaintext. Empty keeps the current mode on update.
+        tlsCA:
+          type: string
+          description: >-
+            External only. PEM CA certificates the host's certificate must chain
+            to in verify mode, instead of the system roots. Omitted keeps the
+            current one on update; empty clears it.
         namespace: { type: string, description: managed only }
         image: { type: string, description: managed only }
         storageSize: { type: string, description: managed only }

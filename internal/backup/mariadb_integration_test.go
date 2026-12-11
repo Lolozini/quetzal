@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lolozini/quetzal/internal/dbprovision"
+	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/reconciler"
 )
 
@@ -71,7 +72,8 @@ func TestDatabaseScriptsAgainstMariaDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("port %q: %v", out, err)
 	}
-	admin := dbprovision.Conn{Host: "127.0.0.1", Port: port, User: "root", Password: "rootpw"}
+	// A container on loopback, administered as a managed host is: without TLS.
+	admin := dbprovision.Conn{Host: "127.0.0.1", Port: port, User: "root", Password: "rootpw", TLSMode: models.DBTLSDisabled}
 	ctx := context.Background()
 	deadline := time.Now().Add(3 * time.Minute)
 	for dbprovision.Ping(ctx, admin) != nil {

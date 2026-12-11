@@ -170,6 +170,8 @@ export interface DatabaseHost {
   connectPort: number;
   adminUser: string;
   maxDatabases: number;
+  tlsMode?: "" | "verify" | "skip-verify" | "disabled";
+  tlsCA?: string;
   namespace?: string;
   image?: string;
   storageSize?: string;

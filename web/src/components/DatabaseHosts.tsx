@@ -12,6 +12,7 @@ export function DatabaseHosts() {
   const [kind, setKind] = useState<"external" | "managed">("external");
   const [form, setForm] = useState({
     name: "", host: "", port: 3306, adminUser: "root", adminPassword: "",
+    tlsMode: "verify", tlsCA: "",
     connectHost: "", connectPort: 0, maxDatabases: 0,
     namespace: "", image: "", storageSize: "1Gi",
   });
@@ -40,12 +41,15 @@ export function DatabaseHosts() {
         name: form.name, kind, connectHost: form.connectHost, connectPort: form.connectPort, maxDatabases: form.maxDatabases,
       };
       if (kind === "external") {
-        Object.assign(body, { host: form.host, port: form.port, adminUser: form.adminUser, adminPassword: form.adminPassword });
+        Object.assign(body, {
+          host: form.host, port: form.port, adminUser: form.adminUser, adminPassword: form.adminPassword,
+          tlsMode: form.tlsMode, tlsCA: form.tlsMode === "verify" ? form.tlsCA : "",
+        });
       } else {
         Object.assign(body, { namespace: form.namespace, image: form.image, storageSize: form.storageSize });
       }
       await api.createDatabaseHost(body);
-      setForm({ ...form, name: "", host: "", adminPassword: "", connectHost: "", namespace: "" });
+      setForm({ ...form, name: "", host: "", adminPassword: "", tlsMode: "verify", tlsCA: "", connectHost: "", namespace: "" });
       await load();
     } catch (err) {
       setError(errorMessage(err, t));
@@ -138,6 +142,23 @@ export function DatabaseHosts() {
               <div><label htmlFor={`${fieldId}-admin-user`}>{t("Admin user")}</label><input id={`${fieldId}-admin-user`} value={form.adminUser} onChange={set("adminUser")} autoComplete="off" /></div>
               <div><label htmlFor={`${fieldId}-admin-password`}>{t("Admin password")}</label><input id={`${fieldId}-admin-password`} type="password" value={form.adminPassword} onChange={set("adminPassword")} autoComplete="new-password" required /></div>
             </div>
+            <div className="grid2">
+              <div>
+                <label htmlFor={`${fieldId}-tls-mode`}>{t("TLS")}</label>
+                <select aria-describedby={`${fieldId}-tls-help`} id={`${fieldId}-tls-mode`} value={form.tlsMode} onChange={set("tlsMode")}>
+                  <option value="verify">{t("Required, certificate verified")}</option>
+                  <option value="skip-verify">{t("Required, any certificate (unsafe)")}</option>
+                  <option value="disabled">{t("Off, passwords sent in plaintext (unsafe)")}</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor={`${fieldId}-tls-ca`}>{t("CA certificate, PEM (optional)")}</label>
+                <textarea aria-describedby={`${fieldId}-tls-help`} id={`${fieldId}-tls-ca`} value={form.tlsCA} onChange={set("tlsCA")} disabled={form.tlsMode !== "verify"} rows={3} placeholder="-----BEGIN CERTIFICATE-----" />
+              </div>
+            </div>
+            <p id={`${fieldId}-tls-help`} className="muted">
+              {t("The panel logs in to this server as its administrator and sends it every database password it sets. Without a verified certificate, anyone on the network between them can read those or take over the session. Give the CA that signed the server's certificate if it is not publicly trusted.")}
+            </p>
             <div className="grid2">
               <div><label htmlFor={`${fieldId}-connect-host`}>{t("Advertised host (optional)")}</label><input aria-describedby={`${fieldId}-connect-help`} id={`${fieldId}-connect-host`} value={form.connectHost} onChange={set("connectHost")} placeholder={t("defaults to host")} /></div>
               <div><label htmlFor={`${fieldId}-connect-port`}>{t("Advertised port (optional)")}</label><input aria-describedby={`${fieldId}-connect-help`} id={`${fieldId}-connect-port`} type="number" value={form.connectPort} onChange={set("connectPort")} /></div>

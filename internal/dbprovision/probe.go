@@ -72,11 +72,10 @@ func (p *Prober) Check(ctx context.Context, h *models.DatabaseHost) {
 	if err != nil {
 		return
 	}
-	host, port := h.AdminAddr()
 	cctx, cancel := context.WithTimeout(ctx, p.Timeout)
 	defer cancel()
 	msg := ""
-	if err := p.Ping(cctx, Conn{Host: host, Port: port, User: h.AdminUser, Password: pw}); err != nil {
+	if err := p.Ping(cctx, HostConn(h, pw)); err != nil {
 		if ctx.Err() != nil {
 			return // shutting down: that says nothing about the host
 		}

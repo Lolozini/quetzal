@@ -53,6 +53,10 @@ type databaseHostRequest struct {
 	AdminUser     string  `json:"adminUser"`
 	AdminPassword *string `json:"adminPassword"` // nil keeps existing on update
 	MaxDatabases  int     `json:"maxDatabases"`
+	// External-only: models.DBTLS* ("" keeps existing on update) and a PEM CA
+	// bundle (nil keeps existing on update, "" clears it).
+	TLSMode string  `json:"tlsMode"`
+	TLSCA   *string `json:"tlsCA"`
 	// Managed-only.
 	ClusterID   uint   `json:"clusterId"`
 	Namespace   string `json:"namespace"`
@@ -99,6 +103,14 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 		h.AdminUser = strings.TrimSpace(req.AdminUser)
 		if h.Host == "" || h.Port == 0 || h.AdminUser == "" || adminPassword == "" {
 			writeError(w, http.StatusBadRequest, "host, port, adminUser and adminPassword are required for an external host")
+			return
+		}
+		h.TLSMode = strings.TrimSpace(req.TLSMode)
+		if req.TLSCA != nil {
+			h.TLSCA = strings.TrimSpace(*req.TLSCA)
+		}
+		if err := dbprovision.CheckTLS(h.TLSMode, h.TLSCA); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 	} else {
@@ -211,6 +223,16 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 		// unseen by whoever edits the host, to the new address on the next check.
 		if (h.Host != oldHost || h.Port != oldPort || h.AdminUser != oldUser) && req.AdminPassword == nil {
 			writeError(w, http.StatusBadRequest, "adminPassword is required when host, port or adminUser changes")
+			return
+		}
+		if m := strings.TrimSpace(req.TLSMode); m != "" {
+			h.TLSMode = m
+		}
+		if req.TLSCA != nil {
+			h.TLSCA = strings.TrimSpace(*req.TLSCA)
+		}
+		if err := dbprovision.CheckTLS(h.TLSMode, h.TLSCA); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 	} else {
@@ -546,8 +568,7 @@ func (s *Server) adminConn(h *models.DatabaseHost) (dbprovision.Conn, error) {
 	if err != nil {
 		return dbprovision.Conn{}, err
 	}
-	host, port := h.AdminAddr()
-	return dbprovision.Conn{Host: host, Port: port, User: h.AdminUser, Password: pw}, nil
+	return dbprovision.HostConn(h, pw), nil
 }
 
 // databaseView renders a database for the API. Connection details point at the

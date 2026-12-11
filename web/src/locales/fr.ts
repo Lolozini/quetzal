@@ -405,6 +405,12 @@ export const fr: Record<string, string> = {
   Host: "Hôte",
   "Admin user": "Utilisateur admin",
   "Admin password": "Mot de passe admin",
+  "Required, certificate verified": "Obligatoire, certificat vérifié",
+  "Required, any certificate (unsafe)": "Obligatoire, tout certificat accepté (risqué)",
+  "Off, passwords sent in plaintext (unsafe)": "Désactivé, mots de passe envoyés en clair (risqué)",
+  "CA certificate, PEM (optional)": "Certificat de l'AC, PEM (optionnel)",
+  "The panel logs in to this server as its administrator and sends it every database password it sets. Without a verified certificate, anyone on the network between them can read those or take over the session. Give the CA that signed the server's certificate if it is not publicly trusted.":
+    "Le panel se connecte à ce serveur en tant qu'administrateur et lui envoie chaque mot de passe de base qu'il définit. Sans certificat vérifié, n'importe qui sur le réseau entre les deux peut les lire ou détourner la session. Indiquez l'AC qui a signé le certificat du serveur s'il n'est pas reconnu publiquement.",
   "Advertised host (optional)": "Hôte annoncé (optionnel)",
   "defaults to host": "par défaut = hôte",
   "Advertised port (optional)": "Port annoncé (optionnel)",

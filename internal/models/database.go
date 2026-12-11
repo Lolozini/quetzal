@@ -16,6 +16,22 @@ const (
 	DBHostManaged = "managed"
 )
 
+// TLS modes of the control plane's admin connection to an external host
+// (DatabaseHost.TLSMode). That connection carries the host administrator's
+// login and every database password the panel sets, so anything short of a
+// verified certificate is an administrator's explicit choice.
+const (
+	// DBTLSVerify, the default (also when empty), requires TLS and verifies the
+	// server's certificate and name, against TLSCA when set.
+	DBTLSVerify = "verify"
+	// DBTLSSkipVerify requires TLS but accepts any certificate: it keeps out a
+	// passive observer, not someone who can intercept the connection.
+	DBTLSSkipVerify = "skip-verify"
+	// DBTLSDisabled connects without TLS: the admin login and every database
+	// password cross the network in plaintext.
+	DBTLSDisabled = "disabled"
+)
+
 // DatabaseHost is a MySQL/MariaDB server Quetzal can provision databases on.
 // Admin credentials are stored encrypted at rest and never returned by the API.
 type DatabaseHost struct {
@@ -41,6 +57,14 @@ type DatabaseHost struct {
 	// encrypted at rest and never serialized.
 	AdminUser        string `json:"adminUser"`
 	AdminPasswordEnc string `json:"-"`
+
+	// TLSMode is how the admin connection to an external host is protected:
+	// DBTLSVerify (empty means the same), DBTLSSkipVerify or DBTLSDisabled. A
+	// managed host is reached in-cluster and ignores it.
+	TLSMode string `gorm:"size:16" json:"tlsMode"`
+	// TLSCA is PEM CA certificates the host's certificate must chain to in
+	// DBTLSVerify mode, in place of the system roots (e.g. a private CA).
+	TLSCA string `json:"tlsCA,omitempty"`
 
 	// MaxDatabases caps how many databases may live on this host (0 = unlimited).
 	MaxDatabases int `json:"maxDatabases"`

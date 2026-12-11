@@ -8,6 +8,8 @@ package dbprovision
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -17,6 +19,8 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+
+	"github.com/lolozini/quetzal/internal/models"
 )
 
 // Conn describes an admin connection to a database server.
@@ -25,6 +29,27 @@ type Conn struct {
 	Port     int
 	User     string
 	Password string
+	// TLSMode is one of the models.DBTLS* modes. The zero value requires TLS
+	// and verifies the server's certificate: this connection logs in as the
+	// server's administrator and sends every password it sets, so it never
+	// falls back to plaintext unless told to.
+	TLSMode string
+	// TLSCA is PEM CA certificates that replace the system roots in verify mode.
+	TLSCA string
+}
+
+// HostConn returns the admin connection to a registered host. An external host
+// is reached over whatever network lies between it and the panel, and gets the
+// TLS mode its administrator chose. A managed host is Quetzal's own MariaDB,
+// reached in-cluster through its Service, and is administered as before,
+// without TLS.
+func HostConn(h *models.DatabaseHost, password string) Conn {
+	host, port := h.AdminAddr()
+	c := Conn{Host: host, Port: port, User: h.AdminUser, Password: password, TLSMode: h.TLSMode, TLSCA: h.TLSCA}
+	if h.Kind == models.DBHostManaged {
+		c.TLSMode, c.TLSCA = models.DBTLSDisabled, ""
+	}
+	return c
 }
 
 var (
@@ -35,6 +60,10 @@ var (
 	ErrInvalidRemote = errors.New("dbprovision: invalid remote host pattern")
 	// ErrInvalidPassword rejects a password outside the safe set.
 	ErrInvalidPassword = errors.New("dbprovision: invalid password")
+	// ErrInvalidTLSMode rejects a TLS mode that isn't one of models.DBTLS*.
+	ErrInvalidTLSMode = errors.New(`dbprovision: tlsMode must be "verify", "skip-verify" or "disabled"`)
+	// ErrInvalidTLSCA rejects a CA bundle holding no PEM certificate.
+	ErrInvalidTLSCA = errors.New("dbprovision: tlsCA holds no PEM certificate")
 )
 
 const identAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -100,7 +129,42 @@ func GenerateName(prefix string, serverID uint) string {
 // GeneratePassword returns a 24-char alphanumeric password.
 func GeneratePassword() string { return randString(24) }
 
-func (c Conn) config(dbName string) *mysql.Config {
+// CheckTLS reports whether mode and ca are a TLS setting a Conn accepts.
+func CheckTLS(mode, ca string) error {
+	switch mode {
+	case "", models.DBTLSVerify, models.DBTLSSkipVerify, models.DBTLSDisabled:
+	default:
+		return ErrInvalidTLSMode
+	}
+	if ca != "" && !x509.NewCertPool().AppendCertsFromPEM([]byte(ca)) {
+		return ErrInvalidTLSCA
+	}
+	return nil
+}
+
+// tlsConfig returns the TLS the connection requires, nil for none. Whatever
+// the mode, the driver's fallback to plaintext stays off: a server that offers
+// no TLS, or a greeting stripped of the offer on the way, ends the connection
+// before the login is sent.
+func (c Conn) tlsConfig() (*tls.Config, error) {
+	if err := CheckTLS(c.TLSMode, c.TLSCA); err != nil {
+		return nil, err
+	}
+	switch c.TLSMode {
+	case models.DBTLSDisabled:
+		return nil, nil
+	case models.DBTLSSkipVerify:
+		return &tls.Config{InsecureSkipVerify: true}, nil
+	}
+	t := &tls.Config{ServerName: c.Host}
+	if c.TLSCA != "" {
+		t.RootCAs = x509.NewCertPool()
+		t.RootCAs.AppendCertsFromPEM([]byte(c.TLSCA))
+	}
+	return t, nil
+}
+
+func (c Conn) config(dbName string) (*mysql.Config, error) {
 	cfg := mysql.NewConfig()
 	cfg.User = c.User
 	cfg.Passwd = c.Password
@@ -111,14 +175,26 @@ func (c Conn) config(dbName string) *mysql.Config {
 	cfg.Timeout = 10 * time.Second
 	cfg.ReadTimeout = 10 * time.Second
 	cfg.WriteTimeout = 10 * time.Second
-	return cfg
-}
-
-func (c Conn) open() (*sql.DB, error) {
-	db, err := sql.Open("mysql", c.config("").FormatDSN())
+	t, err := c.tlsConfig()
 	if err != nil {
 		return nil, err
 	}
+	cfg.TLS = t
+	cfg.AllowFallbackToPlaintext = false
+	return cfg, nil
+}
+
+func (c Conn) open() (*sql.DB, error) {
+	cfg, err := c.config("")
+	if err != nil {
+		return nil, err
+	}
+	// A connector keeps cfg.TLS, which a DSN string cannot carry.
+	connector, err := mysql.NewConnector(cfg)
+	if err != nil {
+		return nil, err
+	}
+	db := sql.OpenDB(connector)
 	db.SetMaxOpenConns(2)
 	db.SetConnMaxLifetime(30 * time.Second)
 	return db, nil
