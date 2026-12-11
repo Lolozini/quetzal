@@ -74,8 +74,14 @@ network policy, and a multi-cluster API.
 ```sh
 helm install quetzal oci://ghcr.io/lolozini/charts/quetzal \
   --namespace quetzal --create-namespace \
-  --set ingress.enabled=true --set ingress.host=quetzal.example.com
+  --set ingress.enabled=true --set ingress.host=quetzal.example.com \
+  --set ingress.tls=true --set ingress.tlsSecretName=quetzal-tls
 ```
+
+`quetzal-tls` is the Secret holding the host's TLS certificate (cert-manager can
+issue it). If TLS ends at a proxy in front of the cluster instead, leave
+`ingress.tls` off and set `secureCookies=true`: never serve the panel over plain
+HTTP. See [Install](docs/INSTALL.md#install-with-helm).
 
 Open the panel, complete the first-run admin setup, and create your first server.
 

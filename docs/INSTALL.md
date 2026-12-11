@@ -86,7 +86,9 @@ helm install quetzal oci://ghcr.io/lolozini/charts/quetzal \
   --version X.Y.Z \
   --namespace quetzal --create-namespace \
   --set ingress.enabled=true \
-  --set ingress.host=quetzal.example.com
+  --set ingress.host=quetzal.example.com \
+  --set ingress.tls=true \
+  --set ingress.tlsSecretName=quetzal-tls
 ```
 
 The registry has the chart from 0.5.0 on. Each
@@ -98,7 +100,9 @@ helm install quetzal \
   https://github.com/lolozini/quetzal/releases/download/vX.Y.Z/quetzal-X.Y.Z.tgz \
   --namespace quetzal --create-namespace \
   --set ingress.enabled=true \
-  --set ingress.host=quetzal.example.com
+  --set ingress.host=quetzal.example.com \
+  --set ingress.tls=true \
+  --set ingress.tlsSecretName=quetzal-tls
 ```
 
 Both are signed; the [security policy](../SECURITY.md#verifying-the-images)
@@ -113,8 +117,20 @@ helm install quetzal ./deploy/quetzal \
   --namespace quetzal --create-namespace \
   --set image.tag=vX.Y.Z \
   --set ingress.enabled=true \
-  --set ingress.host=quetzal.example.com
+  --set ingress.host=quetzal.example.com \
+  --set ingress.tls=true \
+  --set ingress.tlsSecretName=quetzal-tls
 ```
+
+**Serve the panel over HTTPS.** Passwords, two-factor codes, session cookies
+and the console all cross the Ingress, so the commands above publish it with
+TLS. `quetzal-tls` is a `kubernetes.io/tls` Secret in the release's namespace
+holding a certificate for the host: create it yourself, or let cert-manager
+issue it by giving the Ingress a `cert-manager.io/cluster-issuer` annotation
+through `ingress.annotations`. With `ingress.tls` on, the session cookies are
+marked Secure. When TLS ends at a load balancer or proxy in front of the
+cluster instead, leave `ingress.tls` off and set `secureCookies=true`. Without
+either, the panel and its sign-ins travel in clear text.
 
 See the [chart's README](../deploy/quetzal/README.md) and
 [values.yaml](../deploy/quetzal/values.yaml) for every option.

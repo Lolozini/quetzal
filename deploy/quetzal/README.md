@@ -23,8 +23,14 @@ server. Documentation: <https://lolozini.github.io/quetzal/>.
 helm install quetzal oci://ghcr.io/lolozini/charts/quetzal \
   --version <version> \
   --namespace quetzal --create-namespace \
-  --set ingress.enabled=true --set ingress.host=quetzal.example.com
+  --set ingress.enabled=true --set ingress.host=quetzal.example.com \
+  --set ingress.tls=true --set ingress.tlsSecretName=quetzal-tls
 ```
+
+`quetzal-tls` is the Secret holding the host's TLS certificate (cert-manager can
+issue it through `ingress.annotations`). If TLS ends at a proxy in front of the
+cluster instead, leave `ingress.tls` off and set `secureCookies=true`: never
+serve the panel over plain HTTP.
 
 Open the panel and create the admin account. Without an Ingress, reach it with
 `kubectl -n quetzal port-forward svc/quetzal 8080:8080`.
