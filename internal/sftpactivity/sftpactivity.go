@@ -17,20 +17,25 @@ import (
 	"github.com/lolozini/quetzal/internal/models"
 )
 
-// Actions a session's changes are recorded under. setstat is left out: clients
-// set a file's times after every upload, which would double each one.
+// Actions a session's changes are recorded under. The sidecar logs a setstat
+// as what it changed, "truncate" for a file's size and "chmod" for its mode,
+// and one that set times alone, as clients send after every upload, not at
+// all. "setstat", which older sidecars logged for each one, is left out: it
+// does not say whether anything changed.
 var actions = map[string]string{
-	"write":   "sftp.write",
-	"mkdir":   "sftp.mkdir",
-	"remove":  "sftp.delete",
-	"rmdir":   "sftp.delete",
-	"rename":  "sftp.rename",
-	"symlink": "sftp.symlink",
-	"link":    "sftp.link",
+	"write":    "sftp.write",
+	"mkdir":    "sftp.mkdir",
+	"remove":   "sftp.delete",
+	"rmdir":    "sftp.delete",
+	"rename":   "sftp.rename",
+	"symlink":  "sftp.symlink",
+	"link":     "sftp.link",
+	"truncate": "sftp.truncate",
+	"chmod":    "sftp.chmod",
 }
 
 // Actions is every action this package records, for the event catalogue.
-var Actions = []string{"sftp.write", "sftp.mkdir", "sftp.delete", "sftp.rename", "sftp.symlink", "sftp.link"}
+var Actions = []string{"sftp.write", "sftp.mkdir", "sftp.delete", "sftp.rename", "sftp.symlink", "sftp.link", "sftp.truncate", "sftp.chmod"}
 
 // Op is one change a session made.
 type Op struct {

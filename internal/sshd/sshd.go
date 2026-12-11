@@ -412,7 +412,8 @@ func (r *root) Filecmd(req *sftp.Request) error {
 	}
 	switch req.Method {
 	case "Setstat":
-		return r.setstat(p, req)
+		_, err = r.setstat(p, req)
+		return err
 	case "Rename":
 		to, err := r.safe(req.Target, false)
 		if err != nil {
@@ -457,31 +458,49 @@ func (r *root) symlink(target, link string) error {
 	return r.dir.Symlink(relative, at)
 }
 
-func (r *root) setstat(p string, req *sftp.Request) error {
+// setstat sets the size and the mode a request carries, not its times or
+// owners, and names what it changed as the log does: "truncate" for the size,
+// "chmod" for the mode. A change already made when a later one fails is named
+// with the error, so that the log misses no change.
+func (r *root) setstat(p string, req *sftp.Request) ([]string, error) {
 	attr := req.Attributes()
 	if !req.AttrFlags().Size {
 		if req.AttrFlags().Permissions {
 			// Chmod must also work on a file the owner cannot read. Root.Chmod
 			// uses a pinned parent and AT_SYMLINK_NOFOLLOW on Linux: a swap
 			// can affect the link itself, never a target outside the root.
-			return r.dir.Chmod(p, attr.FileMode())
+			if err := r.dir.Chmod(p, attr.FileMode()); err != nil {
+				return nil, err
+			}
+			return []string{"chmod"}, nil
 		}
-		return nil
+		return nil, nil
 	}
 	f, err := r.dir.OpenFile(p, os.O_WRONLY, 0)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer f.Close()
 	if err := f.Truncate(int64(attr.Size)); err != nil {
-		return err
+		return nil, err
 	}
 	if req.AttrFlags().Permissions {
 		if err := f.Chmod(attr.FileMode()); err != nil {
-			return err
+			// The file is truncated all the same.
+			return []string{"truncate"}, err
 		}
+		return []string{"truncate", "chmod"}, nil
 	}
-	return nil
+	return []string{"truncate"}, nil
+}
+
+// setstatOps is Filecmd for a Setstat, naming the changes it made.
+func (r *root) setstatOps(req *sftp.Request) ([]string, error) {
+	p, err := r.safe(req.Filepath, true)
+	if err != nil {
+		return nil, err
+	}
+	return r.setstat(p, req)
 }
 
 func (r *root) Filelist(req *sftp.Request) (sftp.ListerAt, error) {
@@ -587,7 +606,24 @@ type loggedCmd struct {
 	logOp func(op, path string)
 }
 
+// setstatter makes a Setstat and names the changes it made, those made before
+// a later one failed included, as root does.
+type setstatter interface {
+	setstatOps(req *sftp.Request) ([]string, error)
+}
+
 func (l loggedCmd) Filecmd(req *sftp.Request) error {
+	if s, ok := l.FileCmder.(setstatter); ok && req.Method == "Setstat" {
+		// A line for each change made -- a truncation or a chmod, which
+		// the controller records -- and none for a setstat that changed
+		// neither, as clients send to set times after each upload: lines
+		// nobody records would crowd the changes out of what is read.
+		ops, err := s.setstatOps(req)
+		for _, op := range ops {
+			l.logOp(op, req.Filepath)
+		}
+		return err
+	}
 	err := l.FileCmder.Filecmd(req)
 	if err == nil {
 		switch req.Method {

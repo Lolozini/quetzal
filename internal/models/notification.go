@@ -93,6 +93,7 @@ var EventTypes = []string{
 	"files.compress", "files.decompress", "files.extract",
 	// Seen by the controller in the SFTP sidecar's log.
 	"sftp.write", "sftp.mkdir", "sftp.delete", "sftp.rename", "sftp.symlink", "sftp.link",
+	"sftp.truncate", "sftp.chmod",
 	"database.create", "database.rotate", "database.delete", "database.import", "database.import-cancel",
 	"dbhost.create", "dbhost.update", "dbhost.delete",
 	"access.grant", "access.revoke", "access.invite", "access.invite-revoke",

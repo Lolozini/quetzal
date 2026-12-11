@@ -41,6 +41,22 @@ func TestParseReadsTheChangesAndNothingElse(t *testing.T) {
 	}
 }
 
+// A file cut to nothing or made unreadable over SFTP was in no activity: the
+// sidecar logged it as a setstat, left out. Its lines name the change now.
+func TestParseReadsSizeAndModeChanges(t *testing.T) {
+	log := `2026-10-03T08:00:01Z sftp: "mallory" truncate "/world/level.dat"
+2026-10-03T08:00:02Z sftp: "mallory" chmod "/server.properties"
+`
+	var got []string
+	for _, op := range Parse(log, time.Time{}) {
+		got = append(got, op.User+"|"+op.Action+"|"+op.Path)
+	}
+	want := []string{"mallory|sftp.truncate|/world/level.dat", "mallory|sftp.chmod|/server.properties"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("parsed:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 func TestEveryActionIsInTheCatalog(t *testing.T) {
 	for _, a := range Actions {
 		if !models.KnownEventType(a) {
