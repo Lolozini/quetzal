@@ -7,6 +7,23 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+## [0.21.4] - 2026-12-12
+
+A security release that closes the last two points of the review: forged UDP
+datagrams could keep every new player out of a UDP game behind the
+hibernation proxy, and a tenant could send an administrator's email channel
+one message per action without end, through the panel's mail server.
+
+**Upgrading from 0.21.3** — two things behave differently:
+
+- An email or Discord channel gets at most 20 events an hour from one owner's
+  servers, 20 failures on them and 20 panel-wide events of one account (100 of
+  those in all); past that it gets a summary every 15 minutes at most.
+  Webhooks are unchanged. See *Security*.
+- A hibernation proxy that is running keeps the old UDP code until its server
+  next sleeps or is restarted: stop and start a server in proxy mode to give it
+  the new one now.
+
 ### Security
 
 - **Forged UDP datagrams no longer keep players out of a server in proxy
@@ -21,9 +38,9 @@ releases may include breaking changes).
   not count), then of one the server has said nothing to for 10 seconds; one
   the server is talking to is never taken, and nothing changes while there is
   room. To keep newcomers out, a flood now has to make the game server itself
-  answer a game datagram on every flow every 10 seconds, about 200 a second. A proxy
-  that is running keeps its old code until the server next sleeps or is
-  restarted.
+  answer a game datagram on every flow every 10 seconds, about 200 a second.
+  A proxy that is running keeps its old code until the server next sleeps or
+  is restarted.
 - **One tenant no longer sends a channel without end.** Every power action,
   file write, schedule or backup is an event, and so is each of the
   controller's (the server came up, went down): a tenant repeating an action
@@ -34,9 +51,8 @@ releases may include breaking changes).
   neither new or deleted servers nor invited accounts add up), 20 failures on
   them that the controller saw (a crash, a failed backup: nobody's actions
   hold them back), and 20 panel-wide events of one account, 100 of those in
-  all.
-  The rest reaches it as one summary at most every 15 minutes, counted by
-  server and type, and stays in the activity log. Webhooks still get every
+  all. The rest reaches it as one summary at most every 15 minutes, counted
+  by server and type, and stays in the activity log. Webhooks still get every
   event.
 
 ## [0.21.3] - 2026-12-12
@@ -3082,7 +3098,8 @@ game servers, with no per-node agent (Kubernetes itself runs the workloads).
 
 - Licensed under **AGPL-3.0-or-later**.
 
-[Unreleased]: https://github.com/lolozini/quetzal/compare/v0.21.3...HEAD
+[Unreleased]: https://github.com/lolozini/quetzal/compare/v0.21.4...HEAD
+[0.21.4]: https://github.com/lolozini/quetzal/compare/v0.21.3...v0.21.4
 [0.21.3]: https://github.com/lolozini/quetzal/compare/v0.21.2...v0.21.3
 [0.21.2]: https://github.com/lolozini/quetzal/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/lolozini/quetzal/compare/v0.21.0...v0.21.1
