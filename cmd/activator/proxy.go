@@ -1,6 +1,7 @@
 package main
 
 import (
+	"container/list"
 	"io"
 	"log"
 	"net"
@@ -68,9 +69,13 @@ type proxy struct {
 	activity   *activity
 	dialBudget time.Duration // how long to keep retrying the backend while it starts
 	// Shared across UDP listeners. Zero uses the production limit; tests may
-	// lower it before serving. Slots include readers that are still closing.
+	// lower it before serving. udpFlows counts the flows in the table.
 	udpFlowLimit int32
 	udpFlows     atomic.Int32
+	// udpLive is how recently the server must have answered a player's flow
+	// for it to keep its place in a full table; zero uses udpLiveWindow.
+	udpLive time.Duration
+	udp     udpTable
 	// Limits on who may hold how many connections. Zero uses the production
 	// value; tests lower them before serving. The pod has 64 MiB: a TCP flow
 	// costs about 64 KiB of copy buffers and a UDP flow 64 KiB of reply buffer,
@@ -83,6 +88,7 @@ type proxy struct {
 	tcpByIP       sourceCount
 	udpByIP       sourceCount
 	refusedLogged atomic.Int64 // when a refusal was last logged (Unix seconds)
+	evictedLogged atomic.Int64 // when a flow giving way was last logged
 	// gate says which flows are a player. For a Minecraft server only a login
 	// on the game port wakes the server or counts as activity: a scanner's
 	// server-list ping, a query packet or an RCON probe does neither.
@@ -308,21 +314,68 @@ func (t touchReader) Read(p []byte) (int, error) {
 
 // ---- UDP ----
 
+// udpFlow is one client's flow through one listener, and the socket that
+// carries it to the server.
 type udpFlow struct {
-	backend  net.Conn
+	pc      *net.UDPConn // the listener the client writes to
+	caddr   *net.UDPAddr
+	ip      string // what the flow counts against (sourceIP)
+	backend *net.UDPConn
+	// lastSeen is when either side last sent on the flow.
 	lastSeen time.Time
 	// player is set by the flow's first player packet (wakeGate.playerPacket):
 	// until then it is a query, which neither wakes the server nor keeps it up.
 	player bool
-	// lastReply is when the server last answered on this flow.
+	// lastKind is the kind of the client's last datagram; nonGame is set by a
+	// query, ping or handshake from the client since the server last answered.
+	lastKind packetKind
+	nonGame  bool
+	// lastReply is when the server last answered on this flow; lastLive is when
+	// it last answered a player's game datagrams (packetOther), with nothing
+	// else from the client since its previous answer. An answer to a query, a
+	// ping or a handshake -- which a forged source gets as well, even when it
+	// sends a game datagram right behind -- proves no game.
 	lastReply time.Time
+	lastLive  time.Time
+	elem      *list.Element
+	in        *list.List // which of udpTable's lists holds elem
+	gone      bool       // out of the table: its slot is free and its socket closed
+}
+
+type udpKey struct {
+	pc   *net.UDPConn
+	addr string
+}
+
+// udpTable is every UDP flow the proxy carries, on all its listeners: they
+// share one budget, so room is found in one place.
+type udpTable struct {
+	mu    sync.Mutex
+	flows map[udpKey]*udpFlow
+	// queries holds the flows that have sent no player packet yet, and pending
+	// those that have but that the server has not answered as a game: both
+	// with the one whose client wrote longest ago first. live holds the
+	// others, the one the server answered longest ago first.
+	queries list.List
+	pending list.List
+	live    list.List
 }
 
 const (
 	udpIdle = 60 * time.Second
-	// 128 response buffers occupy 8 MiB, leaving headroom in the 64 MiB pod
-	// for the Go runtime, request buffers, sockets and TCP traffic.
-	maxUDPFlows = 128
+	// udpLiveWindow is how recently the server must have answered a player's
+	// flow for it to keep its place when the table is full. A game server sends
+	// a connected client something every second or few (state, keepalives): a
+	// flow it has said nothing to for this long carries no game.
+	udpLiveWindow = 10 * time.Second
+	// maxUDPFlows is how many flows the proxy carries in all. A flow holds a
+	// socket and the goroutine waiting on it, and no buffer while it waits
+	// (readDatagram): 2048 fit the 64 MiB pod beside the TCP connections.
+	maxUDPFlows = 2048
+	// udpResolveEvery is how long a listener reuses its backend's address
+	// before looking it up again; a lookup per new flow put the DNS server
+	// behind every datagram from a new source.
+	udpResolveEvery = 30 * time.Second
 )
 
 const (
@@ -443,19 +496,124 @@ func (p *proxy) refused(kind, ip string) {
 	}
 }
 
-func (p *proxy) acquireUDPFlow() bool {
-	limit := p.udpFlowLimit
+func (p *proxy) udpLimit() int {
+	limit := int(p.udpFlowLimit)
 	if limit <= 0 || limit > maxUDPFlows {
 		limit = maxUDPFlows
 	}
-	for {
-		n := p.udpFlows.Load()
-		if n >= limit {
-			return false
+	return limit
+}
+
+func (p *proxy) liveWindow() time.Duration {
+	if p.udpLive > 0 {
+		return p.udpLive
+	}
+	return udpLiveWindow
+}
+
+// room reports whether a new flow fits the table, and the flow that has to
+// give it its place when the table is full. Called with the table locked.
+//
+// A full table used to turn every newcomer away, and anyone could keep it
+// full: one datagram a minute held a place, and source addresses cost a
+// spoofer nothing. A newcomer now takes the place of a flow that carries no
+// game: one that only queried, else one the server has not answered as a
+// game (each the one whose client wrote longest ago first: a player waiting
+// for the server to wake keeps writing), else one the server has said nothing
+// to for liveWindow. A flow the server is talking to is never taken, and
+// nothing changes while there is room. To keep newcomers out, a spoofer has
+// to make the server itself answer a game datagram on each of the table's
+// flows every liveWindow.
+func (p *proxy) room(now time.Time) (ok bool, victim *udpFlow) {
+	t := &p.udp
+	if len(t.flows) < p.udpLimit() {
+		return true, nil
+	}
+	if e := t.queries.Front(); e != nil {
+		return true, e.Value.(*udpFlow)
+	}
+	if e := t.pending.Front(); e != nil {
+		return true, e.Value.(*udpFlow)
+	}
+	if e := t.live.Front(); e != nil {
+		if f := e.Value.(*udpFlow); now.Sub(f.lastLive) > p.liveWindow() {
+			return true, f
 		}
-		if p.udpFlows.CompareAndSwap(n, n+1) {
-			return true
-		}
+	}
+	return false, nil
+}
+
+// openFlowLocked adds a flow for the client at key, or returns nil when it
+// is turned away. Called with the table locked.
+func (p *proxy) openFlowLocked(key udpKey, caddr *net.UDPAddr, raddr *net.UDPAddr, now time.Time) *udpFlow {
+	t := &p.udp
+	if t.flows == nil {
+		t.flows = map[udpKey]*udpFlow{}
+	}
+	ip := sourceIP(caddr)
+	perIP := p.udpPerIPLimit
+	if perIP <= 0 {
+		perIP = maxUDPPerIP
+	}
+	if !p.udpByIP.acquire(ip, perIP) {
+		p.refused("udp", ip)
+		return nil
+	}
+	ok, victim := p.room(now)
+	if !ok {
+		p.udpByIP.release(ip)
+		p.refused("udp", ip)
+		return nil
+	}
+	be, err := net.DialUDP("udp", nil, raddr)
+	if err != nil {
+		p.udpByIP.release(ip)
+		return nil
+	}
+	if victim != nil {
+		p.dropLocked(victim)
+		p.gaveWay(victim.ip)
+	}
+	f := &udpFlow{pc: key.pc, caddr: caddr, ip: ip, backend: be, lastSeen: now, in: &t.queries}
+	f.elem = t.queries.PushBack(f)
+	t.flows[key] = f
+	p.udpFlows.Add(1)
+	p.activity.inc()
+	go p.udpBackToClient(f)
+	return f
+}
+
+// dropLocked takes f out of the table, once, freeing its slot and closing its
+// socket (its reader then returns). Called with the table locked.
+func (p *proxy) dropLocked(f *udpFlow) {
+	if f.gone {
+		return
+	}
+	f.gone = true
+	t := &p.udp
+	if cur := t.flows[udpKey{f.pc, f.caddr.String()}]; cur == f {
+		delete(t.flows, udpKey{f.pc, f.caddr.String()})
+	}
+	f.in.Remove(f.elem)
+	_ = f.backend.Close()
+	p.udpByIP.release(f.ip)
+	p.udpFlows.Add(-1)
+	p.activity.dec()
+}
+
+func (p *proxy) dropFlow(f *udpFlow) {
+	p.udp.mu.Lock()
+	defer p.udp.mu.Unlock()
+	p.dropLocked(f)
+}
+
+// gaveWay logs, at most once every 30 seconds, that a full table made a flow
+// give its place to a newcomer.
+func (p *proxy) gaveWay(ip string) {
+	now := time.Now().Unix()
+	last := p.evictedLogged.Load()
+	if now-last >= 30 && p.evictedLogged.CompareAndSwap(last, now) {
+		log.Printf("activator: the UDP flows are all taken; flows the server is not answering give their place to new ones (the latest from %s)", ip)
 	}
 }
 
@@ -465,83 +623,81 @@ const pongWait = 500 * time.Millisecond
 
 func (p *proxy) serveUDP(pc *net.UDPConn, backendAddr string) {
 	defer pc.Close()
-	flows := map[string]*udpFlow{}
-	var mu sync.Mutex
-
 	done := make(chan struct{})
 	defer func() {
 		close(done)
-		mu.Lock()
-		defer mu.Unlock()
-		for key, f := range flows {
-			_ = f.backend.Close()
-			delete(flows, key)
-			p.activity.dec()
+		p.udp.mu.Lock()
+		defer p.udp.mu.Unlock()
+		for k, f := range p.udp.flows {
+			if k.pc == pc {
+				p.dropLocked(f)
+			}
 		}
 	}()
-	go p.sweepUDP(flows, &mu, done)
+	go p.sweepUDP(pc, done)
 
+	var raddr *net.UDPAddr
+	var resolved time.Time
 	buf := make([]byte, 64*1024)
 	for {
 		n, caddr, err := pc.ReadFromUDP(buf)
 		if err != nil {
 			return
 		}
-		key := caddr.String()
+		key := udpKey{pc, caddr.String()}
 		kind := classifyUDP(buf[:n])
-		mu.Lock()
-		f := flows[key]
+		now := time.Now()
+		p.udp.mu.Lock()
+		f := p.udp.flows[key]
 		if f == nil {
-			ip := sourceIP(caddr)
-			perIP := p.udpPerIPLimit
-			if perIP <= 0 {
-				perIP = maxUDPPerIP
+			if raddr == nil || now.Sub(resolved) > udpResolveEvery {
+				// Looked up outside the lock, and again whenever it fails, so a
+				// backend Service not resolvable yet at startup kills nothing.
+				p.udp.mu.Unlock()
+				a, rerr := net.ResolveUDPAddr("udp", backendAddr)
+				if rerr == nil {
+					raddr, resolved = a, now
+				} else if raddr == nil {
+					continue
+				}
+				p.udp.mu.Lock()
 			}
-			if !p.acquireUDPFlow() {
-				mu.Unlock()
+			if f = p.openFlowLocked(key, caddr, raddr, now); f == nil {
+				p.udp.mu.Unlock()
 				continue
 			}
-			if !p.udpByIP.acquire(ip, perIP) {
-				p.udpFlows.Add(-1)
-				mu.Unlock()
-				p.refused("udp", ip)
-				continue
-			}
-			// Resolve + dial per flow so a transient DNS miss at startup (the
-			// backend Service may not be resolvable yet) doesn't kill the handler.
-			be, derr := net.Dial("udp", backendAddr)
-			if derr != nil {
-				p.udpFlows.Add(-1)
-				p.udpByIP.release(ip)
-				mu.Unlock()
-				continue
-			}
-			f = &udpFlow{backend: be, lastSeen: time.Now()}
-			flows[key] = f
-			p.activity.inc()
-			go p.udpBackToClient(pc, be, caddr, flows, key, &mu)
 		}
-		f.lastSeen = time.Now()
+		f.lastSeen = now
+		f.lastKind = kind
+		if kind != packetOther {
+			f.nonGame = true
+		}
 		// A query neither wakes the server nor keeps it up; the first player
 		// packet of a flow wakes it, whether the flow opened with one or with
 		// a query (a client refreshing the server list before joining).
 		if !f.player && p.gate.playerPacket(kind) {
 			f.player = true
 			p.waker.trigger()
+			p.udp.queries.Remove(f.elem)
+			f.elem, f.in = p.udp.pending.PushBack(f), &p.udp.pending
+		}
+		if f.in != &p.udp.live {
+			f.in.MoveToBack(f.elem)
 		}
 		if f.player {
 			p.activity.touch()
 		}
+		be := f.backend
 		data := append([]byte(nil), buf[:n]...) // copy: buf is reused
-		mu.Unlock()
+		p.udp.mu.Unlock()
 		sent := time.Now()
-		_, _ = f.backend.Write(data)
+		_, _ = be.Write(data)
 		if kind == packetPing {
 			if pong := p.bedrock.asleep(data); pong != nil {
 				time.AfterFunc(pongWait, func() {
-					mu.Lock()
+					p.udp.mu.Lock()
 					answered := f.lastReply.After(sent)
-					mu.Unlock()
+					p.udp.mu.Unlock()
 					if !answered {
 						_, _ = pc.WriteToUDP(pong, caddr)
 					}
@@ -551,41 +707,46 @@ func (p *proxy) serveUDP(pc *net.UDPConn, backendAddr string) {
 	}
 }
 
-// udpBackToClient relays the backend's responses for one flow back to the client.
-func (p *proxy) udpBackToClient(pc *net.UDPConn, be net.Conn, caddr *net.UDPAddr, flows map[string]*udpFlow, key string, mu *sync.Mutex) {
-	// Only the reader releases the reservation: sweep/close may remove the
-	// map entry earlier, while this goroutine still retains its buffer.
-	ip := sourceIP(caddr)
-	defer func() {
-		p.udpByIP.release(ip)
-		p.udpFlows.Add(-1)
-	}()
-	buf := make([]byte, 64*1024)
+// udpBackToClient relays the server's datagrams on one flow back to its client,
+// and takes the flow out of the table when its socket closes or goes quiet.
+func (p *proxy) udpBackToClient(f *udpFlow) {
+	defer p.dropFlow(f)
 	for {
-		_ = be.SetReadDeadline(time.Now().Add(udpIdle + 10*time.Second))
-		n, err := be.Read(buf)
+		_ = f.backend.SetReadDeadline(time.Now().Add(udpIdle + 10*time.Second))
+		b, err := readDatagram(f.backend)
 		if err != nil {
-			p.closeFlow(flows, key, be, mu)
 			return
 		}
-		_, _ = pc.WriteToUDP(buf[:n], caddr)
-		p.bedrock.remember(buf[:n])
-		mu.Lock()
+		_, _ = f.pc.WriteToUDP(b, f.caddr)
+		p.bedrock.remember(b)
+		putDatagram(b)
+		now := time.Now()
+		p.udp.mu.Lock()
 		player := false
-		if cur := flows[key]; cur != nil && cur.backend == be {
-			cur.lastSeen = time.Now()
-			cur.lastReply = cur.lastSeen
-			player = cur.player
+		if !f.gone {
+			f.lastSeen, f.lastReply = now, now
+			player = f.player
+			game := f.player && f.lastKind == packetOther && !f.nonGame
+			f.nonGame = false
+			if game {
+				f.lastLive = now
+				if f.in == &p.udp.live {
+					p.udp.live.MoveToBack(f.elem)
+				} else {
+					f.in.Remove(f.elem)
+					f.elem, f.in = p.udp.live.PushBack(f), &p.udp.live
+				}
+			}
 		}
-		mu.Unlock()
+		p.udp.mu.Unlock()
 		if player {
 			p.activity.touch()
 		}
 	}
 }
 
-// sweepUDP expires idle flows.
-func (p *proxy) sweepUDP(flows map[string]*udpFlow, mu *sync.Mutex, done <-chan struct{}) {
+// sweepUDP expires a listener's idle flows.
+func (p *proxy) sweepUDP(pc *net.UDPConn, done <-chan struct{}) {
 	t := time.NewTicker(15 * time.Second)
 	defer t.Stop()
 	for {
@@ -594,26 +755,12 @@ func (p *proxy) sweepUDP(flows map[string]*udpFlow, mu *sync.Mutex, done <-chan 
 			return
 		case <-t.C:
 		}
-		mu.Lock()
-		for k, f := range flows {
-			if time.Since(f.lastSeen) > udpIdle {
-				f.backend.Close()
-				delete(flows, k)
-				p.activity.dec()
+		p.udp.mu.Lock()
+		for k, f := range p.udp.flows {
+			if k.pc == pc && time.Since(f.lastSeen) > udpIdle {
+				p.dropLocked(f)
 			}
 		}
-		mu.Unlock()
-	}
-}
-
-// closeFlow removes a flow exactly once (whoever wins the lock), decrementing
-// the active count only if this backend socket is still the registered one.
-func (p *proxy) closeFlow(flows map[string]*udpFlow, key string, be net.Conn, mu *sync.Mutex) {
-	mu.Lock()
-	defer mu.Unlock()
-	if f := flows[key]; f != nil && f.backend == be {
-		f.backend.Close()
-		delete(flows, key)
-		p.activity.dec()
+		p.udp.mu.Unlock()
 	}
 }

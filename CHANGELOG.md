@@ -9,6 +9,21 @@ releases may include breaking changes).
 
 ### Security
 
+- **Forged UDP datagrams no longer keep players out of a server in proxy
+  mode.** The hibernation proxy carried 128 UDP flows in all and turned every
+  newcomer away once they were taken; one datagram held a flow for a minute,
+  so about two a second from forged source addresses -- which cost nothing --
+  kept every new player out of a UDP game. The proxy now carries 2048 flows (a
+  flow no longer holds a 64 KiB buffer while it waits for the server), and
+  when they are all taken a newcomer takes the place of a flow that only
+  queried, then of one the server has not answered as a game (an answer to a
+  query, a ping or a RakNet handshake, which a forged source gets too, does
+  not count), then of one the server has said nothing to for 10 seconds; one
+  the server is talking to is never taken, and nothing changes while there is
+  room. To keep newcomers out, a flood now has to make the game server itself
+  answer a game datagram on every flow every 10 seconds, about 200 a second. A proxy
+  that is running keeps its old code until the server next sleeps or is
+  restarted.
 - **One tenant no longer sends a channel without end.** Every power action,
   file write, schedule or backup is an event, and so is each of the
   controller's (the server came up, went down): a tenant repeating an action

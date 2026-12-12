@@ -285,30 +285,36 @@ func TestProxyUDPBudgetSharedAndReleased(t *testing.T) {
 }
 
 func TestUDPFlowConcurrentCloseReleasesOnce(t *testing.T) {
+	be, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer be.Close()
+	front, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer front.Close()
 	p := &proxy{activity: &activity{}, udpFlowLimit: 1}
-	flows := map[string]*udpFlow{}
-	var mu sync.Mutex
-	start := func() net.Conn {
+	client := &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 40000}
+	key := udpKey{front, client.String()}
+	start := func() *udpFlow {
 		t.Helper()
-		if !p.acquireUDPFlow() {
+		p.udp.mu.Lock()
+		defer p.udp.mu.Unlock()
+		f := p.openFlowLocked(key, client, be.LocalAddr().(*net.UDPAddr), time.Now())
+		if f == nil {
 			t.Fatal("available slot could not be reserved")
 		}
-		be, peer := net.Pipe()
-		t.Cleanup(func() { _ = peer.Close() })
-		mu.Lock()
-		flows["client"] = &udpFlow{backend: be, lastSeen: time.Now()}
-		p.activity.inc()
-		mu.Unlock()
-		go p.udpBackToClient(nil, be, nil, flows, "client", &mu)
-		return be
+		return f
 	}
-	be := start()
+	old := start()
 	var closers sync.WaitGroup
 	for range 8 {
 		closers.Add(1)
 		go func() {
 			defer closers.Done()
-			p.closeFlow(flows, "client", be, &mu)
+			p.dropFlow(old)
 		}()
 	}
 	closers.Wait()
@@ -316,11 +322,17 @@ func TestUDPFlowConcurrentCloseReleasesOnce(t *testing.T) {
 		t.Fatal("concurrent close failed to release exactly one slot")
 	}
 	replacement := start()
-	p.closeFlow(flows, "client", be, &mu)
+	p.dropFlow(old)
 	if p.udpFlows.Load() != 1 || p.activity.count() != 1 {
 		t.Error("late close released the replacement flow")
 	}
-	p.closeFlow(flows, "client", replacement, &mu)
+	p.udp.mu.Lock()
+	still := p.udp.flows[key] == replacement
+	p.udp.mu.Unlock()
+	if !still {
+		t.Error("late close removed the replacement from the table")
+	}
+	p.dropFlow(replacement)
 	if !waitFor(func() bool { return p.udpFlows.Load() == 0 && p.activity.count() == 0 }, time.Second) {
 		t.Fatal("replacement did not release its slot")
 	}
