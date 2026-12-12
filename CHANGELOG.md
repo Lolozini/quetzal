@@ -40,7 +40,9 @@ releases may include breaking changes).
   `proxies.proxy-protocol`, Velocity's `haproxy-protocol`, BungeeCord's
   `proxy_protocol`. Off by default, since a game that does not expect the
   header refuses every connection; the page says what the game sees when it
-  is off.
+  is off. It needs hibernation on with the proxy, and while it is set only
+  the server's activator reaches the game's TCP ports, so nothing else can
+  hand the game an address of its choosing.
 - **Silent TCP connections no longer keep players out of a server in proxy
   mode.** The proxy carries 256 TCP connections, and by default one address
   may hold them all (players behind a NAT, a Velocity proxy or a DDoS filter

@@ -787,14 +787,20 @@ var privateRanges = []string{
 // destinations a particular server legitimately needs on top of that, such as
 // the managed database it has been given.
 func BuildNetworkPolicy(s *models.Server, t *models.Template, extra []EgressPeer) *networkingv1.NetworkPolicy {
-	var ingressPorts []networkingv1.NetworkPolicyPort
+	// A game told players' addresses by the proxy (Hibernation.ProxyProtocol)
+	// trusts the header on its TCP ports: those take the activator alone, so
+	// nothing else that reaches the pod can claim an address of its choosing.
+	viaProxyOnly := s.Hibernation.Enabled && s.Hibernation.Proxy && s.Hibernation.ProxyProtocol
+	var ingressPorts, proxiedPorts []networkingv1.NetworkPolicyPort
 	for _, p := range serverPorts(s, t) {
 		proto := protocol(p.Protocol)
 		port := intstr.FromInt32(p.Port)
-		ingressPorts = append(ingressPorts, networkingv1.NetworkPolicyPort{
-			Protocol: &proto,
-			Port:     &port,
-		})
+		np := networkingv1.NetworkPolicyPort{Protocol: &proto, Port: &port}
+		if viaProxyOnly && proto == corev1.ProtocolTCP {
+			proxiedPorts = append(proxiedPorts, np)
+			continue
+		}
+		ingressPorts = append(ingressPorts, np)
 	}
 	// SFTP runs in the data-manager pod; allow its port when enabled (otherwise a
 	// CNI that enforces NetworkPolicy would block the SFTP NodePort).
@@ -827,7 +833,7 @@ func BuildNetworkPolicy(s *models.Server, t *models.Template, extra []EgressPeer
 			},
 			// Ingress only on declared game ports; when a server exposes no
 			// ports, leaving this empty denies all ingress (secure default).
-			Ingress: ingressRules(ingressPorts),
+			Ingress: append(ingressRules(ingressPorts), proxiedIngress(s, proxiedPorts)...),
 			Egress:  egressRules(dnsUDP, dnsTCP, dnsPort, extra),
 		},
 	}
@@ -939,6 +945,19 @@ func BuildResourceQuota(s *models.Server) *corev1.ResourceQuota {
 }
 
 // ---- helpers ----
+
+// proxiedIngress lets the server's activator alone reach ports.
+func proxiedIngress(s *models.Server, ports []networkingv1.NetworkPolicyPort) []networkingv1.NetworkPolicyIngressRule {
+	if len(ports) == 0 {
+		return nil
+	}
+	return []networkingv1.NetworkPolicyIngressRule{{
+		Ports: ports,
+		From: []networkingv1.NetworkPolicyPeer{{
+			PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{ActivatorLabel: s.Slug}},
+		}},
+	}}
+}
 
 func ingressRules(ports []networkingv1.NetworkPolicyPort) []networkingv1.NetworkPolicyIngressRule {
 	if len(ports) == 0 {

@@ -659,7 +659,7 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
                       style={{ width: "auto" }}
                       checked={!!srv.hibernation?.enabled}
                       disabled={hibBusy}
-                      onChange={(e) => saveHib({ enabled: e.target.checked })}
+                      onChange={(e) => saveHib(e.target.checked ? { enabled: true } : { enabled: false, proxyProtocol: false })}
                     />
                     &nbsp;{t("auto-sleep when idle after")}&nbsp;
                   </label>
@@ -724,7 +724,7 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
                           </label>
                           <div className={srv.hibernation?.proxyProtocol ? "muted" : "error"} style={{ fontSize: 12, marginTop: 4 }}>
                             {srv.hibernation?.proxyProtocol
-                              ? t("The game must be set to expect it, or it refuses every player: Paper's proxies.proxy-protocol, Velocity's haproxy-protocol, BungeeCord's proxy_protocol. It is sent on a Minecraft server's game port, and on every TCP port of other games.")
+                              ? t("The game must be set to expect it, or it refuses every player: Paper's proxies.proxy-protocol, Velocity's haproxy-protocol, BungeeCord's proxy_protocol. It is sent on a Minecraft server's game port, and on every TCP port of other games, which only the proxy reaches then. Turn the game's setting off before the proxy or sleeping: players would reach the game themselves, and it would take any address they claim.")
                               : t("The game sees every player with the proxy's address: its IP bans and per-address limits, such as Paper's connection throttle, apply to all players at once. Pass the player's address if the game can read it.")}
                           </div>
                           <form className="row" style={{ marginTop: 4 }} onSubmit={(e) => {

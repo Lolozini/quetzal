@@ -350,8 +350,8 @@ export const fr: Record<string, string> = {
   unreachable: "injoignable",
   "not checked yet": "pas encore vérifié",
   "pass the player's address to the game (PROXY protocol)": "transmettre l'adresse du joueur au jeu (PROXY protocol)",
-  "The game must be set to expect it, or it refuses every player: Paper's proxies.proxy-protocol, Velocity's haproxy-protocol, BungeeCord's proxy_protocol. It is sent on a Minecraft server's game port, and on every TCP port of other games.":
-    "Le jeu doit être réglé pour l'attendre, sinon il refuse tous les joueurs : proxies.proxy-protocol de Paper, haproxy-protocol de Velocity, proxy_protocol de BungeeCord. Il est envoyé sur le port de jeu d'un serveur Minecraft, et sur chaque port TCP des autres jeux.",
+  "The game must be set to expect it, or it refuses every player: Paper's proxies.proxy-protocol, Velocity's haproxy-protocol, BungeeCord's proxy_protocol. It is sent on a Minecraft server's game port, and on every TCP port of other games, which only the proxy reaches then. Turn the game's setting off before the proxy or sleeping: players would reach the game themselves, and it would take any address they claim.":
+    "Le jeu doit être réglé pour l'attendre, sinon il refuse tous les joueurs : proxies.proxy-protocol de Paper, haproxy-protocol de Velocity, proxy_protocol de BungeeCord. Il est envoyé sur le port de jeu d'un serveur Minecraft, et sur chaque port TCP des autres jeux, que seul le proxy atteint alors. Coupez le réglage du jeu avant le proxy ou la mise en veille : les joueurs atteindraient le jeu eux-mêmes, et il prendrait l'adresse qu'ils annoncent.",
   "The game sees every player with the proxy's address: its IP bans and per-address limits, such as Paper's connection throttle, apply to all players at once. Pass the player's address if the game can read it.":
     "Le jeu voit tous les joueurs avec l'adresse du proxy : ses bannissements par IP et ses limites par adresse, comme le connection-throttle de Paper, s'appliquent à tous les joueurs à la fois. Transmettez l'adresse du joueur si le jeu sait la lire.",
   "address not approved": "adresse non approuvée",

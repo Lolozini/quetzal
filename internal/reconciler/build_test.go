@@ -1278,3 +1278,39 @@ func TestBuildActivatorCarriesThePerAddressLimit(t *testing.T) {
 		t.Error("a server that did not ask for it got the PROXY protocol")
 	}
 }
+
+// A game told players' addresses by the proxy trusts the header on its TCP
+// ports: only the server's activator reaches them, while its UDP ports and
+// SFTP stay as they were.
+func TestAGameReadingTheProxyHeaderTakesTheActivatorAlone(t *testing.T) {
+	s, tmpl := testServerAndTemplate()
+	s.Ports = []models.PortSpec{{Name: "game", Port: 25565, Protocol: "TCP"}, {Name: "voice", Port: 24454, Protocol: "UDP"}}
+	s.SFTP.Enabled = true
+	open := func(pol *networkingv1.NetworkPolicy) (any, restricted map[int32]bool) {
+		any, restricted = map[int32]bool{}, map[int32]bool{}
+		for _, rule := range pol.Spec.Ingress {
+			for _, p := range rule.Ports {
+				if len(rule.From) == 0 {
+					any[p.Port.IntVal] = true
+					continue
+				}
+				if len(rule.From) == 1 && rule.From[0].PodSelector != nil && rule.From[0].PodSelector.MatchLabels[ActivatorLabel] == s.Slug {
+					restricted[p.Port.IntVal] = true
+				}
+			}
+		}
+		return any, restricted
+	}
+	s.Hibernation = models.Hibernation{Enabled: true, Proxy: true}
+	if anyp, r := open(BuildNetworkPolicy(s, tmpl, nil)); !anyp[25565] || len(r) != 0 {
+		t.Errorf("without the header: open %v, activator-only %v; want the game port open", anyp, r)
+	}
+	s.Hibernation.ProxyProtocol = true
+	anyp, r := open(BuildNetworkPolicy(s, tmpl, nil))
+	if anyp[25565] || !r[25565] {
+		t.Errorf("with the header: open %v, activator-only %v; want the TCP game port for the activator alone", anyp, r)
+	}
+	if !anyp[24454] || !anyp[SFTPPort] {
+		t.Errorf("with the header: open %v; want the UDP port and SFTP as before", anyp)
+	}
+}

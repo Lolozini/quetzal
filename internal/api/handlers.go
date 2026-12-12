@@ -1117,8 +1117,11 @@ func hibernationProblem(h models.Hibernation) string {
 	if h.MaxPerAddress < 0 || h.MaxPerAddress > models.MaxProxyPerAddress {
 		return fmt.Sprintf("hibernation.maxPerAddress must be between 0 (the default) and %d", models.MaxProxyPerAddress)
 	}
-	if h.ProxyProtocol && !h.Proxy {
-		return "hibernation.proxyProtocol passes players' addresses through the transparent proxy: it needs hibernation.proxy"
+	// A game set to read the header takes the address it is given: with the
+	// proxy out of the way players reach the game themselves, and tell it any
+	// address they like.
+	if h.ProxyProtocol && !(h.Enabled && h.Proxy) {
+		return "hibernation.proxyProtocol passes players' addresses through the transparent proxy: it needs hibernation enabled with hibernation.proxy (turn off the game's PROXY setting, then proxyProtocol, before either)"
 	}
 	return ""
 }

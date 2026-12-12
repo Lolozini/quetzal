@@ -118,9 +118,10 @@ func TestProxyProtocolNeedsTheProxy(t *testing.T) {
 	if err := st.CreateServer(srv); err != nil {
 		t.Fatal(err)
 	}
-	patch := func(proxy bool) int {
+	patch := func(proxy bool, enabled ...bool) int {
 		t.Helper()
-		body := `{"hibernation":{"enabled":true,"idleMinutes":15,"proxy":` + map[bool]string{true: "true", false: "false"}[proxy] + `,"proxyProtocol":true}}`
+		on := len(enabled) == 0 || enabled[0]
+		body := `{"hibernation":{"enabled":` + map[bool]string{true: "true", false: "false"}[on] + `,"idleMinutes":15,"proxy":` + map[bool]string{true: "true", false: "false"}[proxy] + `,"proxyProtocol":true}}`
 		req, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/servers/"+itoa(srv.ID), strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		r, err := c.Do(req)
@@ -132,6 +133,11 @@ func TestProxyProtocolNeedsTheProxy(t *testing.T) {
 	}
 	if got := patch(false); got != http.StatusBadRequest {
 		t.Errorf("proxyProtocol without the proxy answered %d, want 400", got)
+	}
+	// Hibernation off takes the proxy out of the way: players would reach the
+	// game themselves, and tell it any address.
+	if got := patch(true, false); got != http.StatusBadRequest {
+		t.Errorf("proxyProtocol with hibernation off answered %d, want 400", got)
 	}
 	if got := patch(true); got != http.StatusOK {
 		t.Errorf("proxyProtocol with the proxy answered %d, want 200", got)
