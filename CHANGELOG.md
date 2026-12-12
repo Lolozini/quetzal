@@ -45,9 +45,12 @@ releases may include breaking changes).
   database-hosts permission chose the address servers are given a way to, on
   a port of their choosing: `x.kube-system.svc`, the panel's namespace, a node
   address. Servers now reach an external host at a private or in-cluster
-  address only when a superadmin last saved its addresses
-  (`addressTrusted`; the admin page says when that is not the case), and
-  never a Service in kube-system, kube-public, kube-node-lease, the panel's
+  address only once a superadmin has set its addresses or approved them as
+  they stand (`addressTrusted`; the admin page marks a host whose address is
+  not approved, with an Approve button for a superadmin); anyone else who
+  changes an address clears it, and saving the host for something else
+  leaves it as it is. Servers never reach
+  a Service in kube-system, kube-public, kube-node-lease, the panel's
   namespace or another server's, nor EC2's IPv6 metadata address. Hosts that
   existed before the upgrade are trusted, so no server loses its database.
 

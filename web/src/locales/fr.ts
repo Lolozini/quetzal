@@ -350,8 +350,11 @@ export const fr: Record<string, string> = {
   unreachable: "injoignable",
   "not checked yet": "pas encore vérifié",
   "address not approved": "adresse non approuvée",
-  "Servers reach this host at a private or in-cluster address only once a superadmin saves it.":
-    "Les serveurs n'atteignent cet hôte à une adresse privée ou interne au cluster qu'une fois qu'un superadmin l'a enregistré.",
+  "Servers reach this host at a private or in-cluster address only once a superadmin approves it.":
+    "Les serveurs n'atteignent cet hôte à une adresse privée ou interne au cluster qu'une fois qu'un superadmin l'a approuvée.",
+  "Approve address": "Approuver l'adresse",
+  'Let servers given a database on "{name}" reach {address}, even at a private or in-cluster address?':
+    "Permettre aux serveurs qui ont une base sur « {name} » d'atteindre {address}, même à une adresse privée ou interne au cluster ?",
   Test: "Tester",
   Hide: "Masquer",
   Remove: "Supprimer",

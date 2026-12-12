@@ -80,6 +80,22 @@ func TestOnlyASuperadminsDatabaseHostAddressesAreTrusted(t *testing.T) {
 	}
 	patch(admin, ours.ID, map[string]any{"name": "renamed", "connectHost": "db.lan", "connectPort": 3306})
 	if !trusted(ours.ID) {
-		t.Error("a superadmin saving the host did not trust its addresses")
+		t.Error("an address a superadmin set was not trusted")
+	}
+
+	// Saving the host for something else does not approve, unseen, an
+	// address someone else set; only a superadmin's approval does.
+	patch(danaC, ours.ID, map[string]any{"name": "renamed", "connectHost": "x.monitoring.svc", "connectPort": 9090})
+	patch(admin, ours.ID, map[string]any{"name": "renamed again", "connectHost": "x.monitoring.svc", "connectPort": 9090, "maxDatabases": 5})
+	if trusted(ours.ID) {
+		t.Error("a superadmin renaming the host approved an address they did not set")
+	}
+	patch(danaC, ours.ID, map[string]any{"connectHost": "x.monitoring.svc", "connectPort": 9090, "maxDatabases": 5, "approveAddress": true})
+	if trusted(ours.ID) {
+		t.Error("a database-hosts administrator approved their own address")
+	}
+	patch(admin, ours.ID, map[string]any{"connectHost": "x.monitoring.svc", "connectPort": 9090, "maxDatabases": 5, "approveAddress": true})
+	if !trusted(ours.ID) {
+		t.Error("a superadmin's approval did not trust the addresses")
 	}
 }

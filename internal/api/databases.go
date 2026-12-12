@@ -44,15 +44,18 @@ func (s *Server) handleListDatabaseHosts(w http.ResponseWriter, r *http.Request)
 }
 
 type databaseHostRequest struct {
-	Name          string  `json:"name"`
-	Kind          string  `json:"kind"` // external | managed
-	Host          string  `json:"host"`
-	Port          int     `json:"port"`
-	ConnectHost   string  `json:"connectHost"`
-	ConnectPort   int     `json:"connectPort"`
-	AdminUser     string  `json:"adminUser"`
-	AdminPassword *string `json:"adminPassword"` // nil keeps existing on update
-	MaxDatabases  int     `json:"maxDatabases"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"` // external | managed
+	Host        string `json:"host"`
+	Port        int    `json:"port"`
+	ConnectHost string `json:"connectHost"`
+	ConnectPort int    `json:"connectPort"`
+	// ApproveAddress, from a superadmin, trusts the host's addresses as they
+	// stand (models.DatabaseHost.AddressTrusted).
+	ApproveAddress bool    `json:"approveAddress"`
+	AdminUser      string  `json:"adminUser"`
+	AdminPassword  *string `json:"adminPassword"` // nil keeps existing on update
+	MaxDatabases   int     `json:"maxDatabases"`
 	// External-only: models.DBTLS* ("" keeps existing on update) and a PEM CA
 	// bundle (nil keeps existing on update, "" clears it).
 	TLSMode string  `json:"tlsMode"`
@@ -261,11 +264,16 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 			writeError(w, http.StatusBadRequest, "adminPassword is required when tlsMode is weakened or tlsCA changes")
 			return
 		}
-		// A superadmin saving the host trusts its addresses; anyone else
-		// changing one of them takes the trust away (models.DatabaseHost).
-		if userFrom(r.Context()).IsAdmin {
+		// A superadmin who sets an address, or approves them as they stand,
+		// trusts them; anyone else changing one takes the trust away. Saving
+		// the host for something else -- its name, its database cap -- leaves
+		// the trust as it is, so an address someone else set is not approved
+		// unseen (models.DatabaseHost).
+		changed := h.Host != oldHost || h.Port != oldPort || h.ConnectHost != oldConnectHost || h.ConnectPort != oldConnectPort
+		switch superadmin := userFrom(r.Context()).IsAdmin; {
+		case superadmin && (changed || req.ApproveAddress):
 			h.AddressTrusted = true
-		} else if h.Host != oldHost || h.Port != oldPort || h.ConnectHost != oldConnectHost || h.ConnectPort != oldConnectPort {
+		case changed:
 			h.AddressTrusted = false
 		}
 	} else {

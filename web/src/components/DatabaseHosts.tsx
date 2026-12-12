@@ -4,7 +4,9 @@ import { useT } from "../i18n";
 
 // DatabaseHosts is the admin registry of MySQL/MariaDB hosts: external servers
 // the panel provisions on, or MariaDB instances Quetzal deploys and manages.
-export function DatabaseHosts() {
+// canApprove: the viewer is a superadmin, who alone can approve an external
+// host's addresses for servers to reach at a private or in-cluster address.
+export function DatabaseHosts({ canApprove = false }: { canApprove?: boolean }) {
   const fieldId = useId();
   const { t } = useT();
   const [hosts, setHosts] = useState<DatabaseHost[]>([]);
@@ -68,6 +70,19 @@ export function DatabaseHosts() {
     }
   }
 
+  async function approve(h: DatabaseHost) {
+    const address = `${h.connectHost || h.host}:${h.connectPort || h.port}`;
+    if (!window.confirm(t('Let servers given a database on "{name}" reach {address}, even at a private or in-cluster address?', { name: h.name, address }))) return;
+    try {
+      await api.updateDatabaseHost(h.id, {
+        connectHost: h.connectHost, connectPort: h.connectPort, maxDatabases: h.maxDatabases, approveAddress: true,
+      });
+      await load();
+    } catch (e) {
+      setError(errorMessage(e, t));
+    }
+  }
+
   async function remove(h: DatabaseHost) {
     if (!window.confirm(t('Delete database host "{name}"?', { name: h.name }))) return;
     setError("");
@@ -109,11 +124,14 @@ export function DatabaseHosts() {
                       <span className="muted">{t("not checked yet")}</span>
                     )}
                     {h.kind === "external" && h.addressTrusted === false && (
-                      <> <span className="badge" title={t("Servers reach this host at a private or in-cluster address only once a superadmin saves it.")}>{t("address not approved")}</span></>
+                      <> <span className="badge" title={t("Servers reach this host at a private or in-cluster address only once a superadmin approves it.")}>{t("address not approved")}</span></>
                     )}
                   </td>
                   <td style={{ whiteSpace: "nowrap" }}>
                     <button onClick={() => test(h)}>{t("Test")}</button>{" "}
+                    {canApprove && h.kind === "external" && h.addressTrusted === false && (
+                      <><button onClick={() => approve(h)}>{t("Approve address")}</button>{" "}</>
+                    )}
                     <button className="danger" onClick={() => remove(h)}>{t("Delete")}</button>
                   </td>
                 </tr>
