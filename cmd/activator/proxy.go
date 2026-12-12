@@ -2,6 +2,7 @@ package main
 
 import (
 	"container/list"
+	"context"
 	"io"
 	"log"
 	"net"
@@ -207,7 +208,7 @@ func (p *proxy) handleMinecraft(tc *tcpConn, backendAddr string) {
 	if h.joining() {
 		p.waker.trigger()
 	}
-	be, err := net.DialTimeout("tcp", backendAddr, backendDial)
+	be, err := dialBackend(tc.ctx, backendAddr, backendDial)
 	if err != nil {
 		_ = client.SetDeadline(time.Now().Add(mcTimeout))
 		if h.joining() {
@@ -235,7 +236,7 @@ func (p *proxy) handleMinecraft(tc *tcpConn, backendAddr string) {
 func (p *proxy) forwardIfUp(tc *tcpConn, backendAddr string) {
 	client := tc.client
 	defer client.Close()
-	be, err := net.DialTimeout("tcp", backendAddr, backendDial)
+	be, err := dialBackend(tc.ctx, backendAddr, backendDial)
 	if err != nil {
 		return
 	}
@@ -247,7 +248,7 @@ func (p *proxy) handleTCP(tc *tcpConn, backendAddr string) {
 	client := tc.client
 	defer client.Close()
 	var first []byte
-	be, err := net.DialTimeout("tcp", backendAddr, backendDial)
+	be, err := dialBackend(tc.ctx, backendAddr, backendDial)
 	if err == nil {
 		// Awake: straight through, as it always went. The nudge does nothing
 		// unless the server is on its way to sleep, which it then stops.
@@ -259,7 +260,7 @@ func (p *proxy) handleTCP(tc *tcpConn, backendAddr string) {
 			return
 		}
 		p.waker.trigger()
-		if be = p.dialTCP(backendAddr); be == nil {
+		if be = p.dialTCP(tc.ctx, backendAddr); be == nil {
 			return // server never came up within the budget; client retries
 		}
 	}
@@ -277,19 +278,34 @@ func (p *proxy) handleTCP(tc *tcpConn, backendAddr string) {
 
 // dialTCP dials the backend, retrying within the budget while the woken server
 // starts up. Returns nil if it never becomes reachable.
-func (p *proxy) dialTCP(addr string) net.Conn {
+func (p *proxy) dialTCP(ctx context.Context, addr string) net.Conn {
 	deadline := time.Now().Add(p.dialBudget)
 	for {
-		c, err := net.DialTimeout("tcp", addr, 3*time.Second)
+		c, err := dialBackend(ctx, addr, 3*time.Second)
 		if err == nil {
 			return c
+		}
+		if ctx.Err() != nil {
+			return nil // the connection gave its place, or closed
 		}
 		if time.Now().After(deadline) {
 			log.Printf("activator: backend %s unreachable within budget: %v", addr, err)
 			return nil
 		}
-		time.Sleep(500 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(500 * time.Millisecond):
+		}
 	}
+}
+
+// dialBackend dials the server within timeout, giving up as soon as ctx is
+// done: a connection that gave its place must not keep waiting for a server
+// to wake, unseen by the proxy's count.
+func dialBackend(ctx context.Context, addr string, timeout time.Duration) (net.Conn, error) {
+	d := net.Dialer{Timeout: timeout}
+	return d.DialContext(ctx, "tcp", addr)
 }
 
 // pipe copies between a client and the server until either side closes,
@@ -335,6 +351,10 @@ type tcpConn struct {
 	client net.Conn
 	ip     string
 	opened time.Time
+	// ctx is done once the connection gave its place or closed, so a handler
+	// waiting for the server stops at once.
+	ctx    context.Context
+	cancel context.CancelFunc
 	// lastServer is when the server last sent on it (Unix nanoseconds), 0
 	// until it has.
 	lastServer atomic.Int64
@@ -380,6 +400,7 @@ func (p *proxy) admitTCP(c net.Conn, ip string, now time.Time) *tcpConn {
 		return nil
 	}
 	tc := &tcpConn{client: c, ip: ip, opened: now}
+	tc.ctx, tc.cancel = context.WithCancel(context.Background())
 	t := &p.tcp
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -387,15 +408,17 @@ func (p *proxy) admitTCP(c net.Conn, ip string, now time.Time) *tcpConn {
 		t.conns = map[*tcpConn]struct{}{}
 	}
 	if !p.takeTCPSlot() {
-		victim := p.tcpVictimLocked(now)
+		victim := p.tcpVictimLocked(now, ip)
 		if victim == nil {
 			p.tcpByIP.release(ip)
+			tc.cancel()
 			return nil
 		}
 		// The newcomer takes the victim's slot: the victim's own release
 		// gives back its address's count, not the slot.
 		delete(t.conns, victim)
 		victim.gaveWay = true
+		victim.cancel()
 		_ = victim.client.Close()
 		p.gaveWayTCP(victim.ip)
 	}
@@ -419,17 +442,35 @@ func (p *proxy) takeTCPSlot() bool {
 	}
 }
 
-// tcpVictimLocked picks the connection a newcomer takes the place of, nil
-// when every connection is one the server is talking to. Called with the
-// table locked.
-func (p *proxy) tcpVictimLocked(now time.Time) *tcpConn {
+// tcpVictimLocked picks the connection a newcomer from ip takes the place
+// of, nil when there is none it may take. Called with the table locked.
+//
+// Only the newcomer's own source, or one holding more than its fair share --
+// every slot divided among the sources, the newcomer's counted, and at least
+// one -- gives way: one address that takes the proxy loses connections to a
+// newcomer, while many addresses holding a connection each turn it away
+// rather than cut a player off. Within those, the source holding the most
+// gives way first.
+func (p *proxy) tcpVictimLocked(now time.Time, ip string) *tcpConn {
 	held := map[string]int{}
 	for c := range p.tcp.conns {
 		held[c.ip]++
 	}
+	sources := len(held)
+	if _, ok := held[ip]; !ok {
+		sources++
+	}
+	limit := int(p.tcpConnLimit)
+	if limit <= 0 {
+		limit = maxTCPConns
+	}
+	fair := max(1, limit/sources)
 	window := p.tcpLiveFor().Nanoseconds()
 	var victim *tcpConn
 	for c := range p.tcp.conns {
+		if held[c.ip] <= fair && c.ip != ip {
+			continue
+		}
 		last := c.lastServer.Load()
 		if last != 0 && now.UnixNano()-last <= window {
 			continue // the server is talking to it
@@ -460,6 +501,7 @@ func staler(a, b *tcpConn) bool {
 // releaseConn gives back what tc holds once its handler is done: its
 // address's count, and its slot unless it gave the slot to a newcomer.
 func (p *proxy) releaseConn(tc *tcpConn) {
+	tc.cancel()
 	p.tcp.mu.Lock()
 	delete(p.tcp.conns, tc)
 	gave := tc.gaveWay

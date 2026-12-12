@@ -129,3 +129,72 @@ func TestGivenSlotsAreCountedOnce(t *testing.T) {
 		t.Errorf("the address still counts %d connections", n)
 	}
 }
+
+// Many addresses holding a connection each do not get to cut a player off:
+// none holds more than its share, so the newcomer is turned away instead.
+func TestManyAddressesDoNotCutALonePlayer(t *testing.T) {
+	p := tcpProxy(3)
+	front := startFront(t, p, startEcho(t).Addr().String())
+	lone := silent(t, "127.0.0.9", front, 1)[0]
+	if !waitTCPHeld(p, 1) {
+		t.Fatal("the player's connection was not carried")
+	}
+	silent(t, "127.0.0.1", front, 1)
+	silent(t, "127.0.0.2", front, 1)
+	if !waitTCPHeld(p, 3) {
+		t.Fatalf("held = %d, want 3", p.tcpConns.Load())
+	}
+	if served(dialFrom(t, "127.0.0.3", front)) {
+		t.Fatal("a newcomer from yet another address took a place no source held more than its share of")
+	}
+	p.tcp.mu.Lock()
+	defer p.tcp.mu.Unlock()
+	for c := range p.tcp.conns {
+		if c.client.RemoteAddr().String() == lone.LocalAddr().String() {
+			return
+		}
+	}
+	t.Error("the lone player's connection was cut")
+}
+
+// A connection that gives its place while it waits for a sleeping server
+// stops waiting at once: its handler is not left running, unseen by the
+// count, for the whole wake budget.
+func TestAConnectionThatGivesWayStopsWaiting(t *testing.T) {
+	var wakes, beats int32
+	p := newTestProxy(&wakes, &beats)
+	p.dialBudget = 10 * time.Second
+	p.tcpConnLimit = 1
+	// A backend that does not answer: the server sleeps.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asleep := ln.Addr().String()
+	_ = ln.Close()
+	front := startFront(t, p, asleep)
+	waiting := dialFrom(t, "127.0.0.1", front)
+	_, _ = waiting.Write([]byte("hello")) // a first move: it waits for the server
+	if !waitTCPHeld(p, 1) {
+		t.Fatal("the first connection was not carried")
+	}
+	newcomer := dialFrom(t, "127.0.0.1", front)
+	_, _ = newcomer.Write([]byte("hello"))
+	held := func() int {
+		p.tcpByIP.mu.Lock()
+		defer p.tcpByIP.mu.Unlock()
+		return p.tcpByIP.n["127.0.0.1"]
+	}
+	// The newcomer, from the same address, takes the waiting one's place: the
+	// proxy closes it.
+	_ = waiting.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := waiting.Read(make([]byte, 8)); err == nil {
+		t.Fatal("the waiting connection got data instead of giving its place")
+	} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
+		t.Fatal("the waiting connection did not give its place to a newcomer from its own address")
+	}
+	// Two while the first one's handler runs, one once it has stopped.
+	if !waitFor(func() bool { return held() == 1 }, 2*time.Second) {
+		t.Fatalf("the address still counts %d connections: the one that gave its place kept waiting for the server", held())
+	}
+}

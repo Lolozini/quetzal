@@ -36,9 +36,10 @@ releases may include breaking changes).
   host holding 256 connections that said nothing kept everyone out while the
   server was being played. When they are all taken, a newcomer now takes the
   place of a connection the server has never sent on, or has said nothing on
-  for 30 seconds, from the address holding the most connections first; one
-  the server is talking to is never taken, and nothing changes while there is
-  room. A proxy that is running keeps its old code until the server next
+  for 30 seconds, from the newcomer's own address or from one holding more
+  than its share of the slots, the busiest first; one the server is talking
+  to is never taken, many addresses holding a connection each turn a newcomer
+  away rather than cut a player off, and nothing changes while there is room. A proxy that is running keeps its old code until the server next
   sleeps or is restarted.
 - **A database host's address no longer opens the servers' network to any
   namespace or private address.** An administrator holding only the
