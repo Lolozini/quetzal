@@ -3014,7 +3014,11 @@ components:
         approveAddress:
           type: boolean
           writeOnly: true
-          description: From a superadmin, on update, trusts the host's addresses as they stand (see addressTrusted).
+          description: >
+            From a superadmin, on update, trusts the host's addresses as they
+            stand (see addressTrusted). The request must carry them -- host,
+            port, connectHost, connectPort -- as the stored ones, or it is
+            refused with 409: what is approved is what was shown.
         addressTrusted:
           type: boolean
           readOnly: true

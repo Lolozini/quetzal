@@ -270,6 +270,13 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 		// the trust as it is, so an address someone else set is not approved
 		// unseen (models.DatabaseHost).
 		changed := h.Host != oldHost || h.Port != oldPort || h.ConnectHost != oldConnectHost || h.ConnectPort != oldConnectPort
+		// An approval names the addresses it approves, as they were shown:
+		// if someone changed one meanwhile, it is not approved unseen.
+		if req.ApproveAddress && userFrom(r.Context()).IsAdmin && (changed ||
+			strings.TrimSpace(req.Host) != oldHost || req.Port != oldPort) {
+			writeError(w, http.StatusConflict, "the host's addresses are not the ones approved: reload them and approve again")
+			return
+		}
 		switch superadmin := userFrom(r.Context()).IsAdmin; {
 		case superadmin && (changed || req.ApproveAddress):
 			h.AddressTrusted = true

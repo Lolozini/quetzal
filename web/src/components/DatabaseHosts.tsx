@@ -74,8 +74,11 @@ export function DatabaseHosts({ canApprove = false }: { canApprove?: boolean }) 
     const address = `${h.connectHost || h.host}:${h.connectPort || h.port}`;
     if (!window.confirm(t('Let servers given a database on "{name}" reach {address}, even at a private or in-cluster address?', { name: h.name, address }))) return;
     try {
+      // The addresses shown are the ones approved: the panel refuses (409)
+      // if one has changed since.
       await api.updateDatabaseHost(h.id, {
-        connectHost: h.connectHost, connectPort: h.connectPort, maxDatabases: h.maxDatabases, approveAddress: true,
+        host: h.host, port: h.port, connectHost: h.connectHost, connectPort: h.connectPort,
+        maxDatabases: h.maxDatabases, approveAddress: true,
       });
       await load();
     } catch (e) {

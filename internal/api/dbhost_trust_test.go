@@ -94,7 +94,22 @@ func TestOnlyASuperadminsDatabaseHostAddressesAreTrusted(t *testing.T) {
 	if trusted(ours.ID) {
 		t.Error("a database-hosts administrator approved their own address")
 	}
-	patch(admin, ours.ID, map[string]any{"connectHost": "x.monitoring.svc", "connectPort": 9090, "maxDatabases": 5, "approveAddress": true})
+	// An approval names what it approves: one without the host and port, or
+	// with others than the stored ones, is refused.
+	for _, body := range []map[string]any{
+		{"connectHost": "x.monitoring.svc", "connectPort": 9090, "maxDatabases": 5, "approveAddress": true},
+		{"host": "192.168.1.99", "port": 3306, "adminPassword": "pw", "connectHost": "x.monitoring.svc", "connectPort": 9090, "maxDatabases": 5, "approveAddress": true},
+	} {
+		r := doPatch(t, admin, ts.URL+"/api/database-hosts/"+itoa(ours.ID), body)
+		r.Body.Close()
+		if r.StatusCode != http.StatusConflict {
+			t.Errorf("an approval of %v = %d, want 409", body, r.StatusCode)
+		}
+	}
+	if trusted(ours.ID) {
+		t.Error("an approval of other addresses than the stored ones trusted them")
+	}
+	patch(admin, ours.ID, map[string]any{"host": "192.168.1.50", "port": 3306, "connectHost": "x.monitoring.svc", "connectPort": 9090, "maxDatabases": 5, "approveAddress": true})
 	if !trusted(ours.ID) {
 		t.Error("a superadmin's approval did not trust the addresses")
 	}
