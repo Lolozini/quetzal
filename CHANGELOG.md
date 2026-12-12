@@ -7,6 +7,13 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Fixed
+
+- The panel's script, half a megabyte, is sent compressed to browsers that
+  take gzip, and its files, named by their content, are cached for good;
+  `index.html` is checked again on every visit, so a new release is seen at
+  once. It was sent whole, and fetched again, on every visit.
+
 ### Security
 
 - **An administrator's own account changes from their account page only.**
