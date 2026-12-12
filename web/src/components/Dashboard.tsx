@@ -94,13 +94,23 @@ export function Dashboard({ user, onLogout, onUserRefresh }: { user: User; onLog
     else window.location.hash = h;
   };
 
+  const pageTitle =
+    view.name === "create" ? t("New server")
+      : view.name === "detail" ? t("Server")
+        : view.name === "admin" ? t("Admin")
+          : view.name === "account" ? t("Account")
+            : t("Servers");
+  useEffect(() => {
+    document.title = `${pageTitle} · Quetzal`;
+  }, [pageTitle]);
+
   return (
     <>
-      <div className="topbar">
+      <header className="topbar">
         <div className="brand" onClick={() => go({ name: "list" })}>
           <Lockup />
         </div>
-        <div className="row topnav">
+        <nav className="row topnav" aria-label={t("Main")}>
           <button onClick={() => go({ name: "list" })}>{t("Servers")}</button>
           {isAnyAdmin(user) && <button onClick={() => go({ name: "admin" })}>{t("Admin")}</button>}
           <button onClick={() => go({ name: "account" })}>{t("Account")}</button>
@@ -112,10 +122,12 @@ export function Dashboard({ user, onLogout, onUserRefresh }: { user: User; onLog
           <button onClick={() => {
             if (!unsaved || window.confirm(t("Discard unsaved changes?"))) onLogout();
           }}>{t("Logout")}</button>
-        </div>
-      </div>
+        </nav>
+      </header>
       <OrphanBanner user={user} />
-      <div className="container">
+      <main className="container">
+        {/* The page's own title, for a screen reader's outline and the tab. */}
+        <h1 className="sr-only">{pageTitle}</h1>
         {/* Keyed by the page, so going elsewhere gives it a fresh start: by
             the server, not its tab, which would remount the console. */}
         <ErrorBoundary
@@ -160,7 +172,7 @@ export function Dashboard({ user, onLogout, onUserRefresh }: { user: User; onLog
           {view.name === "admin" && (isAnyAdmin(user) ? <Admin user={user} section={view.section} /> : <ServerList canCreate={canCreate} onUserRefresh={onUserRefresh} onCreate={() => go({ name: "create" })} onOpen={(id) => go({ name: "detail", id })} />)}
           {view.name === "account" && <Account user={user} onUserRefresh={onUserRefresh} />}
         </ErrorBoundary>
-      </div>
+      </main>
       <VersionFooter />
     </>
   );

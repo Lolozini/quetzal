@@ -306,7 +306,7 @@ export function Clusters() {
           placeholder="apiVersion: v1&#10;kind: Config&#10;clusters: ..."
           required
         />
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
         <button className="primary" style={{ marginTop: 12 }} disabled={busy || !name || !kubeconfig}>
           {busy ? t("Registering…") : t("Register cluster")}
         </button>

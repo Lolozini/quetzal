@@ -218,7 +218,7 @@ export function Schedules({ id, readOnly = false, visible, onDirtyChange }: { id
         )}
         </div>
 
-        {!!error && <div className="error" style={{ marginTop: 8 }}>{errorMessage(error, t)}</div>}
+        {!!error && <div className="error" role="alert" style={{ marginTop: 8 }}>{errorMessage(error, t)}</div>}
         <div>
           <button className="primary" style={{ marginTop: 12 }} disabled={busy || !name || !cron}>
             {busy ? t("Adding…") : t("Add schedule")}

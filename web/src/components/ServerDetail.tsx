@@ -412,7 +412,7 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
     return (
       <div className="card">
         <button onClick={onBack}>← {t("Back")}</button>
-        {!!error && <div className="error">{errorMessage(error, t)}</div>}
+        {!!error && <div className="error" role="alert">{errorMessage(error, t)}</div>}
         <p className="muted">{t("Loading…")}</p>
       </div>
     );
@@ -534,7 +534,7 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
           )}
         </div>
         {notice && <div className="notice">{notice}</div>}
-        {!!error && <div className="error">{errorMessage(error, t)}</div>}
+        {!!error && <div className="error" role="alert">{errorMessage(error, t)}</div>}
       </div>
 
       <nav className="tabs" aria-label={t("Server sections")}>
@@ -844,7 +844,7 @@ function SetupLog({ id, phase }: { id: number; phase: string }) {
         <button type="button" onClick={load} disabled={busy}>
           {busy ? t("Loading…") : t("Refresh")}
         </button>
-        {!!error && <p className="error">{errorMessage(error, t)}</p>}
+        {!!error && <p className="error" role="alert">{errorMessage(error, t)}</p>}
         {log && steps.length === 0 && !error && (
           <p className="muted">{t("This template has no install step.")}</p>
         )}
@@ -953,7 +953,7 @@ function SFTPCard({ id, initialEnabled, username, canToggle }: { id: number; ini
           )}
         </div>
       )}
-      {!!error && <div className="error">{errorMessage(error, t)}</div>}
+      {!!error && <div className="error" role="alert">{errorMessage(error, t)}</div>}
     </div>
   );
 }

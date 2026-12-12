@@ -13,6 +13,9 @@ releases may include breaking changes).
   take gzip, and its files, named by their content, are cached for good;
   `index.html` is checked again on every visit, so a new release is seen at
   once. It was sent whole, and fetched again, on every visit.
+- Screen readers find their way in the panel: it has a header, a navigation
+  and a main region, each page a level-one heading and a title of its own in
+  the browser's tab, and an error that an action brings up is announced.
 
 ### Security
 

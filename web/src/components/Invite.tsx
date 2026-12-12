@@ -144,7 +144,7 @@ export function Invite({
                 <p className="muted" style={{ marginTop: 8 }}>
                   {t("Your account reaches the servers it is invited to. Its email is {email}.", { email: info.email })}
                 </p>
-                {error && <div className="error">{error}</div>}
+                {error && <div className="error" role="alert">{error}</div>}
                 <button className="primary" style={{ marginTop: 12, width: "100%" }} disabled={busy}>
                   {busy ? "…" : t("Create my account and accept")}
                 </button>

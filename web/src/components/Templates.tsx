@@ -162,7 +162,7 @@ export function Templates({ open = false }: { open?: boolean }) {
             <button onClick={() => setEditing(null)}>{tr("Cancel")}</button>
           </div>
           {msg && <div className="notice" style={{ marginTop: 8 }}>{msg}</div>}
-          {error && <div className="error" style={{ marginTop: 8 }}>{error}</div>}
+          {error && <div className="error" role="alert" style={{ marginTop: 8 }}>{error}</div>}
         </div>
       ) : (
         <div style={{ marginTop: 12 }}>
@@ -209,7 +209,7 @@ export function Templates({ open = false }: { open?: boolean }) {
             </div>
           )}
           {msg && <div className="notice" style={{ marginTop: 8 }}>{msg}</div>}
-          {error && <div className="error" style={{ marginTop: 8 }}>{error}</div>}
+          {error && <div className="error" role="alert" style={{ marginTop: 8 }}>{error}</div>}
         </div>
       )}
 

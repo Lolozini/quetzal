@@ -345,7 +345,7 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
           <progress max={transfer.total || 1} value={transfer.sent} style={{ width: "100%", marginTop: 6 }} />
         </div>
       )}
-      {!!error && <div className="error" style={{ marginTop: 8 }}>{errorMessage(error, t)}</div>}
+      {!!error && <div className="error" role="alert" style={{ marginTop: 8 }}>{errorMessage(error, t)}</div>}
 
       {selected.size > 0 && (
         <div className="row notice" style={{ gap: 6, marginTop: 8, alignItems: "center", flexWrap: "wrap" }}>

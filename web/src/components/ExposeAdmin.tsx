@@ -136,7 +136,7 @@ export function ExposeAdmin({ server, onSaved }: { server: Server; onSaved: (s: 
           {t("One key=value per line, copied onto the server's Service: an external-dns name, a MetalLB pool, a cloud load balancer's options. Leave empty to remove them.")}
         </p>
         {msg && <div className="notice">{msg}</div>}
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
         <div className="row" style={{ marginTop: 8, gap: 8 }}>
           <button className="primary" disabled={busy || !dirty}>{busy ? t("Saving…") : t("Save")}</button>
         </div>

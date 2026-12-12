@@ -82,7 +82,7 @@ function RenameForm({ server, onSaved }: { server: Server; onSaved: (s: Server) 
       </div>
       <p id={`${fieldId}-rename-help`} className="muted">{t("Only the displayed name changes: the server's address and ID stay the same.")}</p>
       {msg && <div className="notice">{msg}</div>}
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
     </form>
   );
 }
@@ -171,7 +171,7 @@ function ReachesForm({ server, onSaved }: { server: Server; onSaved: (s: Server)
         </>
       )}
       {msg && <div className="notice">{msg}</div>}
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
     </div>
   );
 }
@@ -208,7 +208,7 @@ function EULAToggle({ server, onSaved }: { server: Server; onSaved: (s: Server) 
         <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noreferrer">{t("Minecraft EULA")}</a>
       </label>
       <p className="muted">{t("Required for the server to start; applied on the next reconcile.")}</p>
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
     </div>
   );
 }
@@ -260,7 +260,7 @@ function ServerPorts({ server, onSaved }: { server: Server; onSaved: (s: Server)
         {t("The ports this server exposes; pick the primary (the port players connect to).")}
       </p>
       <PortsEditor ports={rows} primaryIdx={primaryIdx} onChange={(p, i) => { setRows(p); setPrimaryIdx(i); }} />
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
       {msg && <div className="notice">{msg}</div>}
       <button className="primary" style={{ marginTop: 8 }} onClick={save} disabled={busy}>
         {busy ? t("Saving…") : t("Save ports")}
@@ -499,7 +499,7 @@ function Reinstall({ server, current, onSaved, canSwitch }: { server: Server; cu
       </label>
       </div>
       {msg && <div className="notice">{msg}</div>}
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
       <button className={wipe ? "danger" : ""} style={{ marginTop: 8 }} onClick={run} disabled={busy || blocked}>
         {busy
           ? "…"
@@ -587,7 +587,7 @@ function Variables({
         </div>
       ))}
       {msg && <div className="notice">{msg}</div>}
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
       <button className="primary" style={{ marginTop: 8 }} disabled={busy}>{busy ? t("Saving…") : t("Save variables")}</button>
     </form>
   );
@@ -662,7 +662,7 @@ function StartupForm({ server, template, onSaved, canEdit }: { server: Server; t
         </details>
       )}
       {msg && <div className="notice">{msg}</div>}
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
       {canEdit && (
         <div className="row" style={{ marginTop: 8, gap: 8 }}>
           <button className="primary" disabled={busy || !dirty}>{busy ? t("Saving…") : t("Save startup command")}</button>
@@ -721,7 +721,7 @@ function ImageForm({ server, template, onSaved }: { server: Server; template: Te
         ))}
       </select>
       {msg && <div className="notice">{msg}</div>}
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
       <button className="primary" style={{ marginTop: 8 }} disabled={busy || !dirty}>{busy ? t("Saving…") : t("Save image")}</button>
     </form>
   );
@@ -761,7 +761,7 @@ function ResourcesForm({ server, onSaved }: { server: Server; onSaved: (s: Serve
         <div><label htmlFor={`${fieldId}-cpu`}>{t("CPU (blank = unlimited)")}</label><input id={`${fieldId}-cpu`} value={cpu} onChange={(e) => setCpu(e.target.value)} placeholder="1000m" /></div>
       </div>
       {msg && <div className="notice">{msg}</div>}
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
       <button className="primary" style={{ marginTop: 8 }} disabled={busy}>{busy ? t("Saving…") : t("Save resources")}</button>
     </form>
   );

@@ -180,7 +180,7 @@ export function TwoFactor({
       )}
 
       {refreshPending && <button disabled={busy} onClick={refresh}>{t("Refresh")}</button>}
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
     </div>
   );
 }
@@ -316,7 +316,7 @@ function EmailCard({ initial }: { initial: string }) {
           </>
         )}
         {msg && <div className="notice">{msg}</div>}
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
         <button className="primary" style={{ marginTop: 12 }} disabled={busy}>{t("Save email")}</button>
       </form>
     </div>
@@ -355,7 +355,7 @@ function ChangePassword() {
         <input id={`${fieldId}-new-password`} type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNew(e.target.value)} required minLength={8} aria-describedby={`${fieldId}-password-help`} />
         <p id={`${fieldId}-password-help`} className="muted">{t("Password must be at least 8 characters.")}</p>
         {msg && <div className="notice">{msg}</div>}
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
         <button className="primary" style={{ marginTop: 12 }} disabled={!oldPassword || !newPassword}>{t("Update password")}</button>
       </form>
     </div>
@@ -449,7 +449,7 @@ function SSHKeys() {
           spellCheck={false}
           style={{ width: "100%", minHeight: 70, fontFamily: "var(--font-mono)" }}
         />
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
         <button className="primary" style={{ marginTop: 8 }} disabled={!pub.trim()}>{t("Add key")}</button>
       </form>
     </div>
@@ -536,7 +536,7 @@ function APIKeys() {
         <input aria-label={t("key name (e.g. ci)")} value={name} placeholder={t("key name (e.g. ci)")} onChange={(e) => setName(e.target.value)} required disabled={busy} />
         <button className="primary" disabled={busy || !name}>{busy ? t("Creating…") : t("Create key")}</button>
       </form>
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
     </div>
   );
 }

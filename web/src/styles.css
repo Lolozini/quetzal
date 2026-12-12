@@ -328,3 +328,16 @@ pre.log {
 .perm-summary { margin: 8px 0 12px; padding-left: 18px; display: grid; gap: 4px; }
 .upload-progress progress { accent-color: var(--accent); height: 6px; display: block; }
 .perm-summary .muted { font-size: 13px; }
+
+/* Read by screen readers, not shown. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

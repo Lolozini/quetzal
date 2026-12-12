@@ -69,7 +69,7 @@ export function ResetPassword({ token, onDone }: { token: string; onDone: () => 
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
             />
-            {error && <div className="error">{error}</div>}
+            {error && <div className="error" role="alert">{error}</div>}
             <button className="primary" style={{ marginTop: 16, width: "100%" }} disabled={busy}>
               {busy ? "…" : t("Reset password")}
             </button>

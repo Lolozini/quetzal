@@ -60,7 +60,7 @@ export function ServerList({
         </button>
       </div>
       {!canCreate && <CreationRestriction id={creationHelpId} onRefresh={onUserRefresh} />}
-      {!!error && <div className="error">{errorMessage(error, t)}</div>}
+      {!!error && <div className="error" role="alert">{errorMessage(error, t)}</div>}
       {servers.length === 0 ? (
         <p className="muted">
           {search ? t("No server matches that search.") : canCreate ? t("No servers yet. Create one to get started.") : t("No servers yet.")}

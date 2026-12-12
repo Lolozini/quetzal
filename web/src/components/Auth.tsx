@@ -128,7 +128,7 @@ export function Auth({
             <p id={`${fieldId}-code-help`} className="muted">{t("From your authenticator app, or a recovery code.")}</p>
           </>
         )}
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
         <button className="primary" style={{ marginTop: 16, width: "100%" }} disabled={busy}>
           {busy ? "…" : setupNeeded ? t("Create admin") : twoFactor ? t("Verify") : t("Sign in")}
         </button>

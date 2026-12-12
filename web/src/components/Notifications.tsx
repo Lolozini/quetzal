@@ -280,7 +280,7 @@ export function Notifications({ serverId }: { serverId: number }) {
           &nbsp;{t("Enabled")}
         </label>
 
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
         <div className="row" style={{ marginTop: 12 }}>
           <button className="primary" disabled={busy || !form.name}>
             {busy ? t("Saving…") : form.id === 0 ? t("Add channel") : t("Save changes")}

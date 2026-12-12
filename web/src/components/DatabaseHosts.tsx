@@ -208,7 +208,7 @@ export function DatabaseHosts({ canApprove = false }: { canApprove?: boolean }) 
           </>
         )}
         <div><label htmlFor={`${fieldId}-max-databases`}>{t("Max databases (0 = ∞)")}</label><input id={`${fieldId}-max-databases`} type="number" min={0} value={form.maxDatabases} onChange={set("maxDatabases")} /></div>
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
         <button className="primary" style={{ marginTop: 12 }} disabled={busy || !form.name}>
           {busy ? t("Adding…") : t("Add host")}
         </button>

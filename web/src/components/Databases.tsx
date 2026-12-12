@@ -161,7 +161,7 @@ export function Databases({ serverId, canImport = false }: { serverId: number; c
         )}
       </div>
       <p className="muted">{t("A server's backups take its databases with its files: each backup holds a dump of them.")}</p>
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
     </div>
   );
 }
@@ -241,7 +241,7 @@ function ImportForm({ serverId, db, onClose, onQueued }: { serverId: number; db:
         &nbsp;{t("Empty the database first")}
       </label>
       <p id={`${fieldId}-import-help`} className="muted">{t("The server has to be stopped: the import waits for it, and the server cannot be started until the import is done.")}</p>
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
       <div className="row" style={{ gap: 8, marginTop: 8 }}>
         <button className="primary" disabled={busy || !path.trim()}>{busy ? t("Queuing…") : t("Import")}</button>
         <button type="button" onClick={onClose}>{t("Cancel")}</button>

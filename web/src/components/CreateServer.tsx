@@ -451,7 +451,7 @@ export function CreateServer({
           &nbsp;{t("Start immediately")}
         </label>
 
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
         <button
           className="primary"
           style={{ marginTop: 16 }}

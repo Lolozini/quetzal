@@ -154,7 +154,7 @@ export function Access({ id }: { id: number }) {
             </label>
           ))}
         </div>
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
         {msg && <div className="notice">{msg}</div>}
         <button className="primary" style={{ marginTop: 12 }} disabled={busy || !who.trim() || perms.length === 0}>
           {busy ? (byEmail ? t("Sending…") : t("Granting…")) : byEmail ? t("Send invitation") : t("Grant access")}

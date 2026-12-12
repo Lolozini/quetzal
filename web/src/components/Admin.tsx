@@ -301,7 +301,7 @@ function Users({ me }: { me: User }) {
         {me.isAdmin && (
           <label className="row"><input type="checkbox" style={{ width: "auto" }} checked={isAdmin} onChange={(e) => setIsAdmin(e.target.checked)} />&nbsp;{t("Administrator (superadmin)")}</label>
         )}
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
         <button className="primary" style={{ marginTop: 12 }} disabled={busy || !username || !password}>
           {busy ? t("Creating…") : t("Create user")}
         </button>
@@ -433,7 +433,7 @@ function Roles() {
             </label>
           ))}
         </div>
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
         <div className="row" style={{ marginTop: 12 }}>
           <button className="primary" disabled={busy || !name.trim()}>
             {busy ? t("Saving…") : editing != null ? t("Save role") : t("Create role")}
@@ -545,7 +545,7 @@ function SecuritySettingsCard({ isSuperadmin, hasTwoFactor }: { isSuperadmin: bo
           {busy ? t("Saving…") : t("Save")}
         </button>
       )}
-      {error && <p className="error">{error}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
     </div>
   );
 }
@@ -620,7 +620,7 @@ function InviteSettingsCard({ isSuperadmin }: { isSuperadmin: boolean }) {
           {busy ? t("Saving…") : t("Save")}
         </button>
       )}
-      {error && <p className="error">{error}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
     </div>
   );
 }
@@ -678,7 +678,7 @@ function NetworkSettingsCard() {
           </p>
         )}
         {msg && <div className="notice">{msg}</div>}
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
         <button className="primary" style={{ marginTop: 12 }} disabled={busy}>{busy ? t("Saving…") : t("Save")}</button>
       </form>
     </div>
@@ -787,7 +787,7 @@ function EmailSettingsCard() {
         {tlsHint(t, form.port, form.tls) && <div id={`${fieldId}-tls-help`} className="notice warn">{tlsHint(t, form.port, form.tls)}</div>}
         <div><label htmlFor={`${fieldId}-public-url`}>{t("Panel public URL (for reset links)")}</label><input id={`${fieldId}-public-url`} value={form.publicUrl} onChange={set("publicUrl")} placeholder="https://quetzal.example.com" /></div>
         {msg && <div className="notice">{msg}</div>}
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
         <button className="primary" style={{ marginTop: 12 }} disabled={busy}>{busy ? t("Saving…") : t("Save")}</button>
       </form>
       <div className="row" style={{ marginTop: 12 }}>

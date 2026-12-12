@@ -215,7 +215,7 @@ export function Backups({ id, readOnly = false, canDatabases = false }: { id: nu
           </div>
         </div>
       )}
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
     </div>
   );
 }
@@ -285,7 +285,7 @@ function BackupConfigForm({ cfg, onSaved }: { cfg: BackupConfig | null; onSaved:
       </div>
       <label htmlFor={`${fieldId}-repository-password`}>{t("Repository password")} {cfg?.hasPassword ? t("(set — leave blank to keep)") : t("(restic encryption key)")}</label>
       <input id={`${fieldId}-repository-password`} type="password" value={f.repoPassword ?? ""} autoComplete="new-password" onChange={(e) => set("repoPassword", e.target.value)} />
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
       {saved && !warning && <div className="notice">{t("Backup target saved.")}</div>}
       {warning && (
         <div className="notice warn">
