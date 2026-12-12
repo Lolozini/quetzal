@@ -41,6 +41,11 @@ ghcr.io/lolozini/quetzal:vX.Y.Z      # tagged releases (recommended)
 
 Pin a released tag in production rather than `latest`.
 
+A game server runs its template's image, which each node pulls with no pull
+secret: an image from a private registry is pulled only where the nodes hold
+its credentials themselves (in containerd's registry configuration, say). The
+panel has no setting for them.
+
 ## CPU architectures
 
 The Quetzal image is published for **amd64** and **arm64** (on `latest`, and on
@@ -641,6 +646,34 @@ invitation itself.
 
 **Registering another cluster**: use the manifest the cluster form offers rather
 than an admin kubeconfig. See above.
+
+## Uninstall
+
+```sh
+helm uninstall quetzal -n quetzal
+```
+
+removes the panel. What it leaves, on purpose or because Helm never knew it:
+
+- **The panel's database and its key**: the PVC `quetzal-data` (with SQLite)
+  and the Secret `quetzal-secretkey` (for a release named `quetzal`), kept so that a reinstall under the same
+  release name finds every account and server again. Delete both to start
+  over; the key without the database is of no use, and the database without
+  the key cannot be read.
+- **Every server's namespace** (`quetzal-srv-*`) and every managed database's
+  (`quetzal-db-*`), with their volumes: the controller made them, not Helm.
+  Deleting a server in the panel first deletes its namespace; whatever is left
+  afterwards carries the label `app.kubernetes.io/managed-by=quetzal`:
+
+  ```sh
+  kubectl get namespaces -l app.kubernetes.io/managed-by=quetzal
+  kubectl delete namespaces -l app.kubernetes.io/managed-by=quetzal   # the servers' data goes with them
+  ```
+
+- **On a cluster registered with the setup manifest**, the namespace
+  `quetzal-system`, its service account and the ClusterRoles the manifest
+  made: delete them with the same manifest, `kubectl delete -f <manifest>`.
+- **The backups** in the S3 bucket, which are yours to keep or delete.
 
 ## Verify
 

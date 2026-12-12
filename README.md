@@ -83,7 +83,13 @@ issue it). If TLS ends at a proxy in front of the cluster instead, leave
 `ingress.tls` off and set `secureCookies=true`: never serve the panel over plain
 HTTP. See [Install](docs/INSTALL.md#install-with-helm).
 
-Open the panel, complete the first-run admin setup, and create your first server.
+Open the panel and complete the first-run admin setup: it asks for a setup code,
+which the panel prints in its log until the first account exists, then create
+your first server.
+
+```sh
+kubectl -n quetzal logs deploy/quetzal -c apiserver | grep "setup code"
+```
 
 Images are published to GHCR — `ghcr.io/lolozini/quetzal:latest` (rolling `main`)
 and `:vX.Y.Z` (releases; pin one in production).
