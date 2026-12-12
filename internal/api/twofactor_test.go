@@ -164,30 +164,31 @@ func TestTwoFactorEnableNeedsPassword(t *testing.T) {
 func TestTwoFactorAdminReset(t *testing.T) {
 	ts, admin, _ := newTestServerStore(t)
 	post(t, admin, ts.URL+"/api/setup", map[string]string{"username": "admin", "password": "supersecret"})
-
-	// Admin enrolls.
-	r := post(t, admin, ts.URL+"/api/me/2fa/setup", nil)
-	var setup struct{ Secret string }
-	json.NewDecoder(r.Body).Decode(&setup)
-	r.Body.Close()
-	post(t, admin, ts.URL+"/api/me/2fa/enable", map[string]string{"code": code(t, setup.Secret), "password": "supersecret"})
-
 	var me struct{ ID uint }
 	getJSON(t, admin, ts.URL+"/api/me", &me)
 
-	// Non-admin cannot reset others. Create bob, who must not reach the endpoint.
+	// Bob enrolls.
 	createUser(t, admin, ts.URL, map[string]any{"username": "bob", "password": "bobpw1234"})
 	bob := loginAs(t, ts.URL, "bob", "bobpw1234")
+	var bobMe struct{ ID uint }
+	getJSON(t, bob, ts.URL+"/api/me", &bobMe)
+	r := post(t, bob, ts.URL+"/api/me/2fa/setup", nil)
+	var setup struct{ Secret string }
+	json.NewDecoder(r.Body).Decode(&setup)
+	r.Body.Close()
+	post(t, bob, ts.URL+"/api/me/2fa/enable", map[string]string{"code": code(t, setup.Secret), "password": "bobpw1234"})
+
+	// A non-admin cannot reset anyone's.
 	if r := post(t, bob, ts.URL+"/api/users/"+itoa(me.ID)+"/2fa/disable", nil); r.StatusCode != http.StatusForbidden {
 		t.Errorf("non-admin reset = %d, want 403", r.StatusCode)
 	}
 
-	// Admin reset clears 2FA; password-only login works again.
-	if r := post(t, admin, ts.URL+"/api/users/"+itoa(me.ID)+"/2fa/disable", nil); r.StatusCode != http.StatusNoContent {
+	// Admin reset clears Bob's 2FA; password-only login works again.
+	if r := post(t, admin, ts.URL+"/api/users/"+itoa(bobMe.ID)+"/2fa/disable", nil); r.StatusCode != http.StatusNoContent {
 		t.Fatalf("admin reset = %d", r.StatusCode)
 	}
 	fresh, _ := freshClient()
-	if r := post(t, fresh, ts.URL+"/api/login", map[string]string{"username": "admin", "password": "supersecret"}); r.StatusCode != http.StatusOK {
+	if r := post(t, fresh, ts.URL+"/api/login", map[string]string{"username": "bob", "password": "bobpw1234"}); r.StatusCode != http.StatusOK {
 		t.Fatalf("post-reset login = %d", r.StatusCode)
 	}
 	if r, _ := fresh.Get(ts.URL + "/api/me"); r.StatusCode != http.StatusOK {

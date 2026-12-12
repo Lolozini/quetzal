@@ -269,7 +269,8 @@ function Users({ me }: { me: User }) {
                   {me.isAdmin && (
                     <><button onClick={() => toggleAdmin(u)}>{u.isAdmin ? t("Demote") : t("Make admin")}</button>{" "}</>
                   )}
-                  {u.twoFactorEnabled && <><button onClick={() => reset2FA(u)}>{t("Reset 2FA")}</button>{" "}</>}
+                  {/* One's own second factor is switched off from one's account page, with a code. */}
+                  {u.twoFactorEnabled && u.id !== me.id && <><button onClick={() => reset2FA(u)}>{t("Reset 2FA")}</button>{" "}</>}
                   <button className="danger" onClick={() => remove(u)}>{t("Delete")}</button>
                 </td>
               </tr>

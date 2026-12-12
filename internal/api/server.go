@@ -549,7 +549,7 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 func (s *Server) sessionAuth(next http.HandlerFunc) http.Handler {
 	inner := s.auth(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(tokenFromRequest(r), apiKeyPrefix) {
+		if viaAPIKey(r) {
 			if _, err := s.resolveCurrentUser(r, false); err != nil {
 				writeError(w, http.StatusUnauthorized, "authentication required")
 				return
@@ -559,6 +559,25 @@ func (s *Server) sessionAuth(next http.HandlerFunc) http.Handler {
 		}
 		inner.ServeHTTP(w, r)
 	})
+}
+
+// viaAPIKey reports whether the request authenticated with an API key rather
+// than a signed-in session.
+func viaAPIKey(r *http.Request) bool {
+	return strings.HasPrefix(tokenFromRequest(r), apiKeyPrefix)
+}
+
+// adminStandingNeedsSession refuses an API key what would hand an account
+// administrator standing, or the credentials of an account that has it. A
+// key, leaked, could otherwise make a superadmin of its own or take one over,
+// a login that outlives the key's revocation; managing ordinary accounts by
+// key, as scripts do, is unchanged.
+func adminStandingNeedsSession(w http.ResponseWriter, r *http.Request) bool {
+	if viaAPIKey(r) {
+		writeError(w, http.StatusForbidden, "this needs a signed-in session: an API key cannot give an account administrator standing, or change the credentials of one that has it")
+		return false
+	}
+	return true
 }
 
 func userFrom(ctx context.Context) *models.User {

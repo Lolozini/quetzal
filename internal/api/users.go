@@ -79,6 +79,9 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only a superadmin can mint other superadmins; a scoped users-admin can't
 	// escalate by creating an admin account.
+	if req.IsAdmin && !adminStandingNeedsSession(w, r) {
+		return
+	}
 	if req.IsAdmin && !userFrom(r.Context()).IsAdmin {
 		writeError(w, http.StatusForbidden, "only a superadmin can create admin accounts")
 		return
@@ -211,6 +214,17 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	// Everything is checked before anything is written, so a request refused for
 	// one field does not leave the others half-applied.
+	// One's own password and address change at /api/me, which take a session
+	// and the current password (and the code, with two-factor on). Here an
+	// API key could: a superadmin's key, leaked, took its own account over.
+	if (req.Password != nil || req.Email != nil) && target.ID == userFrom(r.Context()).ID {
+		writeError(w, http.StatusForbidden, "change your own password and email address from your account page")
+		return
+	}
+	hasStanding := target.IsAdmin || target.AdminRoleID != nil
+	if (isAdmin != target.IsAdmin || (hasStanding && (req.Password != nil || req.Email != nil))) && !adminStandingNeedsSession(w, r) {
+		return
+	}
 	var hash, email string
 	if req.Password != nil {
 		if len(*req.Password) < 8 {

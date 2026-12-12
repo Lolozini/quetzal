@@ -2282,6 +2282,10 @@ paths:
     patch:
       tags: [Users]
       summary: Update a user's role/quotas (admin)
+      description: >
+        An administrator's own password and email address are changed at
+        /api/me/password and /api/me/email, which take a session and the
+        current password: here they are refused (403) for one's own account.
       requestBody:
         required: true
         content:
@@ -2314,6 +2318,9 @@ paths:
     post:
       tags: [TwoFactor]
       summary: Reset a user's 2FA (admin; lost-device recovery)
+      description: >
+        Refused (403) for one's own account, whose second factor is switched
+        off at /api/me/2fa/disable with a code.
       responses:
         "204": { description: 2FA reset }
         "403": { $ref: "#/components/responses/Forbidden" }

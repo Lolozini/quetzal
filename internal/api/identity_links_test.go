@@ -29,8 +29,9 @@ func TestPasswordMutationRevokesOldLinks(t *testing.T) {
 			case "self":
 				s.handleChangePassword(w, identityRequest(u, `{"oldPassword":"alicepw1234","newPassword":"changedpassword"}`))
 			case "admin":
-				u.IsAdmin = true
-				r := identityRequest(u, `{"password":"changedpassword"}`)
+				// Another administrator: one's own password changes at /api/me.
+				admin := &models.User{ID: u.ID + 1000, Username: "root", IsAdmin: true}
+				r := identityRequest(admin, `{"password":"changedpassword"}`)
 				r.SetPathValue("uid", strconv.FormatUint(uint64(u.ID), 10))
 				s.handleUpdateUser(w, r)
 			case "reset":

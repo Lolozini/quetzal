@@ -7,6 +7,21 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Security
+
+- **An administrator's own account changes from their account page only.**
+  The admin routes changed an account's password and email address and
+  switched off its second factor without asking for a session or the
+  current password, which /api/me asks for: a superadmin's API key, leaked,
+  took over its own account that way, with a login that outlived the key.
+  `PATCH /api/users/{uid}` now refuses a password or an address for one's own
+  account, and `POST /api/users/{uid}/2fa/disable` refuses one's own account;
+  the admin page no longer offers the latter. An API key also no longer gives
+  an account administrator standing (an admin account, `isAdmin`, an admin
+  role) or changes the password, address or second factor of an account that
+  has it: those take a session, so a leaked key cannot leave a superadmin of
+  its own behind. Ordinary accounts are managed by key as before.
+
 ## [0.21.4] - 2026-12-12
 
 A security release that closes the last two points of the review: forged UDP

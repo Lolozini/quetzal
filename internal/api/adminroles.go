@@ -178,7 +178,7 @@ func (s *Server) handleDeleteAdminRole(w http.ResponseWriter, r *http.Request) {
 
 // handleSetUserAdminRole assigns or clears a user's scoped admin role.
 func (s *Server) handleSetUserAdminRole(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
+	if !s.requireAdmin(w, r) || !adminStandingNeedsSession(w, r) {
 		return
 	}
 	target, ok := s.lookupUser(w, r)

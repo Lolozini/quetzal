@@ -68,7 +68,8 @@ func TestAdminPasswordResetEndsTargetSessions(t *testing.T) {
 	}
 }
 
-// An admin resetting their OWN password keeps the session they are working in.
+// An admin changes their own password at /api/me/password, which keeps the
+// session they are working in; the admin route refuses their own account.
 func TestAdminResettingOwnPasswordKeepsCurrentSession(t *testing.T) {
 	srv, admin := newTestServer(t)
 	post(t, admin, srv.URL+"/api/setup", map[string]string{"username": "admin", "password": "supersecret"})
@@ -81,8 +82,13 @@ func TestAdminResettingOwnPasswordKeepsCurrentSession(t *testing.T) {
 	getJSON(t, admin, srv.URL+"/api/users", &users)
 	if rr := doPatch(t, admin, srv.URL+"/api/users/"+itoa(users[0].ID), map[string]any{
 		"isAdmin": true, "password": "newadminpw123",
-	}); rr.StatusCode != http.StatusOK {
-		t.Fatalf("self reset = %d", rr.StatusCode)
+	}); rr.StatusCode != http.StatusForbidden {
+		t.Fatalf("own password through the admin route = %d, want 403", rr.StatusCode)
+	}
+	if r := post(t, admin, srv.URL+"/api/me/password", map[string]string{
+		"oldPassword": "supersecret", "newPassword": "newadminpw123",
+	}); r.StatusCode != http.StatusOK && r.StatusCode != http.StatusNoContent {
+		t.Fatalf("own password at /api/me/password = %d", r.StatusCode)
 	}
 	if r, _ := admin.Get(srv.URL + "/api/me"); r.StatusCode != http.StatusOK {
 		t.Errorf("own session = %d, want 200", r.StatusCode)

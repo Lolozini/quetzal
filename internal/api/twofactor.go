@@ -160,8 +160,20 @@ func (s *Server) handleAdminDisable2FA(w http.ResponseWriter, r *http.Request) {
 	// manages regular users and must not reach an account with admin standing.
 	// Stripping its second factor leaves that account defended by a password
 	// alone, and the owner only finds out at their next login.
-	if caller := userFrom(r.Context()); !caller.IsAdmin && (target.IsAdmin || target.AdminRoleID != nil) {
+	caller := userFrom(r.Context())
+	if !caller.IsAdmin && (target.IsAdmin || target.AdminRoleID != nil) {
 		writeError(w, http.StatusForbidden, "only a superadmin can modify an admin account")
+		return
+	}
+	// One's own second factor is switched off at /api/me/2fa/disable, which
+	// takes a session and a code. Here an API key could do it: a superadmin's
+	// key, leaked, stripped its own account's second factor, and with the
+	// password reset beside it gave a login that outlives the key.
+	if target.ID == caller.ID {
+		writeError(w, http.StatusForbidden, "switch off your own two-factor authentication from your account page")
+		return
+	}
+	if (target.IsAdmin || target.AdminRoleID != nil) && !adminStandingNeedsSession(w, r) {
 		return
 	}
 	if err := s.Store.DisableUserTOTP(target.ID); err != nil {
