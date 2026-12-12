@@ -241,7 +241,9 @@ func TestIPv6SourcesAreCountedByTheirSlash64(t *testing.T) {
 
 	p := &proxy{tcpPerIPLimit: 2}
 	for i, a := range same {
-		ok := p.acquireTCP(sourceIP(a))
+		c, peer := net.Pipe()
+		t.Cleanup(func() { _ = c.Close(); _ = peer.Close() })
+		ok := p.admitTCP(c, sourceIP(a), time.Now()) != nil
 		if i < 2 && !ok {
 			t.Fatalf("connection %d from the /64 was refused under its limit of 2", i+1)
 		}

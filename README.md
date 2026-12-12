@@ -135,7 +135,9 @@ Guides: **[Install](docs/INSTALL.md)** · **[Upgrade](docs/UPGRADE.md)** ·
   IPv6) may take; by default one address may take them all, so players behind a
   Velocity or BungeeCord proxy or a NAT are never turned away. When every UDP
   flow is taken, one the game server is not answering gives its place to a
-  newcomer: datagrams from forged addresses cannot keep players out.
+  newcomer: datagrams from forged addresses cannot keep players out, and in
+  the same way a TCP connection the server is not talking to gives way to a
+  new one when all 256 are taken.
 
 ### Console, files & SFTP
 - Live **console** over WebSocket — log stream + stdin via the Kubernetes

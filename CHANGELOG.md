@@ -29,6 +29,17 @@ releases may include breaking changes).
   only whoever holds that mailbox sees. Without mail, an address is taken
   unconfirmed and must be free when it is set, so the 409 stays: a panel that
   minds sets up mail, which password resets need anyway.
+- **Silent TCP connections no longer keep players out of a server in proxy
+  mode.** The proxy carries 256 TCP connections, and by default one address
+  may hold them all (players behind a NAT, a Velocity proxy or a DDoS filter
+  share one); once they were taken every newcomer was closed at once, so one
+  host holding 256 connections that said nothing kept everyone out while the
+  server was being played. When they are all taken, a newcomer now takes the
+  place of a connection the server has never sent on, or has said nothing on
+  for 30 seconds, from the address holding the most connections first; one
+  the server is talking to is never taken, and nothing changes while there is
+  room. A proxy that is running keeps its old code until the server next
+  sleeps or is restarted.
 - **A database host's address no longer opens the servers' network to any
   namespace or private address.** An administrator holding only the
   database-hosts permission chose the address servers are given a way to, on

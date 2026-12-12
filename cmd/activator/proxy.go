@@ -87,6 +87,11 @@ type proxy struct {
 	tcpConns      atomic.Int32
 	tcpByIP       sourceCount
 	udpByIP       sourceCount
+	// tcp holds the TCP connections the proxy carries, to find room in when
+	// they are all taken; tcpLive is how recently the server must have sent
+	// on one for it to keep its place then (zero uses tcpLiveWindow).
+	tcp           tcpTable
+	tcpLive       time.Duration
 	refusedLogged atomic.Int64 // when a refusal was last logged (Unix seconds)
 	evictedLogged atomic.Int64 // when a flow giving way was last logged
 	// gate says which flows are a player. For a Minecraft server only a login
@@ -161,7 +166,8 @@ func (p *proxy) serveTCP(ln net.Listener, backendAddr, port string) {
 			return
 		}
 		ip := sourceIP(c.RemoteAddr())
-		if !p.acquireTCP(ip) {
+		tc := p.admitTCP(c, ip, time.Now())
+		if tc == nil {
 			p.refused("tcp", ip)
 			_ = c.Close()
 			continue
@@ -169,14 +175,14 @@ func (p *proxy) serveTCP(ln net.Listener, backendAddr, port string) {
 		var handle func()
 		switch {
 		case !p.gate.minecraft():
-			handle = func() { p.handleTCP(c, backendAddr) }
+			handle = func() { p.handleTCP(tc, backendAddr) }
 		case port == p.gate.gamePort:
-			handle = func() { p.handleMinecraft(c, backendAddr) }
+			handle = func() { p.handleMinecraft(tc, backendAddr) }
 		default:
-			handle = func() { p.forwardIfUp(c, backendAddr) }
+			handle = func() { p.forwardIfUp(tc, backendAddr) }
 		}
 		go func() {
-			defer p.releaseTCP(ip)
+			defer p.releaseConn(tc)
 			handle()
 		}()
 	}
@@ -189,7 +195,8 @@ const backendDial = 2 * time.Second
 // wake the server or count as activity. While the server sleeps, a server-list
 // ping is answered here and a player joining is told to reconnect in a minute:
 // Minecraft's client gives up long before a server has started.
-func (p *proxy) handleMinecraft(client net.Conn, backendAddr string) {
+func (p *proxy) handleMinecraft(tc *tcpConn, backendAddr string) {
+	client := tc.client
 	defer client.Close()
 	_ = client.SetReadDeadline(time.Now().Add(mcTimeout))
 	h, err := readMCHandshake(client)
@@ -215,27 +222,29 @@ func (p *proxy) handleMinecraft(client net.Conn, backendAddr string) {
 		return
 	}
 	if !h.joining() {
-		pipe(client, be, nil)
+		pipe(client, be, nil, tc)
 		return
 	}
 	p.activity.inc()
 	defer p.activity.dec()
-	pipe(client, be, p.activity)
+	pipe(client, be, p.activity, tc)
 }
 
 // forwardIfUp forwards a flow that is not a player -- RCON, a query port --
 // when the server is up, and neither wakes it nor counts as activity.
-func (p *proxy) forwardIfUp(client net.Conn, backendAddr string) {
+func (p *proxy) forwardIfUp(tc *tcpConn, backendAddr string) {
+	client := tc.client
 	defer client.Close()
 	be, err := net.DialTimeout("tcp", backendAddr, backendDial)
 	if err != nil {
 		return
 	}
 	defer be.Close()
-	pipe(client, be, nil)
+	pipe(client, be, nil, tc)
 }
 
-func (p *proxy) handleTCP(client net.Conn, backendAddr string) {
+func (p *proxy) handleTCP(tc *tcpConn, backendAddr string) {
+	client := tc.client
 	defer client.Close()
 	var first []byte
 	be, err := net.DialTimeout("tcp", backendAddr, backendDial)
@@ -263,7 +272,7 @@ func (p *proxy) handleTCP(client net.Conn, backendAddr string) {
 		}
 		p.activity.touch()
 	}
-	pipe(client, be, p.activity)
+	pipe(client, be, p.activity, tc)
 }
 
 // dialTCP dials the backend, retrying within the budget while the woken server
@@ -283,33 +292,192 @@ func (p *proxy) dialTCP(addr string) net.Conn {
 	}
 }
 
-// pipe copies bidirectionally until either side closes, then closes both,
-// reporting every chunk that moves in either direction as activity.
-func pipe(a, b net.Conn, act *activity) {
+// pipe copies between a client and the server until either side closes,
+// then closes both, reporting every chunk that moves in either direction as
+// activity, and on tc when the server last sent.
+func pipe(client, server net.Conn, act *activity, tc *tcpConn) {
+	a, b := client, server
 	done := make(chan struct{}, 2)
-	cp := func(dst, src net.Conn) {
-		_, _ = io.Copy(dst, touchReader{r: src, act: act})
+	cp := func(dst, src net.Conn, served *tcpConn) {
+		_, _ = io.Copy(dst, touchReader{r: src, act: act, served: served})
 		done <- struct{}{}
 	}
-	go cp(a, b)
-	go cp(b, a)
+	go cp(a, b, tc)
+	go cp(b, a, nil)
 	<-done
 	_ = a.Close()
 	_ = b.Close()
 }
 
-// touchReader reports every read that returned bytes as activity.
+// touchReader reports every read that returned bytes as activity, and as the
+// server sending on served when it reads the server's side.
 type touchReader struct {
-	r   io.Reader
-	act *activity
+	r      io.Reader
+	act    *activity
+	served *tcpConn
 }
 
 func (t touchReader) Read(p []byte) (int, error) {
 	n, err := t.r.Read(p)
-	if n > 0 && t.act != nil {
-		t.act.touch()
+	if n > 0 {
+		if t.act != nil {
+			t.act.touch()
+		}
+		if t.served != nil {
+			t.served.lastServer.Store(time.Now().UnixNano())
+		}
 	}
 	return n, err
+}
+
+// tcpConn is one client's TCP connection through the proxy.
+type tcpConn struct {
+	client net.Conn
+	ip     string
+	opened time.Time
+	// lastServer is when the server last sent on it (Unix nanoseconds), 0
+	// until it has.
+	lastServer atomic.Int64
+	// gaveWay is set when it gave its place to a newcomer, which took its slot.
+	gaveWay bool
+}
+
+// tcpTable is the TCP connections the proxy carries.
+type tcpTable struct {
+	mu    sync.Mutex
+	conns map[*tcpConn]struct{}
+}
+
+// tcpLiveWindow is how recently the server must have sent on a connection
+// for it to keep its place when every slot is taken. Game servers that keep
+// a session send at least that often (Minecraft's keepalive is every 15 s).
+const tcpLiveWindow = 30 * time.Second
+
+func (p *proxy) tcpLiveFor() time.Duration {
+	if p.tcpLive > 0 {
+		return p.tcpLive
+	}
+	return tcpLiveWindow
+}
+
+// admitTCP carries a new connection from ip, or returns nil when it is turned
+// away.
+//
+// Once every slot was taken, every newcomer was turned away, and one source
+// could take them all -- by default one address may, so players behind a
+// NAT, a Velocity proxy or a DDoS filter are never refused -- and hold them
+// with connections that say nothing. A newcomer now takes the place of a
+// connection the server is not talking to: one it has never sent on, else
+// one it has said nothing on for the live window, from the source holding
+// the most connections first. A connection the server is talking to is never
+// taken, and nothing changes while there is room.
+func (p *proxy) admitTCP(c net.Conn, ip string, now time.Time) *tcpConn {
+	perIP := p.tcpPerIPLimit
+	if perIP <= 0 {
+		perIP = maxTCPPerIP
+	}
+	if !p.tcpByIP.acquire(ip, perIP) {
+		return nil
+	}
+	tc := &tcpConn{client: c, ip: ip, opened: now}
+	t := &p.tcp
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.conns == nil {
+		t.conns = map[*tcpConn]struct{}{}
+	}
+	if !p.takeTCPSlot() {
+		victim := p.tcpVictimLocked(now)
+		if victim == nil {
+			p.tcpByIP.release(ip)
+			return nil
+		}
+		// The newcomer takes the victim's slot: the victim's own release
+		// gives back its address's count, not the slot.
+		delete(t.conns, victim)
+		victim.gaveWay = true
+		_ = victim.client.Close()
+		p.gaveWayTCP(victim.ip)
+	}
+	t.conns[tc] = struct{}{}
+	return tc
+}
+
+func (p *proxy) takeTCPSlot() bool {
+	limit := p.tcpConnLimit
+	if limit <= 0 {
+		limit = maxTCPConns
+	}
+	for {
+		n := p.tcpConns.Load()
+		if n >= limit {
+			return false
+		}
+		if p.tcpConns.CompareAndSwap(n, n+1) {
+			return true
+		}
+	}
+}
+
+// tcpVictimLocked picks the connection a newcomer takes the place of, nil
+// when every connection is one the server is talking to. Called with the
+// table locked.
+func (p *proxy) tcpVictimLocked(now time.Time) *tcpConn {
+	held := map[string]int{}
+	for c := range p.tcp.conns {
+		held[c.ip]++
+	}
+	window := p.tcpLiveFor().Nanoseconds()
+	var victim *tcpConn
+	for c := range p.tcp.conns {
+		last := c.lastServer.Load()
+		if last != 0 && now.UnixNano()-last <= window {
+			continue // the server is talking to it
+		}
+		if victim == nil || held[c.ip] > held[victim.ip] ||
+			(held[c.ip] == held[victim.ip] && staler(c, victim)) {
+			victim = c
+		}
+	}
+	return victim
+}
+
+// staler reports whether a has waited longer than b for the server: never
+// sent on before sent on, then the older.
+func staler(a, b *tcpConn) bool {
+	la, lb := a.lastServer.Load(), b.lastServer.Load()
+	switch {
+	case la == 0 && lb != 0:
+		return true
+	case la != 0 && lb == 0:
+		return false
+	case la == 0:
+		return a.opened.Before(b.opened)
+	}
+	return la < lb
+}
+
+// releaseConn gives back what tc holds once its handler is done: its
+// address's count, and its slot unless it gave the slot to a newcomer.
+func (p *proxy) releaseConn(tc *tcpConn) {
+	p.tcp.mu.Lock()
+	delete(p.tcp.conns, tc)
+	gave := tc.gaveWay
+	p.tcp.mu.Unlock()
+	p.tcpByIP.release(tc.ip)
+	if !gave {
+		p.tcpConns.Add(-1)
+	}
+}
+
+// gaveWayTCP logs, at most once every 30 seconds, that a full proxy made a
+// connection give its place.
+func (p *proxy) gaveWayTCP(ip string) {
+	now := time.Now().Unix()
+	last := p.evictedLogged.Load()
+	if now-last >= 30 && p.evictedLogged.CompareAndSwap(last, now) {
+		log.Printf("activator: the TCP connections are all taken; connections the server is not talking to give their place to new ones (the latest from %s)", ip)
+	}
 }
 
 // ---- UDP ----
@@ -461,36 +629,6 @@ func sourceAddr(a net.Addr) string {
 		return a.String()
 	}
 	return host
-}
-
-func (p *proxy) acquireTCP(ip string) bool {
-	limit := p.tcpConnLimit
-	if limit <= 0 {
-		limit = maxTCPConns
-	}
-	perIP := p.tcpPerIPLimit
-	if perIP <= 0 {
-		perIP = maxTCPPerIP
-	}
-	for {
-		n := p.tcpConns.Load()
-		if n >= limit {
-			return false
-		}
-		if p.tcpConns.CompareAndSwap(n, n+1) {
-			break
-		}
-	}
-	if !p.tcpByIP.acquire(ip, perIP) {
-		p.tcpConns.Add(-1)
-		return false
-	}
-	return true
-}
-
-func (p *proxy) releaseTCP(ip string) {
-	p.tcpByIP.release(ip)
-	p.tcpConns.Add(-1)
 }
 
 // refused logs that a limit turned a connection away, at most once every 30
