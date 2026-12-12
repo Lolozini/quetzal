@@ -52,6 +52,11 @@ releases may include breaking changes).
   the shared pool was empty. Both now happen in one transaction. Without the
   servers admin permission, a server's port list holds at most 32 port numbers
   (TCP and UDP on one number count once), or no more than the list it replaces.
+- The documentation site's build takes css-what 8.1.0, which closes
+  GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff and GHSA-4x64-245j-54h4. svgo, which
+  Astro runs on the site's own SVG files, still asks for css-what 7, so an npm
+  override sets it; the site it builds is unchanged. Neither the panel nor the
+  image uses it.
 
 ## [0.21.2] - 2026-12-11
 
