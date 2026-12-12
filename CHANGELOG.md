@@ -7,6 +7,41 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+## [0.21.5] - 2026-12-12
+
+A security release that closes the review's last findings. In proxy mode one
+host could hold every TCP connection of a server, and the game saw every
+player as the proxy; it can now be told each player's address. An
+administrator's API key could take over its own account or leave a
+superadmin of its own behind; asking for an email address told whether
+another account had it; a database host's address could open a game
+server's network into kube-system; and a restored database could take the
+servers made after its backup with it. Backups run restic 0.20.0, and the
+panel's script is sent compressed and cached.
+
+**Upgrading from 0.21.4** — six things behave differently:
+
+- `PATCH /api/users/{uid}` refuses a password or an email address for one's
+  own account, and `POST /api/users/{uid}/2fa/disable` one's own account: use
+  `/api/me`. An API key no longer creates an admin account, grants `isAdmin`
+  or an admin role, or changes the password, address or second factor of an
+  account that has administrator standing: a script doing that needs a
+  session.
+- With mail set up, `PUT /api/me/email` answers 200 for an address another
+  account has; the confirmation link refuses it.
+- An external database host that an administrator without superadmin
+  standing creates or re-addresses is reached at a private or in-cluster
+  address only once a superadmin approves it ("Approve address"); the hosts
+  that exist are trusted. A host naming a Service in kube-system,
+  kube-public, kube-node-lease, the panel's namespace or a server's namespace
+  is no longer reached.
+- A namespace without a server is collected only if this database deleted
+  that server: those left by servers deleted before 0.21.5 are kept, in the
+  admin banner, for you to delete by hand.
+- Backups run `restic/restic:0.20.0` unless the backup settings name an image.
+- A hibernation proxy that is running keeps its old code until its server
+  next sleeps or is restarted.
+
 ### Fixed
 
 - The panel's script, half a megabyte, is sent compressed to browsers that
@@ -3188,7 +3223,8 @@ game servers, with no per-node agent (Kubernetes itself runs the workloads).
 
 - Licensed under **AGPL-3.0-or-later**.
 
-[Unreleased]: https://github.com/lolozini/quetzal/compare/v0.21.4...HEAD
+[Unreleased]: https://github.com/lolozini/quetzal/compare/v0.21.5...HEAD
+[0.21.5]: https://github.com/lolozini/quetzal/compare/v0.21.4...v0.21.5
 [0.21.4]: https://github.com/lolozini/quetzal/compare/v0.21.3...v0.21.4
 [0.21.3]: https://github.com/lolozini/quetzal/compare/v0.21.2...v0.21.3
 [0.21.2]: https://github.com/lolozini/quetzal/compare/v0.21.1...v0.21.2
