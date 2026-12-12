@@ -3384,7 +3384,14 @@ components:
           additionalProperties: { type: string }
     NotificationChannel:
       type: object
-      description: Secret config values are never returned, only whether they are set.
+      description: >
+        Secret config values are never returned, only whether they are set.
+        An email or Discord channel is sent, each hour, at most 20 events of
+        one owner's servers (whoever caused them), 20 failures on them that
+        the controller saw (a crash, a failed backup), and 20 panel-wide
+        events of one account, 100 of those in all. It gets the rest as one
+        summary, of type `notification.held`, at most every 15 minutes, which
+        counts them by server and type. A webhook is sent every event.
       properties:
         id: { type: integer }
         createdAt: { type: string, format: date-time }

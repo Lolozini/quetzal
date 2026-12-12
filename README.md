@@ -194,7 +194,8 @@ Guides: **[Install](docs/INSTALL.md)** · **[Upgrade](docs/UPGRADE.md)** ·
   failure), `save-on`. Each run is recorded in the activity log.
 - **Notifications** to **Discord**, **HMAC-signed webhooks**, or **email/SMTP**
   on events (up / crash / idle-sleep / power / backups), global or per-server,
-  delivered from a durable event outbox.
+  delivered from a durable event outbox; past 20 an hour from one owner's
+  servers, an email or Discord channel gets a summary instead of one message each.
 
 ### Multi-tenant & access control
 - Per-server **ownership** and **subusers** with scoped permissions, added by

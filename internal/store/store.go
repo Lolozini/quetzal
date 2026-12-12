@@ -2193,6 +2193,23 @@ func (s *Store) ServerIdentity(id uint) (name, slug string, err error) {
 	return row.DisplayName, row.Slug, nil
 }
 
+// ServerOwner returns the account that owns a server, 0 when there is none
+// (id 0, or a server since deleted).
+func (s *Store) ServerOwner(id uint) (uint, error) {
+	if id == 0 {
+		return 0, nil
+	}
+	var row struct{ OwnerID uint }
+	err := s.db.Model(&models.Server{}).Select("owner_id").Where("id = ?", id).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return row.OwnerID, nil
+}
+
 // ServerSlugsByID maps the given server IDs to their slugs (id 0 and deleted
 // servers are simply absent). Used to label global audit entries with the
 // server they concern without loading whole server rows.

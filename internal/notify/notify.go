@@ -75,6 +75,10 @@ type Store interface {
 	// subusers, lowercased: all a server's channel may write to through the
 	// panel's SMTP server.
 	ServerMemberEmails(serverID uint) ([]string, error)
+	// ServerOwner returns the account that owns a server, 0 when it is gone:
+	// what the server's events count against on a channel people read, for an
+	// event recorded before its owner was.
+	ServerOwner(id uint) (uint, error)
 }
 
 // Dispatcher delivers events to channels.
@@ -100,6 +104,9 @@ type Dispatcher struct {
 	leaseMu    sync.Mutex
 	leaseUntil time.Time
 	nudge      chan struct{}
+	// flood bounds what one account sends a channel people read (flood.go);
+	// nil, as in a Dispatcher built without New, bounds nothing.
+	flood *floodGuard
 	// sleep waits between attempts; replaced in tests so they do not wait.
 	sleep func(ctx context.Context, d time.Duration) error
 	now   func() time.Time
@@ -130,6 +137,7 @@ func New(st Store) *Dispatcher {
 		Backoff:  2 * time.Second,
 		holder:   newHolderID(),
 		nudge:    make(chan struct{}, 1),
+		flood:    newFloodGuard(),
 	}
 }
 
@@ -272,6 +280,7 @@ func (d *Dispatcher) drain(ctx context.Context) {
 		}
 		_ = d.Store.SetSetting(CursorSetting, strconv.FormatUint(uint64(e.ID), 10))
 	}
+	d.sendHeld(ctx, channels)
 }
 
 func (d *Dispatcher) cursor() uint {
@@ -291,6 +300,8 @@ func (d *Dispatcher) cursor() uint {
 func (d *Dispatcher) dispatch(ctx context.Context, e models.Event, channels []models.NotificationChannel, tripped map[uint]string) bool {
 	var name, slug string
 	var resolved bool
+	var owner uint
+	var ownerResolved bool
 	for i := range channels {
 		c := channels[i]
 		if !c.Matches(e.Type, e.ServerID) {
@@ -305,6 +316,16 @@ func (d *Dispatcher) dispatch(ctx context.Context, e models.Event, channels []mo
 		if reason, ok := tripped[c.ID]; ok {
 			d.record(c.ID, e.ID, "not attempted, the channel was failing: "+reason)
 			continue
+		}
+		if floodLimited(c.Type) && !ownerResolved {
+			// Recorded with the event; looked up for one recorded before that.
+			if owner = e.OwnerID; owner == 0 {
+				owner = d.serverOwner(e.ServerID)
+			}
+			ownerResolved = true
+		}
+		if !d.flood.admit(&c, e, owner, d.clock()) {
+			continue // counted for the channel's next summary
 		}
 		if !resolved {
 			name, slug = d.serverIdentity(e.ServerID)
@@ -544,6 +565,19 @@ func (d *Dispatcher) deliverTo(ctx context.Context, c *models.NotificationChanne
 	default:
 		return errUnknownType(c.Type)
 	}
+}
+
+// serverOwner resolves the owner of an event's server, 0 for a panel-wide
+// event, a server since deleted or a lookup that failed.
+func (d *Dispatcher) serverOwner(id uint) uint {
+	if id == 0 || d.Store == nil {
+		return 0
+	}
+	owner, err := d.Store.ServerOwner(id)
+	if err != nil {
+		return 0
+	}
+	return owner
 }
 
 // serverIdentity resolves a server's display name and slug for a notification,

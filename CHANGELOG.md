@@ -7,6 +7,23 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Security
+
+- **One tenant no longer sends a channel without end.** Every power action,
+  file write, schedule or backup is an event, and so is each of the
+  controller's (the server came up, went down): a tenant repeating an action
+  on their own server sent an administrator's email channel one message each,
+  through the panel's mail server and under the operator's name, and held every
+  other channel up behind them. An email or Discord channel now gets, each
+  hour, at most 20 events of one owner's servers, whoever caused them (so
+  neither new or deleted servers nor invited accounts add up), 20 failures on
+  them that the controller saw (a crash, a failed backup: nobody's actions
+  hold them back), and 20 panel-wide events of one account, 100 of those in
+  all.
+  The rest reaches it as one summary at most every 15 minutes, counted by
+  server and type, and stays in the activity log. Webhooks still get every
+  event.
+
 ## [0.21.3] - 2026-12-12
 
 A security release that closes the rest of the review 0.21.2 began: a server's

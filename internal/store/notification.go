@@ -135,8 +135,15 @@ func (s *Store) DeleteChannelsForServer(serverID uint) error {
 // ---- Events (notification outbox + activity feed) ----
 
 // AddEvent appends an event (best-effort source for notifications; callers must
-// not let a failure block the underlying action).
+// not let a failure block the underlying action). A server's event records the
+// server's owner, which the dispatcher counts it against: looked up when it is
+// sent, it would be gone for a server deleted in the meantime.
 func (s *Store) AddEvent(e *models.Event) error {
+	if e.ServerID != 0 && e.OwnerID == 0 {
+		if owner, err := s.ServerOwner(e.ServerID); err == nil {
+			e.OwnerID = owner
+		}
+	}
 	return s.db.Create(e).Error
 }
 

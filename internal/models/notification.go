@@ -134,6 +134,7 @@ var eventTitles = map[string]string{
 	"server.wake":             "Server woken",
 	"backup.create":           "Backup started",
 	"backup.restore":          "Restore started",
+	"notification.held":       "Notifications held back",
 }
 
 // EventTitle is an event type as a person reads it: "Server crashed", where
@@ -302,7 +303,11 @@ type Event struct {
 	ServerID uint   `gorm:"index" json:"serverId,omitempty"` // 0 = panel-wide
 	UserID   uint   `json:"userId,omitempty"`                // actor; 0 = system/controller
 	Username string `json:"username,omitempty"`
-	Message  string `json:"message"`
+	// OwnerID is the account that owned the event's server when the event was
+	// recorded (the store fills it in): what a channel people read counts the
+	// event against, even once the server is gone.
+	OwnerID uint   `json:"-"`
+	Message string `json:"message"`
 
 	Data map[string]string `gorm:"serializer:json" json:"data,omitempty"`
 }
