@@ -28,7 +28,7 @@ const (
 	// BackupLabel marks backup Jobs/Secrets (value = backup operation ID).
 	BackupLabel         = reconciler.BackupJobLabel
 	mountPath           = "/data"
-	defaultImage        = "restic/restic:0.19.1"
+	defaultImage        = "restic/restic:0.20.0"
 	retentionAnnotation = "quetzal.dev/keep-last"
 )
 

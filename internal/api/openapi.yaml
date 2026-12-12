@@ -3326,7 +3326,7 @@ components:
         runnerImage:
           type: string
           description: >-
-            The restic image the backup jobs run, restic/restic:0.19.1 when
+            The restic image the backup jobs run, restic/restic:0.20.0 when
             empty. It must be restic 0.17 or later, which says when a
             repository does not exist yet (exit code 10). Only a superadmin
             can change it: from anyone else, a value other than the stored one

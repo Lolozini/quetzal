@@ -35,7 +35,7 @@ func TestE2EBackupIgnore(t *testing.T) {
 	deployMinIO(ctx, t, cs)
 	if err := st.SaveBackupConfig(&models.BackupConfig{
 		Endpoint: "minio.minio.svc:9000", Bucket: "quetzal", UseSSL: false, KeepLast: 3,
-		RunnerImage: "restic/restic:0.19.1",
+		RunnerImage: "restic/restic:0.20.0",
 	}, "quetzaltest", "quetzaltest", "restic-test-pw"); err != nil {
 		t.Fatalf("backup config: %v", err)
 	}

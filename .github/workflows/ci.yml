@@ -409,7 +409,7 @@ jobs:
         run: |
           set -eux
           platform=$(docker version -f '{{.Server.Os}}/{{.Server.Arch}}')
-          for img in versity/versitygw:v1.8.0 restic/restic:0.19.1 mariadb:12.3; do
+          for img in versity/versitygw:v1.8.0 restic/restic:0.20.0 mariadb:12.3; do
             docker pull --platform "$platform" "$img"
             docker save --platform "$platform" -o fixture.tar "$img"
             kind load image-archive fixture.tar --name quetzal-e2e

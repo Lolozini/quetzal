@@ -23,6 +23,11 @@ releases may include breaking changes).
 
 ### Security
 
+- Backups run restic 0.20.0 by default, in place of 0.19.1, whose image an
+  image scanner finds 6 critical and 45 high advisories in (0 and 7 in
+  0.20.0's). Its repositories are the same, and it no longer fills the
+  unchanged parts of a hard-linked file with zeros when it restores over it.
+  A runner image set in the backup settings is kept.
 - **A restored database no longer takes the servers made since with it.**
   Restored from a backup, the database knows nothing of the servers made
   after it, and their namespaces looked orphaned: unless they were most of
