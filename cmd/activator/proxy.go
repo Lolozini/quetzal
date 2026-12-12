@@ -326,15 +326,16 @@ type udpFlow struct {
 	// player is set by the flow's first player packet (wakeGate.playerPacket):
 	// until then it is a query, which neither wakes the server nor keeps it up.
 	player bool
-	// lastKind is the kind of the client's last datagram; nonGame is set by a
-	// query, ping or handshake from the client since the server last answered.
-	lastKind packetKind
-	nonGame  bool
+	// lastKind is the kind of the client's last datagram, lastNonGame when it
+	// last sent a query, a ping or a handshake.
+	lastKind    packetKind
+	lastNonGame time.Time
 	// lastReply is when the server last answered on this flow; lastLive is when
-	// it last answered a player's game datagrams (packetOther), with nothing
-	// else from the client since its previous answer. An answer to a query, a
-	// ping or a handshake -- which a forged source gets as well, even when it
-	// sends a game datagram right behind -- proves no game.
+	// it last sent a player something while the client's last datagram was a
+	// game's (packetOther) and it had sent nothing else for udpNonGameQuiet. An
+	// answer to a query, a ping or a handshake, in one datagram or several --
+	// which a forged source gets as well, even with a game datagram sent behind
+	// it -- comes sooner, and proves no game.
 	lastReply time.Time
 	lastLive  time.Time
 	elem      *list.Element
@@ -372,6 +373,9 @@ const (
 	// socket and the goroutine waiting on it, and no buffer while it waits
 	// (readDatagram): 2048 fit the 64 MiB pod beside the TCP connections.
 	maxUDPFlows = 2048
+	// udpNonGameQuiet is how long after a client's query, ping or handshake
+	// the server's datagrams on that flow still count as answers to it.
+	udpNonGameQuiet = 2 * time.Second
 	// udpResolveEvery is how long a listener reuses its backend's address
 	// before looking it up again; a lookup per new flow put the DNS server
 	// behind every datagram from a new source.
@@ -670,7 +674,7 @@ func (p *proxy) serveUDP(pc *net.UDPConn, backendAddr string) {
 		f.lastSeen = now
 		f.lastKind = kind
 		if kind != packetOther {
-			f.nonGame = true
+			f.lastNonGame = now
 		}
 		// A query neither wakes the server nor keeps it up; the first player
 		// packet of a flow wakes it, whether the flow opened with one or with
@@ -726,9 +730,7 @@ func (p *proxy) udpBackToClient(f *udpFlow) {
 		if !f.gone {
 			f.lastSeen, f.lastReply = now, now
 			player = f.player
-			game := f.player && f.lastKind == packetOther && !f.nonGame
-			f.nonGame = false
-			if game {
+			if f.player && f.lastKind == packetOther && now.Sub(f.lastNonGame) > udpNonGameQuiet {
 				f.lastLive = now
 				if f.in == &p.udp.live {
 					p.udp.live.MoveToBack(f.elem)

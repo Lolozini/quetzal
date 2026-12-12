@@ -392,3 +392,37 @@ func udpBackendFunc(t *testing.T, answer func(be *net.UDPConn, msg []byte, addr 
 	}()
 	return be
 }
+
+// A handshake answered in several datagrams proves no game, even when the
+// client sends a game datagram between them.
+func TestAHandshakeAnsweredInSeveralDatagramsProvesNoGame(t *testing.T) {
+	be := udpBackendFunc(t, func(be *net.UDPConn, msg []byte, addr *net.UDPAddr) {
+		switch {
+		case classifyUDP(msg) == packetJoin:
+			_, _ = be.WriteToUDP([]byte("first"), addr)
+			time.AfterFunc(100*time.Millisecond, func() { _, _ = be.WriteToUDP([]byte("second"), addr) })
+		case string(msg) == "join":
+			_, _ = be.WriteToUDP(msg, addr)
+		}
+	})
+	const limit = 4
+	p := floodProxy(limit)
+	front := udpFront(t, p, be)
+	ocr1 := append(append([]byte{raknetOpenRequest1}, raknetMagic...), make([]byte, 32)...)
+	buf := make([]byte, 64)
+	for range limit {
+		c := udpClient(t, front)
+		_, _ = c.Write(ocr1)
+		_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if _, err := c.Read(buf); err != nil {
+			t.Fatalf("the handshake's first answer did not come back: %v", err)
+		}
+		_, _ = c.Write([]byte("junk")) // between the two answers
+		if _, err := c.Read(buf); err != nil {
+			t.Fatalf("the handshake's second answer did not come back: %v", err)
+		}
+	}
+	if !carried(udpClient(t, front), "join", 2*time.Second) {
+		t.Fatal("a handshake answered in two datagrams kept a player out")
+	}
+}
