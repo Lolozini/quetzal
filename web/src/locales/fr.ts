@@ -349,6 +349,11 @@ export const fr: Record<string, string> = {
   reachable: "joignable",
   unreachable: "injoignable",
   "not checked yet": "pas encore vérifié",
+  "pass the player's address to the game (PROXY protocol)": "transmettre l'adresse du joueur au jeu (PROXY protocol)",
+  "The game must be set to expect it, or it refuses every player: Paper's proxies.proxy-protocol, Velocity's haproxy-protocol, BungeeCord's proxy_protocol. It is sent on a Minecraft server's game port, and on every TCP port of other games.":
+    "Le jeu doit être réglé pour l'attendre, sinon il refuse tous les joueurs : proxies.proxy-protocol de Paper, haproxy-protocol de Velocity, proxy_protocol de BungeeCord. Il est envoyé sur le port de jeu d'un serveur Minecraft, et sur chaque port TCP des autres jeux.",
+  "The game sees every player with the proxy's address: its IP bans and per-address limits, such as Paper's connection throttle, apply to all players at once. Pass the player's address if the game can read it.":
+    "Le jeu voit tous les joueurs avec l'adresse du proxy : ses bannissements par IP et ses limites par adresse, comme le connection-throttle de Paper, s'appliquent à tous les joueurs à la fois. Transmettez l'adresse du joueur si le jeu sait la lire.",
   "address not approved": "adresse non approuvée",
   "Servers reach this host at a private or in-cluster address only once a superadmin approves it.":
     "Les serveurs n'atteignent cet hôte à une adresse privée ou interne au cluster qu'une fois qu'un superadmin l'a approuvée.",

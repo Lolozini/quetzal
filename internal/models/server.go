@@ -51,6 +51,15 @@ type Hibernation struct {
 	// BungeeCord proxy, a NAT or a DDoS filter all arrive from one address, so a
 	// server that has them wants it as high as the proxy's total (MaxProxyPerAddress).
 	MaxPerAddress int `json:"maxPerAddress,omitempty"`
+	// ProxyProtocol, with Proxy, starts each TCP connection the proxy opens to
+	// the game with a PROXY protocol v2 header carrying the player's address:
+	// without it the game sees every player as the proxy, so its IP bans and
+	// per-address limits (Paper's connection throttle) apply to all of them
+	// at once. Only for a game set to expect the header (Paper's
+	// proxies.proxy-protocol, Velocity's haproxy-protocol, BungeeCord's
+	// proxy_protocol), on a Minecraft server's game port and on every TCP
+	// port of any other: one that does not expect it refuses the connection.
+	ProxyProtocol bool `json:"proxyProtocol,omitempty"`
 }
 
 // MaxProxyPerAddress is the highest per-address limit worth setting: the proxy

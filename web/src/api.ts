@@ -375,6 +375,8 @@ export interface Hibernation {
   proxy?: boolean;
   /** Connections and UDP flows the proxy takes from one source address; 0 or absent is its default. */
   maxPerAddress?: number;
+  /** With proxy: start each TCP connection to the game with a PROXY protocol v2 header carrying the player's address. */
+  proxyProtocol?: boolean;
 }
 
 /** What the transparent proxy holds in all, and so the most worth setting per address. */

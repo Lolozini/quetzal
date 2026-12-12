@@ -29,6 +29,18 @@ releases may include breaking changes).
   only whoever holds that mailbox sees. Without mail, an address is taken
   unconfirmed and must be free when it is set, so the 409 stays: a panel that
   minds sets up mail, which password resets need anyway.
+- **The game can be told who each player is in proxy mode.** Behind the
+  transparent proxy the game saw every player with the proxy's address: one
+  client logging in every few seconds set off Paper's connection throttle for
+  everyone, an IP ban stopped working, and `/ban-ip` on a player banned them
+  all. A server in proxy mode can now pass each player's address in a PROXY
+  protocol v2 header (`hibernation.proxyProtocol`, "pass the player's
+  address" on its page), on a Minecraft server's game port and on every TCP
+  port of other games, for a game set to expect it: Paper's
+  `proxies.proxy-protocol`, Velocity's `haproxy-protocol`, BungeeCord's
+  `proxy_protocol`. Off by default, since a game that does not expect the
+  header refuses every connection; the page says what the game sees when it
+  is off.
 - **Silent TCP connections no longer keep players out of a server in proxy
   mode.** The proxy carries 256 TCP connections, and by default one address
   may hold them all (players behind a NAT, a Velocity proxy or a DDoS filter

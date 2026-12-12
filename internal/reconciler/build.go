@@ -559,6 +559,9 @@ func BuildActivatorDeployment(s *models.Server, t *models.Template, p ActivatorP
 		if n := s.Hibernation.MaxPerAddress; n > 0 {
 			env = append(env, corev1.EnvVar{Name: "QUETZAL_MAX_PER_ADDRESS", Value: strconv.Itoa(n)})
 		}
+		if s.Hibernation.ProxyProtocol {
+			env = append(env, corev1.EnvVar{Name: "QUETZAL_PROXY_PROTOCOL", Value: "1"})
+		}
 	}
 
 	// The Service selects the activator while the game sleeps (always, in proxy

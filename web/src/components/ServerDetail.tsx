@@ -298,6 +298,7 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
         wakeOnConnect: cur?.wakeOnConnect ?? false,
         proxy: cur?.proxy ?? false,
         maxPerAddress: cur?.maxPerAddress ?? 0,
+        proxyProtocol: cur?.proxyProtocol ?? false,
         ...patch,
       });
       hibRevision.current++;
@@ -705,12 +706,27 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
                           style={{ width: "auto" }}
                           checked={!!srv.hibernation?.proxy}
                           disabled={hibBusy}
-                          onChange={(e) => saveHib({ proxy: e.target.checked })}
+                          onChange={(e) => saveHib(e.target.checked ? { proxy: true } : { proxy: false, proxyProtocol: false })}
                         />
                         &nbsp;{t("transparent proxy (TCP+UDP, no reconnect)")}
                       </label>
                       {srv.hibernation?.proxy && (
                         <>
+                          <label className="row" style={{ width: "auto", marginTop: 4 }}>
+                            <input
+                              type="checkbox"
+                              style={{ width: "auto" }}
+                              checked={!!srv.hibernation?.proxyProtocol}
+                              disabled={hibBusy}
+                              onChange={(e) => saveHib({ proxyProtocol: e.target.checked })}
+                            />
+                            &nbsp;{t("pass the player's address to the game (PROXY protocol)")}
+                          </label>
+                          <div className={srv.hibernation?.proxyProtocol ? "muted" : "error"} style={{ fontSize: 12, marginTop: 4 }}>
+                            {srv.hibernation?.proxyProtocol
+                              ? t("The game must be set to expect it, or it refuses every player: Paper's proxies.proxy-protocol, Velocity's haproxy-protocol, BungeeCord's proxy_protocol. It is sent on a Minecraft server's game port, and on every TCP port of other games.")
+                              : t("The game sees every player with the proxy's address: its IP bans and per-address limits, such as Paper's connection throttle, apply to all players at once. Pass the player's address if the game can read it.")}
+                          </div>
                           <form className="row" style={{ marginTop: 4 }} onSubmit={(e) => {
                             e.preventDefault();
                             const n = Number(perAddressDraft);

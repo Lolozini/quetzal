@@ -101,6 +101,9 @@ type proxy struct {
 	gate wakeGate
 	// bedrock answers a Bedrock server list while the server sleeps.
 	bedrock bedrockPong
+	// proxyProtocol starts each player connection to the game with a PROXY
+	// protocol v2 header carrying the player's address (proxyheader.go).
+	proxyProtocol bool
 }
 
 // perAddressLimit reads the per-address limit a server asks for, 0 (the default)
@@ -134,6 +137,10 @@ func runProxy() {
 		activity:   act,
 		dialBudget: 90 * time.Second,
 		gate:       gateFromEnv(),
+	}
+	if os.Getenv("QUETZAL_PROXY_PROTOCOL") == "1" {
+		p.proxyProtocol = true
+		log.Printf("activator(proxy): passing players' addresses to the game (PROXY protocol v2)")
 	}
 	if n := perAddressLimit(os.Getenv("QUETZAL_MAX_PER_ADDRESS")); n > 0 {
 		p.tcpPerIPLimit, p.udpPerIPLimit = n, n
@@ -219,6 +226,9 @@ func (p *proxy) handleMinecraft(tc *tcpConn, backendAddr string) {
 		return
 	}
 	defer be.Close()
+	if !p.sendProxyHeader(be, client) {
+		return
+	}
 	if _, err := be.Write(h.raw); err != nil {
 		return
 	}
@@ -265,6 +275,9 @@ func (p *proxy) handleTCP(tc *tcpConn, backendAddr string) {
 		}
 	}
 	defer be.Close()
+	if !p.sendProxyHeader(be, client) {
+		return
+	}
 	p.activity.inc()
 	defer p.activity.dec()
 	if len(first) > 0 {

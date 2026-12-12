@@ -1269,4 +1269,12 @@ func TestBuildActivatorCarriesThePerAddressLimit(t *testing.T) {
 	if _, ok := env(mk(false, 64))["QUETZAL_MAX_PER_ADDRESS"]; ok {
 		t.Error("a server that is not in proxy mode got a per-address limit")
 	}
+	pp := mk(true, 0)
+	pp.Hibernation.ProxyProtocol = true
+	if got := env(pp)["QUETZAL_PROXY_PROTOCOL"]; got != "1" {
+		t.Errorf("QUETZAL_PROXY_PROTOCOL = %q, want 1 for a server that asks for it", got)
+	}
+	if _, ok := env(mk(true, 0))["QUETZAL_PROXY_PROTOCOL"]; ok {
+		t.Error("a server that did not ask for it got the PROXY protocol")
+	}
 }

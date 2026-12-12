@@ -2854,6 +2854,23 @@ components:
         idleMinutes: { type: integer }
         wakeOnConnect: { type: boolean }
         proxy: { type: boolean }
+        maxPerAddress:
+          type: integer
+          minimum: 0
+          maximum: 256
+          description: Connections and UDP flows the proxy takes from one source address; 0 is its default, all of them.
+        proxyProtocol:
+          type: boolean
+          description: >
+            With proxy, each TCP connection to the game starts with a PROXY
+            protocol v2 header carrying the player's address -- on a Minecraft
+            server's game port, on every TCP port of other games. Without it
+            the game sees every player as the proxy, so its IP bans and
+            per-address limits (Paper's connection throttle) apply to all of
+            them at once. Only for a game set to expect the header (Paper's
+            proxies.proxy-protocol, Velocity's haproxy-protocol, BungeeCord's
+            proxy_protocol): one that does not refuses every connection.
+            Refused (400) without proxy.
     Status:
       type: object
       properties:

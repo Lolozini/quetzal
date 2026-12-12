@@ -1117,6 +1117,9 @@ func hibernationProblem(h models.Hibernation) string {
 	if h.MaxPerAddress < 0 || h.MaxPerAddress > models.MaxProxyPerAddress {
 		return fmt.Sprintf("hibernation.maxPerAddress must be between 0 (the default) and %d", models.MaxProxyPerAddress)
 	}
+	if h.ProxyProtocol && !h.Proxy {
+		return "hibernation.proxyProtocol passes players' addresses through the transparent proxy: it needs hibernation.proxy"
+	}
 	return ""
 }
 

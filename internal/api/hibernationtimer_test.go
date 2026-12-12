@@ -104,3 +104,39 @@ func TestHibernationPerAddressLimitIsBounded(t *testing.T) {
 		t.Errorf("maxPerAddress above the proxy's capacity answered %d, want 400", got)
 	}
 }
+
+// The PROXY protocol passes players' addresses through the transparent proxy:
+// without it there is nothing to pass them through.
+func TestProxyProtocolNeedsTheProxy(t *testing.T) {
+	ts, c, st := newTestServerStore(t)
+	setupAdmin(t, ts.URL, c)
+	srv := &models.Server{
+		Slug: "pp-a1b2", DisplayName: "pp", Namespace: reconciler.NamespaceFor("pp-a1b2"),
+		DesiredState: models.StateRunning,
+		Ports:        []models.PortSpec{{Name: "game", Port: 25565, Protocol: "TCP", Primary: true}},
+	}
+	if err := st.CreateServer(srv); err != nil {
+		t.Fatal(err)
+	}
+	patch := func(proxy bool) int {
+		t.Helper()
+		body := `{"hibernation":{"enabled":true,"idleMinutes":15,"proxy":` + map[bool]string{true: "true", false: "false"}[proxy] + `,"proxyProtocol":true}}`
+		req, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/servers/"+itoa(srv.ID), strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		r, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		return r.StatusCode
+	}
+	if got := patch(false); got != http.StatusBadRequest {
+		t.Errorf("proxyProtocol without the proxy answered %d, want 400", got)
+	}
+	if got := patch(true); got != http.StatusOK {
+		t.Errorf("proxyProtocol with the proxy answered %d, want 200", got)
+	}
+	if got, _ := st.GetServer(srv.ID); !got.Hibernation.ProxyProtocol {
+		t.Error("proxyProtocol was not stored")
+	}
+}
