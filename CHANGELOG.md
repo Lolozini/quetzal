@@ -7,6 +7,34 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+## [0.21.3] - 2026-12-12
+
+A security release that closes the rest of the review 0.21.2 began: a server's
+email channel could send through the panel's mail server from any sender to any
+address, no quota bounded a volume's size, node ports could stay held until the
+shared pool ran dry, and a second instance on one cluster could reach into the
+first one's namespaces. It also mends a regression of 0.21.2 that let the
+activators reach every pod of the panel's namespace. The Kubernetes client moves
+to 0.37.4, the MySQL driver to 1.11 (its maintainers now support MySQL 8.0 and
+MariaDB 10.11 or later), Vite to 8.4 and Astro to 7.4.14.
+
+**Upgrading from 0.21.2** — five things behave differently:
+
+- `helm upgrade` adds a `-wake-service` Role and RoleBinding, and refuses to run
+  where another release of the chart is installed, or where a panel registered
+  the cluster with the setup manifest. The setup manifest records the panel it
+  was made for, and another panel's manifest then fails on that cluster.
+- Without the servers admin permission, a new server's volume is at most the
+  chart's `maxVolumeSize` (100Gi by default), and a port list holds at most 32
+  port numbers, or no more than the list it replaces. Servers that exist keep
+  their volume and their ports.
+- A server's email channel that names no SMTP server of its own writes only to
+  the server's owner and subusers, from the panel's address: other recipients
+  are left out, and a stored sender is ignored.
+- Only a superadministrator sets the sender of a global channel on the panel's
+  mail server.
+- Channel tests are limited to 20 an hour per account.
+
 ### Security
 
 - **The activators reach the panel's pod alone again.** 0.21.2 narrowed what
@@ -3022,7 +3050,8 @@ game servers, with no per-node agent (Kubernetes itself runs the workloads).
 
 - Licensed under **AGPL-3.0-or-later**.
 
-[Unreleased]: https://github.com/lolozini/quetzal/compare/v0.21.2...HEAD
+[Unreleased]: https://github.com/lolozini/quetzal/compare/v0.21.3...HEAD
+[0.21.3]: https://github.com/lolozini/quetzal/compare/v0.21.2...v0.21.3
 [0.21.2]: https://github.com/lolozini/quetzal/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/lolozini/quetzal/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/lolozini/quetzal/compare/v0.20.0...v0.21.0
