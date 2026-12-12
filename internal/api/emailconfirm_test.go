@@ -178,3 +178,33 @@ func TestAnAdminWrittenAddressIsUnconfirmed(t *testing.T) {
 		t.Error("the dropped address's link still works")
 	}
 }
+
+// F50: asking for an address another account has answered 409, so anyone
+// signed in could tell whether a person or company is a customer of the
+// panel. With mail, the answer is the same whatever the address, and the
+// link refuses it: only whoever holds that mailbox learns it is taken.
+func TestWithMailATakenAddressGetsTheSameAnswer(t *testing.T) {
+	ts, _, st, cap := newResetHarness(t)
+	mailReady(t, st)
+	makeUser(t, st, "alice", "alicepw12", "alice@example.com")
+	makeUser(t, st, "bob", "bobpw1234", "")
+	bob := loginAs(t, ts.URL, "bob", "bobpw1234")
+
+	taken := put(t, bob, ts.URL+"/api/me/email", map[string]string{"email": "Alice@Example.com", "password": "bobpw1234"})
+	if taken.StatusCode != http.StatusOK {
+		t.Fatalf("a taken address = %d, want 200 like a free one", taken.StatusCode)
+	}
+	if u := userFromBody(t, taken); u.PendingEmail != "Alice@Example.com" || u.Email != "" {
+		t.Errorf("a taken address: email %q, pending %q; want it pending, as a free one", u.Email, u.PendingEmail)
+	}
+	msgs := confirmations(cap.waitFor(1))
+	if len(msgs) != 1 {
+		t.Fatalf("%d confirmations sent, want 1", len(msgs))
+	}
+	if r := post(t, bob, ts.URL+"/api/confirm-email", map[string]string{"token": confirmTokenFrom(t, msgs[0].body)}); r.StatusCode != http.StatusConflict {
+		t.Errorf("confirming another account's address = %d, want 409", r.StatusCode)
+	}
+	if got, _ := st.GetUserByUsername("bob"); got.Email != "" {
+		t.Errorf("bob took alice's address: %q", got.Email)
+	}
+}

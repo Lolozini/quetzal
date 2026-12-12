@@ -464,10 +464,20 @@ func (s *Server) handleSetMyEmail(w http.ResponseWriter, r *http.Request) {
 		s.audit(r, 0, "user.email", "cleared")
 		s.noticeToPreviousAddress(r, u, previous, "")
 	default:
-		if !s.emailFree(w, email, u.ID) {
+		// Whether another account has the address is not this account's to
+		// know: answering it told anyone signed in whether a person or company
+		// is a customer of the panel. With mail, the confirmation link goes out
+		// whatever the address: the link checks again, and only whoever holds
+		// that mailbox sees the answer. An administrator who can list the
+		// accounts sees their addresses anyway, and is told at once. Without
+		// mail the address is taken unconfirmed, so it has to be free now, and
+		// saying so cannot be helped: a panel that minds sets up mail, which
+		// password resets need anyway.
+		cfg, base := s.confirmationMail()
+		if (cfg == nil || u.HasAdminPerm(models.AdminPermUsers)) && !s.emailFree(w, email, u.ID) {
 			return
 		}
-		if cfg, base := s.confirmationMail(); cfg != nil {
+		if cfg != nil {
 			if !s.sendEmailConfirmation(w, r, cfg, base, u, email) {
 				return
 			}

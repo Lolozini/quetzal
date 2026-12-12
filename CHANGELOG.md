@@ -21,6 +21,14 @@ releases may include breaking changes).
   role) or changes the password, address or second factor of an account that
   has it: those take a session, so a leaked key cannot leave a superadmin of
   its own behind. Ordinary accounts are managed by key as before.
+- **Asking for an email address no longer tells whether another account has
+  it.** `PUT /api/me/email` answered 409 when another account used the
+  address, so anyone signed in could check whether a person or company is a
+  customer of the panel. With mail set up, the confirmation link now goes out
+  whatever the address, and only the link refuses one already taken, which
+  only whoever holds that mailbox sees. Without mail, an address is taken
+  unconfirmed and must be free when it is set, so the 409 stays: a panel that
+  minds sets up mail, which password resets need anyway.
 
 ## [0.21.4] - 2026-12-12
 
