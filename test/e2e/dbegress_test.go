@@ -59,7 +59,7 @@ func TestE2EServerReachesItsExternalDatabase(t *testing.T) {
 		t.Fatalf("service: %v", err)
 	}
 	host := "fakedb." + ns + ".svc.cluster.local"
-	h := &models.DatabaseHost{Name: "fake", Kind: models.DBHostExternal, Host: host, Port: 3306, AdminUser: "root"}
+	h := &models.DatabaseHost{AddressTrusted: true, Name: "fake", Kind: models.DBHostExternal, Host: host, Port: 3306, AdminUser: "root"}
 	if err := st.CreateDatabaseHost(h, "unused"); err != nil {
 		t.Fatalf("database host: %v", err)
 	}

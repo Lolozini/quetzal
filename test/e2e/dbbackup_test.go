@@ -65,7 +65,7 @@ func TestE2EDatabaseBackupRestoreImport(t *testing.T) {
 	}
 	sql("CREATE TABLE t (v VARCHAR(32)); INSERT INTO t VALUES ('before');")
 
-	host := &models.DatabaseHost{Name: "e2e", Kind: models.DBHostExternal, Host: "mariadb." + ns + ".svc", Port: 3306, AdminUser: "root"}
+	host := &models.DatabaseHost{AddressTrusted: true, Name: "e2e", Kind: models.DBHostExternal, Host: "mariadb." + ns + ".svc", Port: 3306, AdminUser: "root"}
 	if err := st.CreateDatabaseHost(host, "rootpw"); err != nil {
 		t.Fatalf("host: %v", err)
 	}
