@@ -725,9 +725,8 @@ func (p *proxy) udpBackToClient(f *udpFlow) {
 		if err != nil {
 			return
 		}
-		_, _ = f.pc.WriteToUDP(b, f.caddr)
-		p.bedrock.remember(b)
-		putDatagram(b)
+		// The flow's state first: once the client has the answer it may write
+		// again, or a newcomer arrive, and both must find the flow live.
 		now := time.Now()
 		p.udp.mu.Lock()
 		player := false
@@ -747,6 +746,9 @@ func (p *proxy) udpBackToClient(f *udpFlow) {
 			}
 		}
 		p.udp.mu.Unlock()
+		_, _ = f.pc.WriteToUDP(b, f.caddr)
+		p.bedrock.remember(b)
+		putDatagram(b)
 		if player {
 			p.activity.touch()
 		}
