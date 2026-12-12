@@ -3,8 +3,10 @@ package api_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -33,14 +35,21 @@ func TestConsoleClosesOversizedMessage(t *testing.T) {
 	}
 	defer ws.Close()
 	// 64 KiB is enough to exercise framing, without a memory exhaustion payload.
+	// The server closes as soon as it reads the frame's header, with the rest
+	// unread: the kernel may then reset the connection rather than end it, and
+	// the reset can beat both the end of the write and the close frame to the
+	// client (about one run in ten). Either way the message was refused.
 	if err := ws.WriteMessage(websocket.TextMessage, []byte(strings.Repeat("x", 64*1024))); err != nil {
+		if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+			return
+		}
 		t.Fatal(err)
 	}
 	_ = ws.SetReadDeadline(time.Now().Add(2 * time.Second))
 	for {
 		_, _, err := ws.ReadMessage()
 		if err != nil {
-			if !websocket.IsCloseError(err, websocket.CloseMessageTooBig) {
+			if !websocket.IsCloseError(err, websocket.CloseMessageTooBig) && !errors.Is(err, syscall.ECONNRESET) {
 				t.Fatalf("want close 1009, got %v", err)
 			}
 			return
