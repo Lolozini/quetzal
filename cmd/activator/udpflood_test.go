@@ -426,3 +426,35 @@ func TestAHandshakeAnsweredInSeveralDatagramsProvesNoGame(t *testing.T) {
 		t.Fatal("a handshake answered in two datagrams kept a player out")
 	}
 }
+
+// A handshake answered late, past the window, proves no game either: the
+// server's first datagram after a handshake never counts.
+func TestAHandshakeAnsweredLateProvesNoGame(t *testing.T) {
+	be := udpBackendFunc(t, func(be *net.UDPConn, msg []byte, addr *net.UDPAddr) {
+		switch {
+		case classifyUDP(msg) == packetJoin:
+			time.AfterFunc(udpNonGameQuiet+500*time.Millisecond, func() { _, _ = be.WriteToUDP([]byte("late"), addr) })
+		case string(msg) == "join":
+			_, _ = be.WriteToUDP(msg, addr)
+		}
+	})
+	const limit = 4
+	p := floodProxy(limit)
+	front := udpFront(t, p, be)
+	ocr1 := append(append([]byte{raknetOpenRequest1}, raknetMagic...), make([]byte, 32)...)
+	clients := make([]*net.UDPConn, limit)
+	for i := range clients {
+		clients[i] = udpClient(t, front)
+		_, _ = clients[i].Write(ocr1)
+		_, _ = clients[i].Write([]byte("junk"))
+	}
+	for _, c := range clients {
+		_ = c.SetReadDeadline(time.Now().Add(udpNonGameQuiet + 3*time.Second))
+		if _, err := c.Read(make([]byte, 64)); err != nil {
+			t.Fatalf("the late answer did not come back: %v", err)
+		}
+	}
+	if !carried(udpClient(t, front), "join", 2*time.Second) {
+		t.Fatal("handshakes answered late kept a player out")
+	}
+}

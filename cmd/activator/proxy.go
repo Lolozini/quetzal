@@ -327,15 +327,18 @@ type udpFlow struct {
 	// until then it is a query, which neither wakes the server nor keeps it up.
 	player bool
 	// lastKind is the kind of the client's last datagram, lastNonGame when it
-	// last sent a query, a ping or a handshake.
+	// last sent a query, a ping or a handshake, and nonGame whether it has since
+	// the server's last datagram.
 	lastKind    packetKind
 	lastNonGame time.Time
+	nonGame     bool
 	// lastReply is when the server last answered on this flow; lastLive is when
 	// it last sent a player something while the client's last datagram was a
-	// game's (packetOther) and it had sent nothing else for udpNonGameQuiet. An
-	// answer to a query, a ping or a handshake, in one datagram or several --
-	// which a forged source gets as well, even with a game datagram sent behind
-	// it -- comes sooner, and proves no game.
+	// game's (packetOther), it had sent nothing else for udpNonGameQuiet, and
+	// the server had answered since it last did. An answer to a query, a ping or
+	// a handshake -- which a forged source gets as well, even with a game
+	// datagram sent behind it -- is the server's first datagram after it, and
+	// any more of it come within the window: they prove no game.
 	lastReply time.Time
 	lastLive  time.Time
 	elem      *list.Element
@@ -675,6 +678,7 @@ func (p *proxy) serveUDP(pc *net.UDPConn, backendAddr string) {
 		f.lastKind = kind
 		if kind != packetOther {
 			f.lastNonGame = now
+			f.nonGame = true
 		}
 		// A query neither wakes the server nor keeps it up; the first player
 		// packet of a flow wakes it, whether the flow opened with one or with
@@ -730,7 +734,9 @@ func (p *proxy) udpBackToClient(f *udpFlow) {
 		if !f.gone {
 			f.lastSeen, f.lastReply = now, now
 			player = f.player
-			if f.player && f.lastKind == packetOther && now.Sub(f.lastNonGame) > udpNonGameQuiet {
+			game := f.player && f.lastKind == packetOther && !f.nonGame && now.Sub(f.lastNonGame) > udpNonGameQuiet
+			f.nonGame = false
+			if game {
 				f.lastLive = now
 				if f.in == &p.udp.live {
 					p.udp.live.MoveToBack(f.elem)
