@@ -516,6 +516,26 @@ func (r *Reconciler) GCOrphanNamespaces(ctx context.Context, validSlugs map[stri
 	refused := len(orphans) > maxOrphansAtOnce && len(orphans)*4 > managed
 	r.reportOrphans(orphans, managed, refused, grace)
 
+	// A namespace is collected only if this database deleted its server. One
+	// it never knew -- a server made after the backup a restored database came
+	// from -- was collected an hour later, a few at a time, its volume with it.
+	if r.Store != nil {
+		deleted, err := r.Store.ServerTombstones()
+		if err != nil {
+			return err // nothing can be told apart: collect nothing
+		}
+		known := orphans[:0]
+		for _, ns := range orphans {
+			if deleted[ns.Name] {
+				known = append(known, ns)
+				continue
+			}
+			r.warnOnce("orphan-unknown|"+ns.Name+"|"+string(ns.UID),
+				"namespace %q has no server in the database, which never deleted one there: if the database was restored from a backup, its server was made since. It is kept; delete it by hand once you are sure", ns.Name)
+		}
+		orphans = known
+	}
+
 	// A namespace holds a server's volume, and deleting it is not undone. Losing
 	// a few at a time is what a failed deletion by the API looks like; losing a
 	// large part of them at once is what a database that is empty, wrong or

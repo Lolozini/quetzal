@@ -23,6 +23,15 @@ releases may include breaking changes).
 
 ### Security
 
+- **A restored database no longer takes the servers made since with it.**
+  Restored from a backup, the database knows nothing of the servers made
+  after it, and their namespaces looked orphaned: unless they were most of
+  the cluster, they were deleted an hour later, volumes with them. Deleting a
+  server now leaves a tombstone of its namespace, and only a namespace whose
+  server this database deleted is collected; any other is kept, reported in
+  the banner as before, for an administrator to delete by hand. Namespaces
+  left by servers deleted before this release have no tombstone and are kept
+  too.
 - **An administrator's own account changes from their account page only.**
   The admin routes changed an account's password and email address and
   switched off its second factor without asking for a session or the

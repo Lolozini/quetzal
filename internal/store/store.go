@@ -351,7 +351,7 @@ func (s *Store) autoMigrate() error {
 		&models.BackupConfig{}, &models.Backup{},
 		&models.ServerAccess{}, &models.AuditEntry{}, &models.APIKey{},
 		&models.AdminRole{}, &models.Cluster{},
-		&models.NotificationChannel{}, &models.Event{}, &models.Setting{},
+		&models.NotificationChannel{}, &models.Event{}, &models.Setting{}, &models.ServerTombstone{},
 		&models.SSHKey{}, &models.PasswordReset{},
 		&models.DatabaseHost{}, &models.ServerDatabase{},
 		&models.RateCounter{}, &models.ServerInvite{}, &models.FileUpload{},
@@ -975,6 +975,16 @@ func (s *Store) SetServerNetworking(id uint, expose models.Expose, ports []model
 // which an old link must not open. So do its unfinished uploads.
 func (s *Store) DeleteServer(id uint) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		// The namespace this deletion leaves behind, if any, is the panel's to
+		// collect (models.ServerTombstone).
+		var srv models.Server
+		if err := tx.Select("slug", "namespace").First(&srv, id).Error; err == nil && srv.Namespace != "" {
+			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&models.ServerTombstone{
+				Namespace: srv.Namespace, Slug: srv.Slug, RemovedAt: time.Now(),
+			}).Error; err != nil {
+				return err
+			}
+		}
 		if err := tx.Where("server_id = ?", id).Delete(&models.PortAllocation{}).Error; err != nil {
 			return err
 		}
@@ -2224,6 +2234,19 @@ func (s *Store) ServerIdentity(id uint) (name, slug string, err error) {
 		return "", "", err
 	}
 	return row.DisplayName, row.Slug, nil
+}
+
+// ServerTombstones returns the namespaces of the servers the panel deleted.
+func (s *Store) ServerTombstones() (map[string]bool, error) {
+	var names []string
+	if err := s.db.Model(&models.ServerTombstone{}).Pluck("namespace", &names).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(names))
+	for _, n := range names {
+		out[n] = true
+	}
+	return out, nil
 }
 
 // ServerOwner returns the account that owns a server, 0 when there is none

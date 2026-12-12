@@ -462,3 +462,33 @@ func TestGCOrphanNamespacesWithoutMemoKeepsEverything(t *testing.T) {
 		t.Fatal("collected an orphan with no way to count the grace")
 	}
 }
+
+// D08: a database restored from a backup knows nothing of the servers made
+// since, and their namespaces looked orphaned; a few at a time they were
+// collected an hour later, volumes with them. A namespace is collected only if
+// this database deleted its server.
+func TestGCOrphanNamespacesKeepsWhatTheDatabaseNeverDeleted(t *testing.T) {
+	r, cl, valid, now := gcFixture(t, 4, 2)
+	st := reconStore(t)
+	r.Store = st
+	deleted := &models.Server{Slug: "orphan0", Namespace: NamespaceFor("orphan0")}
+	if err := st.CreateServer(deleted); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteServer(deleted.ID); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if err := r.GCOrphanNamespaces(ctx, valid); err != nil {
+			t.Fatal(err)
+		}
+		*now = now.Add(DefaultOrphanGrace + time.Minute)
+	}
+	if nsExists(t, cl, "orphan0") {
+		t.Error("the namespace of a server the database deleted was not collected")
+	}
+	if !nsExists(t, cl, "orphan1") {
+		t.Error("the namespace of a server the database never knew was collected")
+	}
+}

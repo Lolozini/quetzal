@@ -39,3 +39,22 @@ func TestServerOwner(t *testing.T) {
 		t.Errorf("a deleted server's owner = %d, %v; want 0", got, err)
 	}
 }
+
+// Deleting a server records its namespace, which orphan collection then knows
+// the panel let go of.
+func TestDeletingAServerLeavesATombstone(t *testing.T) {
+	s := newTestStore(t)
+	srv := &models.Server{Slug: "gone-a1b2", Namespace: "quetzal-srv-gone-a1b2"}
+	if err := s.CreateServer(srv); err != nil {
+		t.Fatalf("server: %v", err)
+	}
+	if got, err := s.ServerTombstones(); err != nil || got[srv.Namespace] {
+		t.Fatalf("a live server has a tombstone: %v, %v", got, err)
+	}
+	if err := s.DeleteServer(srv.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if got, err := s.ServerTombstones(); err != nil || !got[srv.Namespace] {
+		t.Errorf("a deleted server left no tombstone: %v, %v", got, err)
+	}
+}
