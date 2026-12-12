@@ -1,6 +1,6 @@
 import { useId, FormEvent, useEffect, useState } from "react";
 import { api, DatabaseImport, ServerDatabase, errorMessage } from "../api";
-import { useT } from "../i18n";
+import { useT, formatWhen } from "../i18n";
 
 // Databases lists and provisions a server's databases (a schema + scoped user on
 // a registered host). Credentials are shown on demand. canImport: the user may
@@ -170,7 +170,7 @@ export function Databases({ serverId, canImport = false }: { serverId: number; c
 function ImportStatus({ imp }: { imp: DatabaseImport }) {
   const { t } = useT();
   const cls = imp.phase === "Succeeded" ? "Running" : imp.phase === "Failed" ? "Crashed" : "Starting";
-  const when = new Date(imp.completedAt ?? imp.createdAt).toLocaleString();
+  const when = formatWhen(imp.completedAt ?? imp.createdAt);
   return (
     <div className="kv">
       <span className="k">{t("Last import")}</span>

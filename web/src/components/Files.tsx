@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { api, FileEntry, errorMessage } from "../api";
-import { useT } from "../i18n";
+import { useT, formatWhen } from "../i18n";
 import { forgetUpload, sendInPieces, UploadTarget } from "../upload";
 
 const EDIT_MAX = 1 << 20; // 1 MiB: larger files are download-only
@@ -16,7 +16,7 @@ const ARCHIVE_RE = /\.(zip|tar|tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz)$/i;
 type SortKey = "name" | "size" | "mtime";
 
 export function Files({ id, offline = false, visible = true, onDirtyChange }: { id: number; offline?: boolean; visible?: boolean; onDirtyChange: (dirty: boolean) => void }) {
-  const { t } = useT();
+  const { t, tn } = useT();
   const [path, setPath] = useState(""); // relative to the data root
   const [entries, setEntries] = useState<FileEntry[]>([]);
   const [error, setError] = useState<unknown>(null);
@@ -248,7 +248,7 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
   const sel = [...selected];
 
   function removeSelected() {
-    if (!window.confirm(t("Delete {n} selected items, folders included?", { n: sel.length }))) return;
+    if (!window.confirm(tn("Delete the selected item, and what it holds if it is a folder?", "Delete {n} selected items, folders included?", sel.length))) return;
     const closesEditor = editing && sel.some((n) => {
       const removed = join(path, n);
       return editing.path === removed || editing.path.startsWith(removed + "/");
@@ -260,7 +260,7 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
   }
 
   function moveSelected() {
-    const to = window.prompt(t("Move {n} items to which folder? (path from the root)", { n: sel.length }), path);
+    const to = window.prompt(tn("Move the selected item to which folder? (path from the root)", "Move {n} items to which folder? (path from the root)", sel.length), path);
     if (to === null) return;
     const dest = to.trim().replace(/^\/+|\/+$/g, "");
     if (dest === path) return;
@@ -416,7 +416,7 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
                       </td>
                       <td style={{ whiteSpace: "nowrap" }}>{e.dir ? "" : humanSize(e.size)}</td>
                       <td className="muted hide-narrow" style={{ whiteSpace: "nowrap" }}>
-                        {e.mtime ? new Date(e.mtime * 1000).toLocaleString() : ""}
+                        {e.mtime ? formatWhen(e.mtime * 1000) : ""}
                       </td>
                       <td style={{ width: 1 }}>
                         <button

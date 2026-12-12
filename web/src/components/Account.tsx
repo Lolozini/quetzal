@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useId, useRef, useState } from "react";
 import { api, APIKey, ApiError, SSHKey, User, errorMessage } from "../api";
-import { useT } from "../i18n";
+import { useT, formatWhen } from "../i18n";
 import { QRCode } from "./QRCode";
 
 export function Account({ user, onUserRefresh }: { user: User; onUserRefresh: () => Promise<void> }) {
@@ -524,7 +524,7 @@ function APIKeys() {
                 <tr key={k.id}>
                   <td>{k.name}</td>
                   <td><code>{k.prefix}…</code></td>
-                  <td>{k.lastUsedAt ? new Date(k.lastUsedAt).toLocaleString() : t("never")}</td>
+                  <td>{k.lastUsedAt ? formatWhen(k.lastUsedAt) : t("never")}</td>
                   <td><button className="danger" onClick={() => remove(k)}>{t("Revoke")}</button></td>
                 </tr>
               ))}

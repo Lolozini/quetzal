@@ -1,12 +1,12 @@
 import { useId, FormEvent, useEffect, useState } from "react";
 import { api, Backup, BackupConfig, BackupConfigInput, errorMessage } from "../api";
-import { useT } from "../i18n";
+import { useT, formatWhen } from "../i18n";
 
 // readOnly lists the backups without the means to make, restore or delete one,
 // for a server an administrator has suspended. canDatabases: the user may load
 // a backup's databases back (the databases permission).
 export function Backups({ id, readOnly = false, canDatabases = false }: { id: number; readOnly?: boolean; canDatabases?: boolean }) {
-  const { t } = useT();
+  const { t, tn } = useT();
   const [cfg, setCfg] = useState<BackupConfig | null>(null);
   const [list, setList] = useState<Backup[]>([]);
   const [error, setError] = useState("");
@@ -127,7 +127,7 @@ export function Backups({ id, readOnly = false, canDatabases = false }: { id: nu
                     {(b.databases?.length ?? 0) > 0 && (
                       <div className="muted" style={{ fontSize: 11, marginTop: 2 }} title={b.databases!.join(", ")}>
                         {b.direction === "backup"
-                          ? t("+ {n} database(s)", { n: b.databases!.length })
+                          ? tn("+ {n} database", "+ {n} databases", b.databases!.length)
                           : t("+ databases loaded back: {names}", { names: b.databases!.join(", ") })}
                       </div>
                     )}
@@ -151,7 +151,7 @@ export function Backups({ id, readOnly = false, canDatabases = false }: { id: nu
                     )}
                   </td>
                   <td>{b.sizeBytes ? fmtBytes(b.sizeBytes) : "—"}</td>
-                  <td>{new Date(b.createdAt).toLocaleString()}</td>
+                  <td>{formatWhen(b.createdAt)}</td>
                   <td style={{ whiteSpace: "nowrap" }}>
                     {!readOnly && (
                       <>

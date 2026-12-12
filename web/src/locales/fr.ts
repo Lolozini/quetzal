@@ -278,7 +278,8 @@ export const fr: Record<string, string> = {
   "This template has no install step. Pick another template to switch to.": "Ce modèle n'a pas d'étape d'installation. Choisissez un autre modèle vers lequel basculer.",
   "leave blank to keep the current value, if any": "laisser vide pour garder la valeur actuelle, s'il y en a une",
   "required by the new template": "requis par le nouveau modèle",
-  "failing — {n} missed in a row": "en échec — {n} manqué(s) d'affilée",
+  "failing — {n} event missed": "en échec — {n} événement manqué",
+  "failing — {n} events missed in a row": "en échec — {n} événements manqués d'affilée",
   "last failure: {time}": "dernier échec : {time}",
   "last delivered {time}": "dernière livraison {time}",
   "None (cleartext)": "Aucun (en clair)",
@@ -535,7 +536,8 @@ export const fr: Record<string, string> = {
   "Reply-To (optional)": "Adresse de réponse (facultatif)",
   "Where an answer goes. Mail from an address that answers nothing is read as less legitimate, by people and by spam filters.":
     "Où arrive une réponse. Un courrier venant d'une adresse qui ne répond à rien est jugé moins légitime, par les humains comme par les filtres anti-spam.",
-  "+ {n} database(s)": "+ {n} base(s) de données",
+  "+ {n} database": "+ {n} base de données",
+  "+ {n} databases": "+ {n} bases de données",
   "+ databases loaded back: {names}": "+ bases rechargées : {names}",
   "Paths listed in .quetzalignore, at the root of the server's files, are left out of its backups (one pattern per line, as in a .gitignore). A restore leaves them as they are.":
     "Les chemins listés dans .quetzalignore, à la racine des fichiers du serveur, ne sont pas sauvegardés (un motif par ligne, comme dans un .gitignore). Une restauration les laisse tels quels.",
@@ -634,6 +636,8 @@ export const fr: Record<string, string> = {
   "Deleted:": "Supprimés :",
   "Nothing matches, so nothing is kept for:": "Rien ne correspond, donc rien n'est gardé pour :",
   "Delete them all": "Tout supprimer",
+  "Delete all of this server's files except the path kept, then re-run the install script? What is deleted cannot be recovered without a backup.":
+    "Supprimer tous les fichiers de ce serveur sauf le chemin gardé, puis relancer le script d'installation ? Ce qui est supprimé ne se récupère qu'avec une sauvegarde.",
   "Delete all of this server's files except the {n} paths kept, then re-run the install script? What is deleted cannot be recovered without a backup.":
     "Supprimer tous les fichiers de ce serveur sauf les {n} chemins gardés, puis relancer le script d'installation ? Ce qui est supprimé ne se récupère qu'avec une sauvegarde.",
   "Clean reinstall triggered — on the next start everything but the kept paths is deleted, then the install script runs.":
@@ -831,12 +835,14 @@ export const fr: Record<string, string> = {
   "Clear selection": "Tout désélectionner",
   Copy: "Copier",
   "Delete {n} selected items, folders included?": "Supprimer les {n} éléments sélectionnés, dossiers compris ?",
+  "Delete the selected item, and what it holds if it is a folder?": "Supprimer l'élément sélectionné, et son contenu s'il s'agit d'un dossier ?",
   Extract: "Extraire",
   'Extract "{file}" here? Existing files with the same names are overwritten.':
     "Extraire « {file} » ici ? Les fichiers existants de même nom seront écrasés.",
   Modified: "Modifié",
   "Move to…": "Déplacer vers…",
   "Move {n} items to which folder? (path from the root)": "Déplacer {n} éléments vers quel dossier ? (chemin depuis la racine)",
+  "Move the selected item to which folder? (path from the root)": "Déplacer l'élément sélectionné vers quel dossier ? (chemin depuis la racine)",
   "Select all": "Tout sélectionner",
   "{n} selected": "{n} sélectionné(s)",
   "Backups are not set up on this panel yet; an administrator has to configure a backup target first.":

@@ -1,6 +1,6 @@
 import { useId, FormEvent, useEffect, useState } from "react";
 import { ALL_PERMISSIONS, api, InviteInfo, User, errorMessage } from "../api";
-import { useT } from "../i18n";
+import { useT, formatWhen } from "../i18n";
 import { Auth } from "./Auth";
 import { Lockup } from "./Brand";
 import { permissionHelp } from "./Access";
@@ -112,7 +112,7 @@ export function Invite({
               ))}
             </ul>
             <p className="muted">
-              {t("The link is good until {date}.", { date: new Date(info.expiresAt).toLocaleString() })}
+              {t("The link is good until {date}.", { date: formatWhen(info.expiresAt) })}
             </p>
 
             {user ? (

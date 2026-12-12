@@ -280,7 +280,7 @@ type FilesMode = "keep" | "clean" | "wipe";
 // an administrator may switch (canSwitch), which is also who the API lets.
 function Reinstall({ server, current, onSaved, canSwitch }: { server: Server; current: Template; onSaved: (s: Server) => void; canSwitch: boolean }) {
   const fieldId = useId();
-  const { t } = useT();
+  const { t, tn } = useT();
   const [templates, setTemplates] = useState<Template[]>([]);
   const [slug, setSlug] = useState(current.slug);
   const [image, setImage] = useState(server.image);
@@ -350,7 +350,7 @@ function Reinstall({ server, current, onSaved, canSwitch }: { server: Server; cu
   async function run() {
     const files =
       mode === "clean"
-        ? t("Delete all of this server's files except the {n} paths kept, then re-run the install script? What is deleted cannot be recovered without a backup.", { n: keep.length })
+        ? tn("Delete all of this server's files except the path kept, then re-run the install script? What is deleted cannot be recovered without a backup.", "Delete all of this server's files except the {n} paths kept, then re-run the install script? What is deleted cannot be recovered without a backup.", keep.length)
         : mode === "wipe"
           ? t("Reinstall AND WIPE all data? This permanently deletes the server's files, then re-runs the install script.")
           : t("Reinstall this server? It re-runs the install script and restarts the server (data is kept).");

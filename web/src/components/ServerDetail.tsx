@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, Cluster, endpointLines, PROXY_MAX_PER_ADDRESS, EventEntry, ExposeType, hasAdminPerm, InstallLog, OFFLINE_PHASES, PowerAction, Server, ServerStats, User, wakesOnMinecraftLogin, errorMessage } from "../api";
-import { useT } from "../i18n";
+import { useT, formatWhen } from "../i18n";
 import { Access } from "./Access";
 import { Backups } from "./Backups";
 import { Collapsible } from "./Collapsible";
@@ -1011,7 +1011,7 @@ function ServerActivity({ id, slug }: { id: number; slug: string }) {
             <tbody>
               {shown.map((e) => (
                 <tr key={e.id}>
-                  <td>{new Date(e.createdAt).toLocaleString()}</td>
+                  <td>{formatWhen(e.createdAt)}</td>
                   <td>{e.username || t("system")}</td>
                   <td><code>{e.type}</code></td>
                   <td>{strip(e.message)}</td>

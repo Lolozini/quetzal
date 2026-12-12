@@ -16,6 +16,10 @@ releases may include breaking changes).
 - Screen readers find their way in the panel: it has a header, a navigation
   and a main region, each page a level-one heading and a title of its own in
   the browser's tab, and an error that an action brings up is announced.
+- Dates read in the panel's language, not the browser's (a French panel
+  showed English dates to a browser set to English), and counted phrases
+  take the singular for one item ("Delete the selected item?", not "Delete 1
+  selected items?"), by the language's own rules.
 
 ### Security
 

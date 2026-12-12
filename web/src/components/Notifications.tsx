@@ -1,6 +1,6 @@
 import { useId, FormEvent, useEffect, useState } from "react";
 import { api, ChannelType, EVENT_TYPES, NotificationChannel, errorMessage } from "../api";
-import { useT } from "../i18n";
+import { useT, formatWhen } from "../i18n";
 import { tlsHint } from "../smtp";
 
 type FieldDef = {
@@ -296,12 +296,12 @@ export function Notifications({ serverId }: { serverId: number }) {
 // failing one used to look exactly like a healthy one here; the only trace was
 // a line in the apiserver's log.
 function DeliveryHealth({ c }: { c: NotificationChannel }) {
-  const { t } = useT();
-  const when = (iso?: string) => (iso ? new Date(iso).toLocaleString() : "");
+  const { t, tn } = useT();
+  const when = (iso?: string) => (iso ? formatWhen(iso) : "");
   if (c.failureStreak > 0) {
     return (
       <div>
-        <span className="badge Error">{t("failing — {n} missed in a row", { n: String(c.failureStreak) })}</span>
+        <span className="badge Error">{tn("failing — {n} event missed", "failing — {n} events missed in a row", c.failureStreak ?? 0)}</span>
         {c.lastError && <div className="muted">{c.lastError}</div>}
         {c.lastErrorAt && <div className="muted">{t("last failure: {time}", { time: when(c.lastErrorAt) })}</div>}
       </div>

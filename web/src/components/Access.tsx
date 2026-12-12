@@ -1,6 +1,6 @@
 import { useId, FormEvent, useEffect, useState } from "react";
 import { ALL_PERMISSIONS, api, ServerAccess, ServerInvite, errorMessage } from "../api";
-import { useT } from "../i18n";
+import { useT, formatWhen } from "../i18n";
 
 // What each permission allows. The names alone left it to guess that "view"
 // also lists the server's backups and schedules, while its files, console and
@@ -126,7 +126,7 @@ export function Access({ id }: { id: number }) {
                   <tr key={inv.id}>
                     <td>{inv.email}</td>
                     <td>{inv.permissions.join(", ")}</td>
-                    <td>{new Date(inv.expiresAt).toLocaleDateString()}</td>
+                    <td>{formatWhen(inv.expiresAt, "date")}</td>
                     <td><button className="danger" onClick={() => withdraw(inv)}>{t("Withdraw")}</button></td>
                   </tr>
                 ))}

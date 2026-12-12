@@ -1,6 +1,6 @@
 import { useId, FormEvent, useEffect, useState } from "react";
 import { api, browserTimeZone, Schedule, ScheduleAction, ScheduleInput, ScheduleTask, errorMessage } from "../api";
-import { useT } from "../i18n";
+import { useT, formatWhen } from "../i18n";
 
 // chainOf normalizes a schedule into its task list (legacy single-action
 // schedules carry action/payload instead of tasks).
@@ -252,5 +252,5 @@ function TaskChain({ tasks, labels }: { tasks: ScheduleTask[]; labels: Record<Sc
 function fmt(iso?: string): string {
   if (!iso) return "—";
   const d = new Date(iso);
-  return isNaN(d.getTime()) ? "—" : d.toLocaleString();
+  return formatWhen(d);
 }

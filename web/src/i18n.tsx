@@ -20,6 +20,18 @@ export const LANGS: { code: Lang; label: string }[] = [
 
 const STORAGE_KEY = "quetzal.lang";
 
+// currentLang is the active language outside React, set as soon as it changes,
+// for formatWhen.
+let currentLang: Lang = "en";
+
+// formatWhen formats a moment in the active language, not the browser's; a
+// value that is no date reads as a dash.
+export function formatWhen(when: string | number | Date, kind: "datetime" | "date" = "datetime"): string {
+  const d = when instanceof Date ? when : new Date(when);
+  if (isNaN(d.getTime())) return "—";
+  return kind === "date" ? d.toLocaleDateString(currentLang) : d.toLocaleString(currentLang);
+}
+
 function detect(): Lang {
   const saved = localStorage.getItem(STORAGE_KEY);
   if (saved === "en" || saved === "fr") return saved;
@@ -28,19 +40,30 @@ function detect(): Lang {
 
 export type TFunc = (key: string, vars?: Record<string, string | number>) => string;
 
+// TNFunc picks the singular or the plural key for n by the active language's
+// rules (in French, 0 and 1 take the singular), then translates it with n set.
+export type TNFunc = (one: string, other: string, n: number, vars?: Record<string, string | number>) => string;
+
+// DTFunc formats a moment in the active language, not the browser's: a French
+// panel showed English dates to a browser set to English.
+export type DTFunc = (when: string | number | Date, kind?: "datetime" | "date") => string;
+
 interface Ctx {
   lang: Lang;
   setLang: (l: Lang) => void;
   t: TFunc;
+  tn: TNFunc;
+  dt: DTFunc;
 }
 
 const LocaleContext = createContext<Ctx | null>(null);
 
 export function LocaleProvider({ children }: { children: ReactNode }) {
-  const [lang, setLangState] = useState<Lang>(detect);
+  const [lang, setLangState] = useState<Lang>(() => (currentLang = detect()));
 
   const setLang = useCallback((l: Lang) => {
     localStorage.setItem(STORAGE_KEY, l);
+    currentLang = l;
     setLangState(l);
   }, []);
 
@@ -65,7 +88,15 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
     [lang],
   );
 
-  return <LocaleContext.Provider value={{ lang, setLang, t }}>{children}</LocaleContext.Provider>;
+  const tn = useCallback<TNFunc>(
+    (one, other, n, vars) => t(new Intl.PluralRules(lang).select(n) === "one" ? one : other, { ...vars, n }),
+    [lang, t],
+  );
+
+  // lang is a dependency so that a component using dt renders again with it.
+  const dt = useCallback<DTFunc>((when, kind = "datetime") => formatWhen(when, kind), [lang]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return <LocaleContext.Provider value={{ lang, setLang, t, tn, dt }}>{children}</LocaleContext.Provider>;
 }
 
 export function useT(): Ctx {
