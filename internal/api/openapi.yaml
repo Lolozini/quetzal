@@ -3011,6 +3011,17 @@ components:
         adminUser: { type: string }
         adminPassword: { type: string, format: password }
         maxDatabases: { type: integer, description: "0 = unlimited" }
+        addressTrusted:
+          type: boolean
+          readOnly: true
+          description: >
+            Set when a superadmin last saved an external host's addresses (host,
+            port, connectHost, connectPort): only then do servers given a
+            database on it reach it at a private address or a Service of the
+            cluster. An administrator with only the database-hosts permission
+            who changes one of them clears it. A Service in kube-system,
+            kube-public, kube-node-lease, the panel's namespace or a server's
+            namespace is never reached.
         tlsMode:
           type: string
           enum: [verify, skip-verify, disabled]

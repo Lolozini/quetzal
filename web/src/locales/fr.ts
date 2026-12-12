@@ -349,6 +349,9 @@ export const fr: Record<string, string> = {
   reachable: "joignable",
   unreachable: "injoignable",
   "not checked yet": "pas encore vérifié",
+  "address not approved": "adresse non approuvée",
+  "Servers reach this host at a private or in-cluster address only once a superadmin saves it.":
+    "Les serveurs n'atteignent cet hôte à une adresse privée ou interne au cluster qu'une fois qu'un superadmin l'a enregistré.",
   Test: "Tester",
   Hide: "Masquer",
   Remove: "Supprimer",

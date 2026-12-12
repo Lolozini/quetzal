@@ -29,6 +29,16 @@ releases may include breaking changes).
   only whoever holds that mailbox sees. Without mail, an address is taken
   unconfirmed and must be free when it is set, so the 409 stays: a panel that
   minds sets up mail, which password resets need anyway.
+- **A database host's address no longer opens the servers' network to any
+  namespace or private address.** An administrator holding only the
+  database-hosts permission chose the address servers are given a way to, on
+  a port of their choosing: `x.kube-system.svc`, the panel's namespace, a node
+  address. Servers now reach an external host at a private or in-cluster
+  address only when a superadmin last saved its addresses
+  (`addressTrusted`; the admin page says when that is not the case), and
+  never a Service in kube-system, kube-public, kube-node-lease, the panel's
+  namespace or another server's, nor EC2's IPv6 metadata address. Hosts that
+  existed before the upgrade are trusted, so no server loses its database.
 
 ## [0.21.4] - 2026-12-12
 

@@ -1,0 +1,85 @@
+package api_test
+
+import (
+	"context"
+	"net/http"
+	"testing"
+
+	"github.com/lolozini/quetzal/internal/models"
+)
+
+// F43: an administrator holding only the database-hosts permission set a
+// host's address, and with it the servers' egress to any namespace or private
+// address. A host's addresses are trusted when a superadmin sets them, and no
+// longer once anyone else changes them.
+func TestOnlyASuperadminsDatabaseHostAddressesAreTrusted(t *testing.T) {
+	ts, admin, st, apiSrv, _ := newTestServerFull(t)
+	apiSrv.CheckDatabaseHost = func(context.Context, *models.DatabaseHost) {} // no connection leaves the test
+	post(t, admin, ts.URL+"/api/setup", map[string]string{"username": "admin", "password": "supersecret"}).Body.Close()
+	roleID := createRole(t, admin, ts.URL, "dba", []string{models.AdminPermDatabaseHosts})
+	createUser(t, admin, ts.URL, map[string]any{"username": "dana", "password": "danapass1"})
+	dana, _ := st.GetUserByUsername("dana")
+	if r := setUserRole(t, admin, ts.URL, dana.ID, &roleID); r.StatusCode != http.StatusOK {
+		t.Fatalf("assign role = %d", r.StatusCode)
+	}
+	danaC := loginAs(t, ts.URL, "dana", "danapass1")
+
+	create := func(c *http.Client, name string) *models.DatabaseHost {
+		t.Helper()
+		r := post(t, c, ts.URL+"/api/database-hosts", map[string]any{
+			"name": name, "kind": "external", "host": "192.168.1.50", "port": 3306, "adminUser": "root", "adminPassword": "pw",
+		})
+		r.Body.Close()
+		if r.StatusCode != http.StatusCreated {
+			t.Fatalf("create %s = %d", name, r.StatusCode)
+		}
+		hosts, err := st.ListDatabaseHosts()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range hosts {
+			if hosts[i].Name == name {
+				return &hosts[i]
+			}
+		}
+		t.Fatalf("host %s not stored", name)
+		return nil
+	}
+	trusted := func(id uint) bool {
+		t.Helper()
+		h, err := st.GetDatabaseHost(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.AddressTrusted
+	}
+	patch := func(c *http.Client, id uint, body map[string]any) {
+		t.Helper()
+		r := doPatch(t, c, ts.URL+"/api/database-hosts/"+itoa(id), body)
+		r.Body.Close()
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("PATCH %v = %d", body, r.StatusCode)
+		}
+	}
+
+	theirs := create(danaC, "theirs")
+	if trusted(theirs.ID) {
+		t.Error("a database-hosts administrator's address was trusted")
+	}
+	ours := create(admin, "ours")
+	if !trusted(ours.ID) {
+		t.Fatal("a superadmin's address was not trusted")
+	}
+	patch(danaC, ours.ID, map[string]any{"name": "renamed", "connectHost": "", "connectPort": 0})
+	if !trusted(ours.ID) {
+		t.Error("renaming a host took away the trust in its addresses")
+	}
+	patch(danaC, ours.ID, map[string]any{"name": "renamed", "connectHost": "x.monitoring.svc", "connectPort": 9090})
+	if trusted(ours.ID) {
+		t.Error("an address a database-hosts administrator changed stayed trusted")
+	}
+	patch(admin, ours.ID, map[string]any{"name": "renamed", "connectHost": "db.lan", "connectPort": 3306})
+	if !trusted(ours.ID) {
+		t.Error("a superadmin saving the host did not trust its addresses")
+	}
+}

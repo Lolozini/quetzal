@@ -100,6 +100,10 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 	if kind == models.DBHostExternal {
 		h.Host = strings.TrimSpace(req.Host)
 		h.Port = req.Port
+		// Servers reach a private or in-cluster address only when a superadmin
+		// set it: the database-hosts permission alone would open their egress
+		// to any namespace or private address (models.DatabaseHost).
+		h.AddressTrusted = userFrom(r.Context()).IsAdmin
 		h.AdminUser = strings.TrimSpace(req.AdminUser)
 		if h.Host == "" || h.Port == 0 || h.AdminUser == "" || adminPassword == "" {
 			writeError(w, http.StatusBadRequest, "host, port, adminUser and adminPassword are required for an external host")
@@ -217,6 +221,7 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 	if n := strings.TrimSpace(req.Name); n != "" {
 		h.Name = n
 	}
+	oldConnectHost, oldConnectPort := h.ConnectHost, h.ConnectPort
 	h.ConnectHost = strings.TrimSpace(req.ConnectHost)
 	h.ConnectPort = req.ConnectPort
 	h.MaxDatabases = req.MaxDatabases
@@ -255,6 +260,13 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 		if (tlsStrength(h.TLSMode) < tlsStrength(oldTLSMode) || h.TLSCA != oldTLSCA) && req.AdminPassword == nil {
 			writeError(w, http.StatusBadRequest, "adminPassword is required when tlsMode is weakened or tlsCA changes")
 			return
+		}
+		// A superadmin saving the host trusts its addresses; anyone else
+		// changing one of them takes the trust away (models.DatabaseHost).
+		if userFrom(r.Context()).IsAdmin {
+			h.AddressTrusted = true
+		} else if h.Host != oldHost || h.Port != oldPort || h.ConnectHost != oldConnectHost || h.ConnectPort != oldConnectPort {
+			h.AddressTrusted = false
 		}
 	} else {
 		if size := strings.TrimSpace(req.StorageSize); size != "" {

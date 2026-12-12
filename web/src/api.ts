@@ -180,6 +180,9 @@ export interface DatabaseHost {
   statusMessage?: string;
   lastCheckedAt?: string;
   databases?: number;
+  // Set when a superadmin last saved the host's addresses: only then do
+  // servers reach it at a private or in-cluster address.
+  addressTrusted?: boolean;
 }
 
 export interface ServerDatabase {

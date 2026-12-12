@@ -1165,3 +1165,32 @@ func TestAccountsFromBeforeTheStorageQuotaKeepAnUnboundedOne(t *testing.T) {
 		t.Errorf("an account given no storage after the migration has %d MB, want 0", got.MaxStorageMB)
 	}
 }
+
+// Database hosts from before AddressTrusted existed were reached: the upgrade
+// trusts them once, and a host made later is as its creator's standing says.
+func TestDatabaseHostsFromBeforeTheTrustKeepTheirWay(t *testing.T) {
+	s := newTestStore(t)
+	old := &models.DatabaseHost{Name: "lan", Kind: models.DBHostExternal, Host: "192.168.1.50", Port: 3306, AdminUser: "root"}
+	if err := s.CreateDatabaseHost(old, "pw"); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := s.db.Where("key = ?", settingDBHostTrust).Delete(&models.Setting{}).Error; err != nil {
+		t.Fatalf("unmark: %v", err)
+	}
+	if err := s.Migrate(); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if got, _ := s.GetDatabaseHost(old.ID); !got.AddressTrusted {
+		t.Error("a host from before the trust lost its way to its servers")
+	}
+	later := &models.DatabaseHost{Name: "later", Kind: models.DBHostExternal, Host: "10.0.0.9", Port: 3306, AdminUser: "root"}
+	if err := s.CreateDatabaseHost(later, "pw"); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := s.Migrate(); err != nil {
+		t.Fatalf("migrate again: %v", err)
+	}
+	if got, _ := s.GetDatabaseHost(later.ID); got.AddressTrusted {
+		t.Error("a host made after the migration was trusted by it")
+	}
+}

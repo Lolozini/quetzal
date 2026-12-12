@@ -226,6 +226,9 @@ func (s *Store) Migrate() error {
 	if err := s.migrateStorageQuota(); err != nil {
 		return err
 	}
+	if err := s.migrateDBHostTrust(); err != nil {
+		return err
+	}
 	if err := s.migratePublicSecrets(); err != nil {
 		return err
 	}
@@ -283,6 +286,36 @@ func (s *Store) migrateUnlimitedQuotas() error {
 // settingStorageQuota marks that the accounts there were before the storage
 // quota came were given an unbounded one, after migrateStorageQuota has run.
 const settingStorageQuota = "storage_quota"
+
+// settingDBHostTrust marks that the database hosts created before
+// AddressTrusted existed were trusted once, as they were reached until then.
+const settingDBHostTrust = "db_host_address_trust"
+
+// migrateDBHostTrust trusts, once, the addresses of the database hosts that
+// existed before an administrator's standing decided it: they were reached,
+// and an upgrade must not cut a server off from its database.
+func (s *Store) migrateDBHostTrust() error {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var n int64
+		if err := tx.Model(&models.Setting{}).Where("key = ?", settingDBHostTrust).Count(&n).Error; err != nil {
+			return err
+		}
+		if n > 0 {
+			return errMigrated
+		}
+		if err := tx.Create(&models.Setting{Key: settingDBHostTrust, Value: "existing-trusted"}).Error; err != nil {
+			if errors.Is(err, gorm.ErrDuplicatedKey) {
+				return errMigrated
+			}
+			return err
+		}
+		return tx.Model(&models.DatabaseHost{}).Where("1 = 1").Update("address_trusted", true).Error
+	})
+	if errors.Is(err, errMigrated) {
+		return nil
+	}
+	return err
+}
 
 // migrateStorageQuota gives every account that existed before the storage
 // quota an unbounded one, as a new account gets, so none loses the volumes it

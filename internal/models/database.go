@@ -69,6 +69,14 @@ type DatabaseHost struct {
 	// MaxDatabases caps how many databases may live on this host (0 = unlimited).
 	MaxDatabases int `json:"maxDatabases"`
 
+	// AddressTrusted is set when a superadmin last set the host's addresses
+	// (Host, Port, ConnectHost, ConnectPort): only then do servers given a
+	// database on it reach it at a private address or a Service of the cluster.
+	// An administrator holding only the database-hosts permission otherwise
+	// opened the servers' egress, deny-by-default, to any namespace or private
+	// address on a port of their choosing. Read-only in the API.
+	AddressTrusted bool `json:"addressTrusted"`
+
 	// Managed-host fields (Kind == managed): the controller reconciles a MariaDB
 	// workload from these. ClusterID selects the target cluster.
 	ClusterID   uint   `json:"clusterId,omitempty"`

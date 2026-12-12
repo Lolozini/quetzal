@@ -44,25 +44,25 @@ func TestExternalDatabaseHostIsReachedOnItsPort(t *testing.T) {
 		host models.DatabaseHost
 		want []EgressPeer
 	}{
-		{"a Service of the cluster", models.DatabaseHost{Host: "mariadb.infra.svc.cluster.local", Port: 3306},
+		{"a Service of the cluster", models.DatabaseHost{AddressTrusted: true, Host: "mariadb.infra.svc.cluster.local", Port: 3306},
 			[]EgressPeer{{Namespace: "infra", Port: 3306}}},
-		{"a Service, short", models.DatabaseHost{Host: "pg.data.svc", Port: 5432},
+		{"a Service, short", models.DatabaseHost{AddressTrusted: true, Host: "pg.data.svc", Port: 5432},
 			[]EgressPeer{{Namespace: "data", Port: 5432}}},
-		{"a name on the LAN", models.DatabaseHost{Host: "db.lan", Port: 5432},
+		{"a name on the LAN", models.DatabaseHost{AddressTrusted: true, Host: "db.lan", Port: 5432},
 			[]EgressPeer{{CIDR: "192.168.1.50/32", Port: 5432}}},
-		{"a private address", models.DatabaseHost{Host: "10.1.2.3", Port: 3306},
+		{"a private address", models.DatabaseHost{AddressTrusted: true, Host: "10.1.2.3", Port: 3306},
 			[]EgressPeer{{CIDR: "10.1.2.3/32", Port: 3306}}},
-		{"the address servers are given", models.DatabaseHost{Host: "db.example.com", Port: 3306, ConnectHost: "db.lan", ConnectPort: 3307},
+		{"the address servers are given", models.DatabaseHost{AddressTrusted: true, Host: "db.example.com", Port: 3306, ConnectHost: "db.lan", ConnectPort: 3307},
 			[]EgressPeer{{CIDR: "192.168.1.50/32", Port: 3307}}},
-		{"both families", models.DatabaseHost{Host: "dual.lan", Port: 3306},
+		{"both families", models.DatabaseHost{AddressTrusted: true, Host: "dual.lan", Port: 3306},
 			[]EgressPeer{{CIDR: "10.0.0.7/32", Port: 3306}, {CIDR: "fd00::7/128", Port: 3306}}},
-		{"a public name: the internet rule covers it", models.DatabaseHost{Host: "db.example.com", Port: 3306}, nil},
-		{"only what is not public", models.DatabaseHost{Host: "mixed.example", Port: 3306},
+		{"a public name: the internet rule covers it", models.DatabaseHost{AddressTrusted: true, Host: "db.example.com", Port: 3306}, nil},
+		{"only what is not public", models.DatabaseHost{AddressTrusted: true, Host: "mixed.example", Port: 3306},
 			[]EgressPeer{{CIDR: "172.20.0.4/32", Port: 3306}}},
-		{"the cloud metadata endpoint", models.DatabaseHost{Host: "169.254.169.254", Port: 80}, nil},
-		{"a name for it", models.DatabaseHost{Host: "metadata.lan", Port: 80}, nil},
-		{"loopback", models.DatabaseHost{Host: "127.0.0.1", Port: 3306}, nil},
-		{"a name that does not resolve", models.DatabaseHost{Host: "nowhere.lan", Port: 3306}, nil},
+		{"the cloud metadata endpoint", models.DatabaseHost{AddressTrusted: true, Host: "169.254.169.254", Port: 80}, nil},
+		{"a name for it", models.DatabaseHost{AddressTrusted: true, Host: "metadata.lan", Port: 80}, nil},
+		{"loopback", models.DatabaseHost{AddressTrusted: true, Host: "127.0.0.1", Port: 3306}, nil},
+		{"a name that does not resolve", models.DatabaseHost{AddressTrusted: true, Host: "nowhere.lan", Port: 3306}, nil},
 	} {
 		got := r.dbHostPeers(&c.host)
 		if len(got) != len(c.want) {
@@ -121,7 +121,7 @@ func TestServerReachesItsExternalDatabase(t *testing.T) {
 	if err := st.CreateServer(srv); err != nil {
 		t.Fatal(err)
 	}
-	h := &models.DatabaseHost{Name: "lan", Kind: models.DBHostExternal, Host: "db.lan", Port: 3306, AdminUser: "root"}
+	h := &models.DatabaseHost{AddressTrusted: true, Name: "lan", Kind: models.DBHostExternal, Host: "db.lan", Port: 3306, AdminUser: "root"}
 	if err := st.CreateDatabaseHost(h, "secret"); err != nil {
 		t.Fatal(err)
 	}
@@ -142,5 +142,39 @@ func TestServerReachesItsExternalDatabase(t *testing.T) {
 	}
 	if lookups != 1 {
 		t.Errorf("%d lookups for one name in a minute, want 1", lookups)
+	}
+}
+
+// F43: a host's address opened the servers' egress to any namespace or
+// private address, whoever set it. Only a superadmin's addresses are reached
+// in private or in the cluster, a managed database's namespace always is, and
+// the cluster's own namespaces, the control plane's and other servers' never.
+func TestDatabaseHostAddressesOpenOnlyWhatTheyMay(t *testing.T) {
+	r := &Reconciler{ControlPlaneNamespace: "quetzal"}
+	r.Resolve = fakeDNS(map[string][]string{"db.lan": {"192.168.1.50"}, "db.example.com": {"203.0.113.5"}})
+	for _, c := range []struct {
+		name string
+		host models.DatabaseHost
+		want []EgressPeer
+	}{
+		{"an untrusted private address", models.DatabaseHost{Host: "10.1.2.3", Port: 3306}, nil},
+		{"an untrusted name on the LAN", models.DatabaseHost{Host: "db.lan", Port: 3306}, nil},
+		{"an untrusted Service", models.DatabaseHost{Host: "mariadb.infra.svc", Port: 3306}, nil},
+		{"an untrusted address servers are given", models.DatabaseHost{Host: "db.example.com", Port: 3306, ConnectHost: "x.monitoring.svc", ConnectPort: 9090}, nil},
+		{"an untrusted public address", models.DatabaseHost{Host: "db.example.com", Port: 3306}, nil},
+		{"a managed database's namespace", models.DatabaseHost{Host: "db.quetzal-db-main.svc", Port: 3306},
+			[]EgressPeer{{Namespace: "quetzal-db-main", Port: 3306}}},
+		{"a trusted Service", models.DatabaseHost{AddressTrusted: true, Host: "mariadb.infra.svc", Port: 3306},
+			[]EgressPeer{{Namespace: "infra", Port: 3306}}},
+		{"kube-system", models.DatabaseHost{AddressTrusted: true, Host: "x.kube-system.svc", Port: 10255}, nil},
+		{"kube-public", models.DatabaseHost{AddressTrusted: true, Host: "x.kube-public.svc.cluster.local", Port: 80}, nil},
+		{"the control plane's namespace", models.DatabaseHost{AddressTrusted: true, Host: "quetzal.quetzal.svc", Port: 8080}, nil},
+		{"another server's namespace", models.DatabaseHost{AddressTrusted: true, Host: "server.quetzal-srv-other-ab12.svc", Port: 25565}, nil},
+		{"EC2's IPv6 metadata", models.DatabaseHost{AddressTrusted: true, Host: "fd00:ec2::254", Port: 80}, nil},
+	} {
+		h := c.host
+		if got := r.dbHostPeers(&h); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
 	}
 }

@@ -108,6 +108,9 @@ export function DatabaseHosts() {
                     ) : (
                       <span className="muted">{t("not checked yet")}</span>
                     )}
+                    {h.kind === "external" && h.addressTrusted === false && (
+                      <> <span className="badge" title={t("Servers reach this host at a private or in-cluster address only once a superadmin saves it.")}>{t("address not approved")}</span></>
+                    )}
                   </td>
                   <td style={{ whiteSpace: "nowrap" }}>
                     <button onClick={() => test(h)}>{t("Test")}</button>{" "}

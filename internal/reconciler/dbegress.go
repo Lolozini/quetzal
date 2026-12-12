@@ -2,6 +2,7 @@ package reconciler
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net"
 	"strings"
@@ -24,7 +25,23 @@ import (
 
 // neverReached are addresses no database is given a way to, whatever a host
 // says: link-local, which holds the cloud metadata endpoint, and loopback.
-var neverReached = mustCIDRs("169.254.0.0/16", "127.0.0.0/8", "fe80::/10", "::1/128")
+// fd00:ec2::254 is the instance metadata endpoint over IPv6 on EC2, inside the
+// unique-local range a private network otherwise uses.
+var neverReached = mustCIDRs("169.254.0.0/16", "127.0.0.0/8", "fe80::/10", "::1/128", "fd00:ec2::254/128")
+
+// neverReachedNamespace reports namespaces whose Services no database host
+// leads to, whoever set its address: the cluster's own, the control plane's,
+// and the other servers'. A host named <service>.kube-system.svc gave a game
+// server a way into kube-system on the port of the host's choosing.
+func (r *Reconciler) neverReachedNamespace(ns string) bool {
+	switch {
+	case ns == "kube-system", ns == "kube-public", ns == "kube-node-lease":
+		return true
+	case r.ControlPlaneNamespace != "" && ns == r.ControlPlaneNamespace:
+		return true
+	}
+	return strings.HasPrefix(ns, "quetzal-srv-")
+}
 
 // needsPeer are the addresses the internet rule does not cover: the private
 // ranges it excludes, and IPv6, which it does not include at all.
@@ -69,6 +86,11 @@ func dbHostPeer(ip net.IP, port int32) (EgressPeer, bool) {
 // namespace, a ClusterIP being translated to the pod behind it before policy
 // applies; any other name is looked up, and again on later passes, since what
 // it points to may move.
+//
+// Only a host whose addresses a superadmin set (AddressTrusted) is reached
+// at a private address or a Service; a public one needs nothing. A Service in
+// a managed database's namespace is a database by construction, and one in
+// a namespace never reached is refused to every host.
 func (r *Reconciler) dbHostPeers(h *models.DatabaseHost) []EgressPeer {
 	host, port := strings.TrimSpace(h.ConnectHost), h.ConnectPort
 	if host == "" {
@@ -81,14 +103,29 @@ func (r *Reconciler) dbHostPeers(h *models.DatabaseHost) []EgressPeer {
 		return nil
 	}
 	p := int32(port)
+	if ns, ok := serviceNamespace(host); ok {
+		switch {
+		case r.neverReachedNamespace(ns):
+			r.warnOnce("dbhost-ns-"+ns, "database host %q names a Service in namespace %s, which servers are never given a way to", h.Name, ns)
+			return nil
+		case models.IsManagedDBNamespace(ns), h.AddressTrusted:
+			return []EgressPeer{{Namespace: ns, Port: p}}
+		}
+		r.warnUntrusted(h)
+		return nil
+	}
+	if !h.AddressTrusted {
+		// A public address needs no rule; a private one is not opened.
+		if ip := net.ParseIP(host); ip == nil || inAny(ip, needsPeer) {
+			r.warnUntrusted(h)
+		}
+		return nil
+	}
 	if ip := net.ParseIP(host); ip != nil {
 		if peer, ok := dbHostPeer(ip, p); ok {
 			return []EgressPeer{peer}
 		}
 		return nil
-	}
-	if ns, ok := serviceNamespace(host); ok {
-		return []EgressPeer{{Namespace: ns, Port: p}}
 	}
 	var peers []EgressPeer
 	for _, ip := range r.lookup(host) {
@@ -97,6 +134,12 @@ func (r *Reconciler) dbHostPeers(h *models.DatabaseHost) []EgressPeer {
 		}
 	}
 	return peers
+}
+
+// warnUntrusted says, once per host, why servers do not reach it.
+func (r *Reconciler) warnUntrusted(h *models.DatabaseHost) {
+	r.warnOnce(fmt.Sprintf("dbhost-untrusted-%d", h.ID),
+		"database host %q: servers are not given a way to its private or in-cluster address until a superadmin saves its addresses", h.Name)
 }
 
 // serviceNamespace returns the namespace of a Service named in full:
