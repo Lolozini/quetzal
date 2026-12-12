@@ -196,7 +196,12 @@ jobs:
       - run: npm --prefix web ci
       - run: npm --prefix web run build
 
-  test:
+  # The unit tests, the database scripts against MariaDB and the 32-bit build
+  # ran one after the other in one job, ten minutes before anything else could
+  # start: they are three jobs side by side now, and `test` -- the check the
+  # branch's ruleset requires -- passes when all three do.
+  unit:
+    name: test (unit)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -205,6 +210,17 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
       - name: unit tests
         run: go test -race ./...
+      - name: build
+        run: go build ./...
+
+  mariadb:
+    name: test (mariadb)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
       # The scripts that dump, load and import a server's databases run in a
       # MariaDB image, against a MariaDB: here they run as their Jobs run them,
       # in Docker -- on the release the panel deploys, and with that release's
@@ -216,8 +232,15 @@ jobs:
           for server in mariadb:11.8 mariadb:11.4; do
             QUETZAL_TEST_MARIADB=$server QUETZAL_TEST_MARIADB_CLIENT=1 go test -count=1 -run TestDatabaseScriptsAgainstMariaDB ./internal/backup/
           done
-      - name: build
-        run: go build ./...
+
+  i386:
+    name: test (386)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
       # Where uint is 32 bits, an id parsed as 64 and converted does not fail --
       # it becomes a different id, and the handler acts on the wrong row. That
       # cannot happen on this runner, so the guard against it cannot be checked
@@ -232,6 +255,18 @@ jobs:
         run: |
           GOARCH=386 go build ./...
           GOARCH=386 go test ./internal/api/
+
+  test:
+    needs: [unit, mariadb, i386]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: unit, mariadb and 386 passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
 
   # The unit tests again, on PostgreSQL: the chart offers it for production,
   # and every test opened SQLite until then, so the row locks that keep a
@@ -269,18 +304,25 @@ jobs:
 
   # The same suite on both architectures the image ships for, each on a native
   # runner. The amd64 job keeps the plain name "e2e": it is a required check.
-  e2e:
+  # The suite took eleven minutes on one kind cluster, and waited for the unit
+  # tests first. It now starts beside them and runs in three shards per
+  # platform, each on a cluster of its own (the tests share one cluster when
+  # run together, so they are not run in parallel within one); `e2e` -- the
+  # check the ruleset requires -- passes when every shard does.
+  e2e-shard:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    needs: [lint, test]
+    needs: [lint]
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: e2e
-            runner: ubuntu-latest
-          - name: e2e (arm64)
-            runner: ubuntu-24.04-arm
+          - { name: "e2e (1/3)", runner: ubuntu-latest, shard: 0 }
+          - { name: "e2e (2/3)", runner: ubuntu-latest, shard: 1 }
+          - { name: "e2e (3/3)", runner: ubuntu-latest, shard: 2 }
+          - { name: "e2e arm64 (1/3)", runner: ubuntu-24.04-arm, shard: 0 }
+          - { name: "e2e arm64 (2/3)", runner: ubuntu-24.04-arm, shard: 1 }
+          - { name: "e2e arm64 (3/3)", runner: ubuntu-24.04-arm, shard: 2 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -313,6 +355,7 @@ jobs:
       # makes it fail the build. Nothing is created (server-side dry-run), in a
       # namespace no test uses.
       - name: Chart is accepted by the apiserver
+        if: matrix.shard == 0
         run: |
           set -euo pipefail
           ns=quetzal-chart-dryrun
@@ -334,6 +377,7 @@ jobs:
       # panel to be ready: the pod must be admitted there and start with its
       # read-only root filesystem. Uninstalled before the suite runs.
       - name: Chart installs under Pod Security "restricted"
+        if: matrix.shard == 0
         run: |
           set -euo pipefail
           ns=chart-restricted
@@ -372,10 +416,32 @@ jobs:
             rm fixture.tar
           done
       - name: e2e tests (kind)
-        # kind-action points the default kubeconfig at the cluster.
+        # kind-action points the default kubeconfig at the cluster. Each test
+        # of the suite runs in exactly one shard: the n-th by name in shard n
+        # mod 3, which spreads the long ones.
         env:
           QUETZAL_E2E_IMAGE: quetzal:e2e
-        run: go test -tags e2e -v -timeout 20m ./test/e2e/...
+          SHARD: ${{ matrix.shard }}
+          SHARDS: 3
+        run: |
+          set -euo pipefail
+          all=$(go test -tags e2e -list '.*' ./test/e2e/ | grep '^Test' | sort)
+          [ -n "$all" ] || { echo "no e2e test found"; exit 1; }
+          mine=$(echo "$all" | awk -v n="$SHARDS" -v k="$SHARD" '(NR - 1) % n == k' | paste -sd'|' -)
+          echo "shard $((SHARD + 1)) of $SHARDS runs: ${mine//|/ }"
+          go test -tags e2e -v -timeout 20m -run "^(${mine})\$" ./test/e2e/...
+
+  e2e:
+    needs: [e2e-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: every shard passed
+        env:
+          RESULT: ${{ needs.e2e-shard.result }}
+        run: |
+          echo "shards: $RESULT"
+          [ "$RESULT" = success ]
 
   # Publish the rolling image for the default branch. Tagged releases (v*) are
   # built with stamped version metadata by the separate release workflow.

@@ -28,7 +28,10 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=web /web/dist ./web/dist
-RUN LDFLAGS="-s -w \
+# The compiler's cache stays out of the layer: in it, the cache export of CI
+# and of the release spent three minutes on hundreds of megabytes no later
+# build could use (the version and the date are in every binary).
+RUN --mount=type=cache,target=/root/.cache/go-build LDFLAGS="-s -w \
  -X github.com/lolozini/quetzal/internal/version.Version=${VERSION} \
  -X github.com/lolozini/quetzal/internal/version.Commit=${COMMIT} \
  -X github.com/lolozini/quetzal/internal/version.Date=${DATE}" \
