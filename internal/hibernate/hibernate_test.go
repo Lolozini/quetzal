@@ -195,3 +195,24 @@ func TestManagerBeatsOncePerServer(t *testing.T) {
 		t.Fatalf("%d beats for %d servers", beats, servers)
 	}
 }
+
+func TestOnlyTheServersOfItsClustersAreProbed(t *testing.T) {
+	st := testStore(t)
+	for i, slug := range []string{"a", "b"} {
+		srv := runningHibernatable()
+		srv.Slug, srv.Namespace, srv.ClusterID = slug, "ns-"+slug, uint(i+1)
+		if err := st.CreateServer(srv); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var probed []string
+	m := New(st, func(_ context.Context, srv *models.Server) (int, error) {
+		probed = append(probed, srv.Slug)
+		return 1, nil
+	})
+	m.Only = func(id uint) bool { return id == 2 }
+	m.Tick(context.Background())
+	if len(probed) != 1 || probed[0] != "b" {
+		t.Errorf("probed %v, want b alone", probed)
+	}
+}

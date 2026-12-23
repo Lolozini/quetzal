@@ -35,6 +35,9 @@ type Manager struct {
 	// not answer, is long and still making progress, which the controller's
 	// liveness probe has to be told.
 	Beat func()
+	// Only, if set, limits Tick to the servers of the clusters it accepts: the
+	// controller runs a Manager per cluster.
+	Only func(clusterID uint) bool
 }
 
 func (m *Manager) beat() {
@@ -67,7 +70,7 @@ func (m *Manager) Tick(ctx context.Context) {
 	for i := range servers {
 		m.beat() // the previous server is done, whichever way it ended
 		srv := &servers[i]
-		if !eligible(srv) {
+		if m.Only != nil && !m.Only(srv.ClusterID) || !eligible(srv) {
 			continue
 		}
 		// Proxy-mode servers don't get probed: the in-path proxy reports activity

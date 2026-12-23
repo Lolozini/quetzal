@@ -290,3 +290,49 @@ func TestARestoreLoadsTheDatabasesTheServerStillHas(t *testing.T) {
 		t.Errorf("a restore of the files alone loads %v with %v", got.Databases, containerNames(spec.InitContainers))
 	}
 }
+
+// With a Manager per cluster, an operation goes to the one of the cluster its
+// server is on, and one whose server is gone to the control plane's own.
+func TestOnlyTheOperationsOfItsClustersAreTaken(t *testing.T) {
+	m, st, srv, _, cs := dbFixture(t, true)
+	if err := st.DB().Model(srv).Update("cluster_id", 2).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateCluster(&models.Cluster{Slug: "local", InCluster: true}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateCluster(&models.Cluster{Slug: "second", InCluster: true}, ""); err != nil {
+		t.Fatal(err)
+	}
+	mine := &models.Backup{ServerID: srv.ID, Direction: models.DirBackup, Phase: models.BackupPending, Full: true}
+	orphan := &models.Backup{ServerID: 999, Direction: models.DirBackup, Phase: models.BackupPending}
+	if err := st.CreateBackup(mine); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().Create(orphan).Error; err != nil { // its server was deleted since
+		t.Fatal(err)
+	}
+	phases := func() (models.BackupPhase, models.BackupPhase) {
+		t.Helper()
+		a, err := st.GetBackup(mine.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := st.GetBackup(orphan.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.Phase, b.Phase
+	}
+	m.Only = func(id uint) bool { return id == 1 || id == 0 }
+	m.Process(context.Background())
+	if a, b := phases(); a != models.BackupPending || b != models.BackupFailed {
+		t.Errorf("cluster 1's manager: its neighbour's operation is %s, the orphan %s; want Pending and Failed", a, b)
+	}
+	m.Only = func(id uint) bool { return id == 2 }
+	m.Process(context.Background())
+	if a, _ := phases(); a != models.BackupRunning {
+		t.Errorf("cluster 2's manager left its operation %s", a)
+	}
+	jobOf(t, cs, "quetzal-backup-"+strconv.Itoa(int(mine.ID)))
+}

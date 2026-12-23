@@ -32,7 +32,6 @@ import (
 	"k8s.io/client-go/tools/remotecommand"
 	ctrlconfig "sigs.k8s.io/controller-runtime/pkg/client/config"
 
-	"github.com/lolozini/quetzal/internal/backup"
 	"github.com/lolozini/quetzal/internal/cluster"
 	"github.com/lolozini/quetzal/internal/console"
 	"github.com/lolozini/quetzal/internal/crypto"
@@ -41,12 +40,9 @@ import (
 	"github.com/lolozini/quetzal/internal/metrics"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/reconciler"
-	"github.com/lolozini/quetzal/internal/registry"
-	"github.com/lolozini/quetzal/internal/scheduler"
 	"github.com/lolozini/quetzal/internal/sftpactivity"
 	"github.com/lolozini/quetzal/internal/startup"
 	"github.com/lolozini/quetzal/internal/store"
-	"github.com/lolozini/quetzal/internal/transfer"
 	"github.com/lolozini/quetzal/internal/version"
 )
 
@@ -139,11 +135,10 @@ func main() {
 	// administrator's kubeconfig, where there is no role of ours to bind.
 	namespacedRole := env("QUETZAL_NAMESPACED_ROLE", "")
 
-	sched := scheduler.New(st, &executor{st: st, reg: reg})
-	bmgr := backup.NewManager(st, reg)
-	tmgr := transfer.NewManager(st, reg)
-	hmgr := hibernate.New(st, connProbe(reg))
-	hmgr.Beat = loop.Beat
+	d := &deps{
+		st: st, reg: reg, resync: resync, activator: actCfg,
+		egressAllow: egressAllow, dnsServers: dnsServers, namespacedRole: namespacedRole,
+	}
 
 	go serveOps(metricsAddr, st)
 
@@ -155,66 +150,7 @@ func main() {
 		// Database hosts are checked on their own clock: a host that does not
 		// answer costs its timeout, which the reconcile loop should not wait on.
 		go dbprovision.NewProber(st).Run(ctx, 30*time.Second)
-		ticker := time.NewTicker(resync)
-		defer ticker.Stop()
-		// A game printing its done line kicks a reconcile, so "Running" shows
-		// when the console says so rather than up to a resync later.
-		kick := make(chan struct{}, 1)
-		watcher := startup.NewWatcher(ctx)
-		watcher.Kick = func() {
-			select {
-			case kick <- struct{}{}:
-			default:
-			}
-		}
-		// What was written to each cluster, kept from one pass to the next for
-		// as long as this replica leads: a new term starts from nothing.
-		memos := map[uint]*reconciler.Memo{}
-		// step runs one independent part of a pass: timed, its failure counted, and
-		// its end a sign of life for the liveness probe.
-		step := func(name string, fn func() error) {
-			start := time.Now()
-			loop.Beat() // so a long step is measured from its start, not from the last one's end
-			err := guarded(name, fn)
-			loop.Step(name, time.Since(start), err)
-		}
-		reconcile := func() {
-			step("reconcile", func() error {
-				reconcileAll(ctx, reg, st, actCfg, egressAllow, dnsServers, namespacedRole, watcher, memos)
-				return nil
-			})
-		}
-		tick := func() {
-			start := time.Now()
-			// Each step is independent, and none of them is worth the whole
-			// controller: a panic anywhere below would end the process, which
-			// Kubernetes restarts straight back into the row that caused it.
-			reconcile()
-			step("schedules", func() error { sched.Tick(ctx); return nil })
-			// Transfers advance after reconcile (which creates the destination
-			// namespace/volume post cluster-flip) and before the backup manager
-			// (so the backup/restore jobs they enqueue run in the same tick).
-			step("transfers", func() error { tmgr.Process(ctx); return nil })
-			step("backups", func() error { bmgr.Process(ctx); return nil })
-			step("hibernation", func() error { hmgr.Tick(ctx); return nil })
-			step("sftp activity", func() error { collectSFTPActivity(ctx, reg, st); return nil })
-			step("cluster refresh", func() error { refreshClusters(ctx, reg, st); return nil })
-			loop.TickDone(time.Since(start))
-		}
-		loop.Start()
-		defer loop.Stop()
-		tick()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				tick()
-			case <-kick:
-				reconcile()
-				loop.Wait()
-			}
-		}
+		d.run(ctx)
 	}
 
 	if leaderEnabled {
@@ -351,9 +287,6 @@ func execCapture(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config,
 	return stdout.String(), nil
 }
 
-// reconcileAll reconciles every server against its target cluster, then garbage
-// collects orphan namespaces per cluster. Servers are grouped by cluster so each
-// cluster's GC only ever sees its own servers' slugs.
 // activatorConfig carries the wake-on-connect settings applied to each
 // per-cluster reconciler.
 type activatorConfig struct {
@@ -375,91 +308,6 @@ func apiCallbackURL(base, kind string) string {
 		base = base[:len(base)-1]
 	}
 	return base + "/api/internal/" + kind
-}
-
-func reconcileAll(ctx context.Context, reg *cluster.Registry, st *store.Store, actCfg activatorConfig, egressAllow, dnsServers []string, namespacedRole string, watcher *startup.Watcher, memos map[uint]*reconciler.Memo) {
-	servers, err := st.ListServers()
-	if err != nil {
-		log.Printf("list servers: %v", err)
-		return
-	}
-	byCluster := map[uint][]models.Server{}
-	// allSlugs is the GC valid-set used on EVERY cluster. Slugs are globally
-	// unique, so a managed namespace whose slug has no server row is always an
-	// orphan. Using the global set (rather than a per-cluster set) makes GC safe
-	// even if the same physical cluster is registered twice — a row with no
-	// servers won't delete the other row's namespaces on the shared cluster.
-	// During a cross-cluster transfer a server's slug is briefly valid on two
-	// clusters; that's intentional (the source copy is kept until the restore
-	// succeeds), and the transfer manager deletes the leftover namespace
-	// explicitly rather than relying on this GC.
-	allSlugs := make(map[string]bool, len(servers))
-	for i := range servers {
-		s := servers[i]
-		byCluster[s.ClusterID] = append(byCluster[s.ClusterID], s)
-		allSlugs[s.Slug] = true
-	}
-	clusters, err := st.ListClusters()
-	if err != nil {
-		log.Printf("list clusters: %v", err)
-		return
-	}
-	for ci := range clusters {
-		c := &clusters[ci]
-		clients, err := reg.For(c.ID)
-		if err != nil {
-			log.Printf("cluster %s unreachable, skipping reconcile: %v", c.Slug, err)
-			delete(byCluster, c.ID)
-			continue
-		}
-		rec := reconciler.New(clients.Client, st)
-		if memos[c.ID] == nil {
-			memos[c.ID] = reconciler.NewMemo()
-		}
-		rec.Memo = memos[c.ID]
-		rec.OnStop = onStopFor(clients)
-		rec.StartupSeen = startupSeenFor(watcher, clients)
-		rec.LogTail = logTailFor(clients)
-		rec.ResolveImage = (&registry.Resolver{}).Digest
-		rec.ActivatorImage = actCfg.image
-		rec.WakeURL = actCfg.wakeURL
-		rec.ActiveURL = actCfg.activeURL
-		rec.WakeKey = actCfg.key
-		rec.NodePortMin = actCfg.nodePortMin
-		rec.NodePortMax = actCfg.nodePortMax
-		rec.ExtraEgressCIDRs = egressAllow
-		rec.DNSServers = dnsServers
-		rec.NamespacedRole = cluster.NamespacedRole(c, namespacedRole)
-		// Read straight from the environment rather than reusing `namespace`,
-		// which carries a default: a managed database's ingress policy has to
-		// name the real namespace, and guessing wrong would lock the control
-		// plane out of the database it provisions. Unset means unset.
-		rec.ControlPlaneNamespace = env("POD_NAMESPACE", "")
-		rec.ClusterID = c.ID
-		for _, s := range byCluster[c.ID] {
-			if err := guarded("reconcile server "+s.Slug, func() error { return rec.ReconcileServer(ctx, s.ID) }); err != nil {
-				log.Printf("reconcile server %s (cluster %s): %v", s.Slug, c.Slug, err)
-				loop.Error("reconcile server")
-			}
-			loop.Beat() // a pass over many servers is progress, not a stall
-		}
-		if err := rec.GCOrphanNamespaces(ctx, allSlugs); err != nil {
-			log.Printf("gc orphan namespaces (cluster %s): %v", c.Slug, err)
-			loop.Error("gc orphan namespaces")
-		}
-		// Managed (Quetzal-owned) database hosts live on the local cluster.
-		if c.InCluster {
-			if err := rec.ReconcileDatabaseHosts(ctx); err != nil {
-				log.Printf("reconcile database hosts: %v", err)
-			}
-		}
-		delete(byCluster, c.ID)
-	}
-	for id, group := range byCluster {
-		for _, s := range group {
-			log.Printf("server %s references unknown cluster %d; skipping", s.Slug, id)
-		}
-	}
 }
 
 // onStopFor delivers a template's stop command to a running container (via the
@@ -509,33 +357,20 @@ func logTailFor(clients cluster.Clients) func(ctx context.Context, ns, pod, cont
 	}
 }
 
-// collectSFTPActivity records what SFTP sessions changed, read from each
-// sidecar's log, in the servers' activity.
-func collectSFTPActivity(ctx context.Context, reg *cluster.Registry, st *store.Store) {
+// collectSFTPActivity records what SFTP sessions changed on one cluster, read
+// from each sidecar's log, in the servers' activity.
+func collectSFTPActivity(ctx context.Context, clients cluster.Clients, st *store.Store, clusterID uint, line *metrics.Line) {
 	servers, err := st.ListServers()
 	if err != nil {
 		return
 	}
-	collectors := map[uint]*sftpactivity.Collector{}
+	c := sftpCollectorFor(st, clients)
 	for i := range servers {
-		loop.Beat() // a pass over many servers is progress, not a stall
 		s := &servers[i]
-		if !s.SFTP.Enabled || s.Namespace == "" {
+		if s.ClusterID != clusterID || !s.SFTP.Enabled || s.Namespace == "" {
 			continue
 		}
-		c, ok := collectors[s.ClusterID]
-		if !ok {
-			clients, err := reg.For(s.ClusterID)
-			if err != nil {
-				collectors[s.ClusterID] = nil
-				continue
-			}
-			c = sftpCollectorFor(st, clients)
-			collectors[s.ClusterID] = c
-		}
-		if c == nil {
-			continue
-		}
+		line.Beat() // a pass over many servers is progress, not a stall
 		if err := c.Collect(ctx, s, s.Namespace); err != nil {
 			log.Printf("sftp activity of %s: %v", s.Slug, err)
 		}
@@ -579,30 +414,7 @@ func sftpCollectorFor(st *store.Store, clients cluster.Clients) *sftpactivity.Co
 	}
 }
 
-// refreshClusters probes each cluster and records its reachability/status.
-func refreshClusters(ctx context.Context, reg *cluster.Registry, st *store.Store) {
-	clusters, err := st.ListClusters()
-	if err != nil {
-		return
-	}
-	for ci := range clusters {
-		loop.Beat()
-		c := &clusters[ci]
-		clients, err := reg.For(c.ID)
-		if err != nil {
-			_ = st.SetClusterStatus(c.ID, false, "", 0, err.Error())
-			continue
-		}
-		version, nodes, err := cluster.Probe(ctx, clients)
-		if err != nil {
-			_ = st.SetClusterStatus(c.ID, false, "", 0, err.Error())
-			continue
-		}
-		_ = st.SetClusterStatus(c.ID, true, version, nodes, "")
-	}
-}
-
-// loop is what the controller reports about its own resync loop: metrics, and the
+// loop is what the controller reports about its own resync loops: metrics, and the
 // liveness probe's answer (metrics.Loop).
 var loop = metrics.NewLoop()
 

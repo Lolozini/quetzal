@@ -29,6 +29,7 @@ func TestLoopIsUnhealthyOnlyWhenARunningLoopStalls(t *testing.T) {
 	}
 
 	l.Start()
+	n := l.NewLine("test")
 	*now = now.Add(StallLimit - time.Second)
 	if err := l.Healthy(); err != nil {
 		t.Fatalf("unhealthy before the stall limit: %v", err)
@@ -38,7 +39,7 @@ func TestLoopIsUnhealthyOnlyWhenARunningLoopStalls(t *testing.T) {
 		t.Fatal("a loop that has made no progress for longer than the limit is healthy")
 	}
 
-	l.Beat()
+	n.Beat()
 	if err := l.Healthy(); err != nil {
 		t.Fatalf("still unhealthy after a sign of life: %v", err)
 	}
@@ -55,12 +56,13 @@ func TestLoopIsUnhealthyOnlyWhenARunningLoopStalls(t *testing.T) {
 func TestALongPassThatProgressesStaysHealthy(t *testing.T) {
 	l, now := newTestLoop()
 	l.Start()
+	n := l.NewLine("test")
 	for i := 0; i < 20; i++ { // 20 servers of 3 minutes each: an hour
 		*now = now.Add(3 * time.Minute)
 		if err := l.Healthy(); err != nil {
 			t.Fatalf("server %d: %v", i, err)
 		}
-		l.Beat()
+		n.Beat()
 	}
 }
 
@@ -98,13 +100,14 @@ func TestLoopExportsWhatItDoes(t *testing.T) {
 	}
 
 	l.Start()
-	l.Step("reconcile", 2*time.Second, nil)
-	l.Step("backups", time.Second, errors.New("boom"))
-	l.Error("reconcile server")
-	l.Error("reconcile server")
+	n := l.NewLine("test")
+	n.Step("reconcile", 2*time.Second, nil)
+	n.Step("backups", time.Second, errors.New("boom"))
+	n.Error("reconcile server")
+	n.Error("reconcile server")
 	*now = now.Add(5 * time.Second)
-	l.TickDone(7 * time.Second)
-	l.Beat() // the next pass has begun: the loop is working, no longer waiting
+	n.TickDone(7 * time.Second)
+	n.Beat() // the next pass has begun: the loop is working, no longer waiting
 	*now = now.Add(30 * time.Second)
 
 	fams = gather(t, l)
@@ -149,6 +152,7 @@ func TestLoopExportsWhatItDoes(t *testing.T) {
 func TestUnhealthyMessageSaysHowLong(t *testing.T) {
 	l, now := newTestLoop()
 	l.Start()
+	l.NewLine("test")
 	*now = now.Add(StallLimit + 90*time.Second)
 	err := l.Healthy()
 	if err == nil || !strings.Contains(err.Error(), "11m30s") {
@@ -162,7 +166,8 @@ func TestUnhealthyMessageSaysHowLong(t *testing.T) {
 func TestWaitingForTheNextPassIsNotAStall(t *testing.T) {
 	l, now := newTestLoop()
 	l.Start()
-	l.TickDone(2 * time.Second)
+	n := l.NewLine("test")
+	n.TickDone(2 * time.Second)
 
 	*now = now.Add(2 * time.Hour)
 	if err := l.Healthy(); err != nil {
@@ -172,12 +177,12 @@ func TestWaitingForTheNextPassIsNotAStall(t *testing.T) {
 		t.Errorf("seconds since progress = %v while waiting, want 0", got)
 	}
 
-	l.Beat() // the next pass begins, and a stall is possible again
+	n.Beat() // the next pass begins, and a stall is possible again
 	*now = now.Add(StallLimit + time.Second)
 	if err := l.Healthy(); err == nil {
 		t.Fatal("a loop that began a pass and made no progress for the stall limit is healthy")
 	}
-	l.TickDone(time.Second)
+	n.TickDone(time.Second)
 	if err := l.Healthy(); err != nil {
 		t.Fatalf("still unhealthy after the pass ended: %v", err)
 	}
@@ -188,11 +193,39 @@ func TestWaitingForTheNextPassIsNotAStall(t *testing.T) {
 func TestWaitAfterAKickedPass(t *testing.T) {
 	l, now := newTestLoop()
 	l.Start()
-	l.TickDone(time.Second)
-	l.Step("reconcile", time.Second, nil) // a kicked pass: a step, no TickDone
-	l.Wait()
+	n := l.NewLine("test")
+	n.TickDone(time.Second)
+	n.Step("reconcile", time.Second, nil) // a kicked pass: a step, no TickDone
+	n.Wait()
 	*now = now.Add(time.Hour)
 	if err := l.Healthy(); err != nil {
 		t.Fatalf("a controller idle after a kicked pass is stalled: %v", err)
+	}
+}
+
+// Several loops run side by side: one that is stuck is seen behind the others'
+// signs of life, and one that ended or skips a cluster that is down is not.
+func TestOneStuckLoopIsSeenBehindTheOthers(t *testing.T) {
+	l, now := newTestLoop()
+	l.Start()
+	busy, stuck, down := l.NewLine("cluster a"), l.NewLine("cluster b"), l.NewLine("cluster c")
+	busy.TickDone(time.Second)
+	down.TickDone(time.Minute)
+	down.Skip()
+	*now = now.Add(StallLimit + time.Second)
+	busy.TickDone(2 * time.Second)
+	if err := l.Healthy(); err == nil || !strings.Contains(err.Error(), "cluster b") {
+		t.Errorf("healthy = %v, want cluster b named", err)
+	}
+	stuck.Close()
+	if err := l.Healthy(); err != nil {
+		t.Errorf("unhealthy for a loop that ended: %v", err)
+	}
+	fams := gather(t, l)
+	if got := fams["quetzal_controller_last_tick_timestamp_seconds"].GetMetric()[0].GetGauge().GetValue(); got != float64(now.Unix()) {
+		t.Errorf("last tick = %v: the cluster that is down holds it back", got)
+	}
+	if got := fams["quetzal_controller_last_tick_duration_seconds"].GetMetric()[0].GetGauge().GetValue(); got != 2 {
+		t.Errorf("last tick took %v, want 2", got)
 	}
 }

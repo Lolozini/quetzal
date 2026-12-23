@@ -7,6 +7,16 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Changed
+
+- The controller works on each cluster in a loop of its own, and leaves alone
+  a cluster that does not answer: it asks again after one resync, then less and
+  less often, up to every two minutes, and picks its servers up where they were.
+  One loop went over all of them, so a cluster that hung cost its timeouts,
+  minutes with a few servers, to the servers, schedules and backups of the
+  others. In the metrics, `quetzal_controller_ticks_total` counts the passes of
+  all clusters, and the durations and timestamps are the slowest cluster's.
+
 ## [0.21.5] - 2026-12-12
 
 A security release that closes the review's last findings. In proxy mode one

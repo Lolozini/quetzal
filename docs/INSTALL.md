@@ -612,10 +612,11 @@ authentication on those ports: keep them pod-local.
 
 **What the controller reports about itself** (port 9090): `quetzal_controller_ticks_total`,
 `quetzal_controller_last_tick_duration_seconds` and `quetzal_controller_last_tick_timestamp_seconds`
-for the resync loop; `quetzal_controller_step_duration_seconds{step}` and
+for the resync loops, one per cluster (the count is of all their passes, the other two
+are those of the slowest cluster that answers); `quetzal_controller_step_duration_seconds{step}` and
 `quetzal_controller_step_errors_total{step}` for each step of a pass (reconcile,
-schedules, transfers, backups, hibernation, SFTP activity, cluster refresh, plus the
-servers whose reconcile failed and the namespaces whose collection failed);
+schedules, transfers, backups, hibernation, SFTP activity, plus the servers whose
+reconcile failed and the namespaces whose collection failed);
 `quetzal_controller_leader`, which is 1 on the replica that runs the loop; and
 `quetzal_controller_seconds_since_progress`, how long ago the loop last finished a step
 or a server. Alert on `time() - quetzal_controller_last_tick_timestamp_seconds` growing
@@ -624,6 +625,10 @@ past a few resync periods, and on `rate(quetzal_controller_step_errors_total[10m
 for ten minutes answers 503, and the chart's liveness probe then restarts it. Every step
 and every server of a pass counts as progress, and a controller waiting for its next pass
 (a `resync` of fifteen minutes, say) is healthy, as is a replica that is standing by.
+
+**A cluster that does not answer** holds up nothing but its own servers: the panel shows
+it as unreachable, the controller logs it once, and its servers are left as they are. It
+is asked again after a resync, then less and less often, up to every two minutes.
 
 **SFTP drops a connection that does not authenticate**, within 15 seconds, and
 caps how many may be mid-handshake at once. The SFTP server runs beside the
