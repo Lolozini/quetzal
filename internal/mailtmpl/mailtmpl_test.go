@@ -1,6 +1,7 @@
 package mailtmpl
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -76,6 +77,8 @@ func TestWithin(t *testing.T) {
 	}
 }
 
+var markup = regexp.MustCompile(`<[^>]*>`)
+
 // Every mail says the same things in both languages: its values are all there,
 // none is misplaced, and no English is left in the French one.
 func TestMailsInFrench(t *testing.T) {
@@ -128,12 +131,14 @@ func TestMailsInFrench(t *testing.T) {
 						t.Errorf("the French text lacks %q:\n%s", v, m.Text)
 					}
 				}
-				// The slogan, a trademark of sorts, stays as it is.
-				words := strings.FieldsFunc(strings.ReplaceAll(m.Subject+" "+m.Text, "Game servers, run by Kubernetes.", ""),
+				// The HTML says a sentence the text does not need. The slogan, a
+				// trademark of sorts, stays as it is.
+				_, body, _ := strings.Cut(m.HTML, "<body")
+				words := strings.FieldsFunc(strings.ReplaceAll(m.Subject+" "+m.Text+" "+markup.ReplaceAllString("<body"+body, " "), "Game servers, run by Kubernetes.", ""),
 					func(r rune) bool { return !unicode.IsLetter(r) })
 				for _, w := range words {
 					if slices.Contains([]string{"the", "you", "your", "this", "account", "address", "server", "password", "its"}, strings.ToLower(w)) {
-						t.Errorf("English is left in the French mail (%q):\n%s", w, m.Text)
+						t.Errorf("English is left in the French mail (%q):\n%s", w, all)
 					}
 				}
 			}
