@@ -23,7 +23,9 @@ releases may include breaking changes).
   to keep", `keepLast` in the API): a monthly backup kept twelve times beside
   nightly ones kept seven. Its backups are counted apart from the server's
   others. An administrator sets it; without it nothing changes, and the panel's
-  retention applies as before.
+  retention applies as before. **Going back to 0.21.5 or earlier deletes
+  these backups**: read
+  [Rolling back](docs/UPGRADE.md#rolling-back) first.
 - The mails sent to an account (password reset, address confirmation and
   change, invitation, settings test) are in the account's language, English or
   French: the one its owner last chose in the panel. The panel saves it the
@@ -77,9 +79,6 @@ releases may include breaking changes).
   namespace of the cluster for the pods that use it, on whatever port for a
   backup target; it is looked up like any name now. On a remote cluster with a
   domain of its own, name a Service `<service>.<namespace>.svc`.
-  retention applies as before. **Going back to 0.21.5 or earlier deletes
-  these backups**: read
-  [Rolling back](docs/UPGRADE.md#rolling-back) first.
 
 ## [0.21.5] - 2026-12-12
 
