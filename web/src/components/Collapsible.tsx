@@ -10,11 +10,13 @@ export function Collapsible({
   title,
   count,
   defaultOpen = false,
+  onOpen,
   children,
 }: {
   title: string;
   count?: number;
   defaultOpen?: boolean;
+  onOpen?: () => void; // the reader opens it: not called for one open from the start
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -22,7 +24,11 @@ export function Collapsible({
     <details
       className="collapsible"
       open={open}
-      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
+      onToggle={(e) => {
+        const now = e.currentTarget.open;
+        if (now && !open) onOpen?.();
+        setOpen(now);
+      }}
     >
       <summary>
         <span>{title}</span>

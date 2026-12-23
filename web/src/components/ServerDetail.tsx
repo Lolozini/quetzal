@@ -5,6 +5,7 @@ import { Access } from "./Access";
 import { Backups } from "./Backups";
 import { Collapsible } from "./Collapsible";
 import { Console } from "./Console";
+import { installState } from "../installstate";
 import { Databases } from "./Databases";
 import { Files } from "./Files";
 import { Notifications } from "./Notifications";
@@ -837,7 +838,7 @@ function SetupLog({ id, phase }: { id: number; phase: string }) {
   const steps = log?.steps ?? [];
   return (
     <div className="card">
-      <Collapsible title={t("Setup log")} defaultOpen={relevant}>
+      <Collapsible title={t("Setup log")} defaultOpen={relevant} onOpen={load}>
         <p className="muted">
           {t("Output of the install script and the config render. A server stuck on Installing, or in Error, explains itself here.")}
         </p>
@@ -852,7 +853,7 @@ function SetupLog({ id, phase }: { id: number; phase: string }) {
           <div key={st.step}>
             <h4>
               {st.step}{" "}
-              {st.state && <span className="muted">— {st.state}</span>}
+              {st.state && <span className="muted">— {installState(st.state, t)}</span>}
             </h4>
             {st.message && <p className="error">{st.message}</p>}
             {(st.log ?? "").trim() !== "" ? (
@@ -870,7 +871,7 @@ function SetupLog({ id, phase }: { id: number; phase: string }) {
           <div>
             <h4>
               {t("Last install, {date}", { date: dt(log.last.endedAt) })}{" "}
-              <span className="muted">— {log.last.state}</span>
+              <span className="muted">— {installState(log.last.state, t)}</span>
             </h4>
             {log.last.message && <p className="error">{log.last.message}</p>}
             {log.last.log.trim() !== "" ? <pre className="log">{log.last.log}</pre> : <p className="muted">{t("This step produced no output.")}</p>}
