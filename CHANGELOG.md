@@ -77,6 +77,9 @@ releases may include breaking changes).
   namespace of the cluster for the pods that use it, on whatever port for a
   backup target; it is looked up like any name now. On a remote cluster with a
   domain of its own, name a Service `<service>.<namespace>.svc`.
+  retention applies as before. **Going back to 0.21.5 or earlier deletes
+  these backups**: read
+  [Rolling back](docs/UPGRADE.md#rolling-back) first.
 
 ## [0.21.5] - 2026-12-12
 

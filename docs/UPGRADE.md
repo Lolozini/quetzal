@@ -172,6 +172,21 @@ also stops the panel), take a backup of any server created since the one you are
 restoring, and bring it back up only once you have checked that the servers you
 expect are in the panel.
 
+**Going back to 0.21.5 or earlier deletes the backups that a schedule keeps on
+its own.** Those versions know one retention, the panel's, and count every backup
+of a server together: with a schedule that keeps twelve monthly backups and a
+panel that keeps seven, the first backup to succeed after the rollback deletes
+all but the seven latest, snapshots included. If any schedule has a retention of
+its own ("Backups of this schedule to keep"), before rolling back:
+
+1. Raise the panel's retention (a server's **Backups** tab, **Backup target**)
+   above the number of backups that any one server has.
+2. Let the backups that are waiting or running finish: each applies the retention
+   it started with.
+
+Lower it again only once you are back on a version that knows the schedules'
+retentions.
+
 ## Upgrading across several versions
 
 Each release's changelog entry opens with what behaves differently for someone coming
