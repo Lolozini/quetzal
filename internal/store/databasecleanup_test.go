@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -62,5 +63,21 @@ func TestADeletedServersDatabasesAreQueuedForTheirHost(t *testing.T) {
 	}
 	if left, err := s.DatabaseCleanupsOf("gone"); err != nil || len(left) != 0 {
 		t.Errorf("left for a host that is gone: %v (%v)", left, err)
+	}
+}
+
+// ID 0 is no server, but it is what a panel-wide notification channel carries
+// where a server's has its ID: deleting "server 0" took them all.
+func TestDeletingNoServerDeletesNothing(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.db.Create(&models.NotificationChannel{Name: "panel-wide", Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteServer(0); !errors.Is(err, ErrNotFound) {
+		t.Errorf("DeleteServer(0) = %v, want ErrNotFound", err)
+	}
+	var n int64
+	if err := s.db.Model(&models.NotificationChannel{}).Count(&n).Error; err != nil || n != 1 {
+		t.Errorf("%d panel-wide channels left (%v), want 1", n, err)
 	}
 }
