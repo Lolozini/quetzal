@@ -156,6 +156,35 @@ func TestChecksOfADownClusterSpreadOut(t *testing.T) {
 	}
 }
 
+// The wait counted from the end of a check and the loop wakes on its ticks, so
+// each check came a resync later than said: after two, then three.
+func TestADownClusterIsAskedAgainOnTheRightTick(t *testing.T) {
+	const interval = 100 * time.Millisecond
+	asked := make(chan time.Time, 10)
+	r := &Runner{Interval: interval, Loop: metrics.NewLoop(),
+		List: func() ([]models.Cluster, error) { return []models.Cluster{{ID: 1, Slug: "c"}}, nil },
+		Check: func(context.Context, uint) error {
+			asked <- time.Now()
+			time.Sleep(interval / 5) // its timeout
+			return errMute
+		},
+		Start: func(context.Context, models.Cluster, *metrics.Line, func()) func(context.Context, *Turn) {
+			return func(context.Context, *Turn) {}
+		}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	last := <-asked
+	for i, want := range []int{1, 2, 4} {
+		at := <-asked
+		if got := int((at.Sub(last) + interval/2) / interval); got != want {
+			t.Errorf("check %d came after %s, %d resyncs, want %d", i+2, at.Sub(last), got, want)
+		}
+		last = at
+	}
+}
+
 func TestLoopsFollowTheRegisteredClusters(t *testing.T) {
 	c := &clusters{ids: []uint{1}}
 	start(t, c, nil)
