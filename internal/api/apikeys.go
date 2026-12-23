@@ -52,11 +52,11 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		Name string `json:"name"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	if strings.TrimSpace(req.Name) == "" {
-		writeError(w, http.StatusBadRequest, "name is required")
+		writeCode(w, http.StatusBadRequest, "name_required", "name is required")
 		return
 	}
 	raw := make([]byte, 24)
@@ -84,12 +84,12 @@ func (s *Server) handleDeleteAPIKey(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r.Context())
 	kid, ok := pathID(r, "kid")
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid key id")
+		writeCode(w, http.StatusBadRequest, "invalid_id", "invalid key id")
 		return
 	}
 	key, err := s.Store.GetAPIKey(kid)
 	if err != nil || key.UserID != u.ID {
-		writeError(w, http.StatusNotFound, "key not found")
+		writeCode(w, http.StatusNotFound, "key_not_found", "key not found")
 		return
 	}
 	if err := s.Store.DeleteAPIKey(key.ID); err != nil {

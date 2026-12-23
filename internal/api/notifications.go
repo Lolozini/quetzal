@@ -1,7 +1,7 @@
 package api
 
 import (
-	"fmt"
+	"errors"
 	"log"
 	"net/http"
 	"net/url"
@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/notify"
 )
@@ -102,13 +103,13 @@ func (s *Server) authorizeChannelScope(w http.ResponseWriter, r *http.Request, s
 	}
 	srv, err := s.Store.GetServer(serverID)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "server not found")
+		writeCode(w, http.StatusNotFound, "server_not_found", "server not found")
 		return false
 	}
 	if u := userFrom(r.Context()); s.can(u, srv, models.PermSettings) {
 		return !refuseSuspended(w, u, srv)
 	}
-	writeError(w, http.StatusForbidden, "insufficient permissions")
+	writeCode(w, http.StatusForbidden, "permission_denied", "insufficient permissions")
 	return false
 }
 
@@ -132,32 +133,32 @@ func validChannelType(t models.ChannelType) bool {
 // for a global channel. With an SMTP server of its own, a channel is free of
 // both: it sends as whoever that server lets it.
 func (s *Server) validateChannelConfig(u *models.User, serverID uint, t models.ChannelType, cfg, prev map[string]string) *httpErr {
-	bad := func(msg string) *httpErr { return &httpErr{http.StatusBadRequest, msg} }
+	bad := func(err error) *httpErr { return &httpErr{http.StatusBadRequest, err} }
 	switch t {
 	case models.ChannelDiscord, models.ChannelWebhook:
 		raw := strings.TrimSpace(cfg["url"])
 		if raw == "" {
-			return bad("url is required")
+			return bad(apierr.New("url_required", "url is required"))
 		}
 		// gopher:// and file:// were taken here, and refused only when the
 		// first event was sent.
 		if u, err := url.Parse(raw); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return bad("url must be an http:// or https:// address")
+			return bad(apierr.New("channel_url_invalid", "url must be an http:// or https:// address"))
 		}
 	case models.ChannelEmail:
 		if strings.TrimSpace(cfg["to"]) == "" {
-			return bad("to is required")
+			return bad(apierr.New("recipient_required", "to is required"))
 		}
 		from := strings.TrimSpace(cfg["from"])
 		if strings.TrimSpace(cfg["host"]) != "" {
 			if from == "" {
-				return bad("from is required with a host of the channel's own")
+				return bad(apierr.New("channel_sender_required", "from is required with a host of the channel's own"))
 			}
 		} else {
 			// A channel may send through the panel's own SMTP server, the one
 			// its password resets go through: it needed one typed in again.
 			if panel, _ := s.Store.GetSMTPConfig(); strings.TrimSpace(panel["host"]) == "" {
-				return bad("host and from are required: the panel's email settings have no SMTP server for this channel to use")
+				return bad(apierr.New("channel_smtp_required", "host and from are required: the panel's email settings have no SMTP server for this channel to use"))
 			}
 			// A sender is new unless it is the one this channel already sent
 			// as through the panel's server: one kept while the channel moves
@@ -165,18 +166,18 @@ func (s *Server) validateChannelConfig(u *models.User, serverID uint, t models.C
 			newFrom := from != "" && (strings.TrimSpace(prev["host"]) != "" || from != strings.TrimSpace(prev["from"]))
 			if serverID != 0 {
 				if newFrom {
-					return bad("through the panel's mail server, a server's channel sends from the panel's address: leave from empty, or give the channel an SMTP server of its own")
+					return bad(apierr.New("channel_sender_fixed", "through the panel's mail server, a server's channel sends from the panel's address: leave from empty, or give the channel an SMTP server of its own"))
 				}
-				if msg := s.checkMemberRecipients(serverID, cfg["to"]); msg != "" {
-					return bad(msg)
+				if err := s.checkMemberRecipients(serverID, cfg["to"]); err != nil {
+					return bad(err)
 				}
 			} else if newFrom && (u == nil || !u.IsAdmin) {
-				return &httpErr{http.StatusForbidden, "only a superadministrator can choose the sender of mail sent through the panel's mail server"}
+				return &httpErr{http.StatusForbidden, apierr.New("channel_sender_superadmin_only", "only a superadministrator can choose the sender of mail sent through the panel's mail server")}
 			}
 		}
 		if from != "" {
 			if _, err := notify.ParseFrom(from); err != nil {
-				return bad(err.Error())
+				return bad(apierr.Detail("sender_invalid", "", err))
 			}
 		}
 	}
@@ -185,17 +186,18 @@ func (s *Server) validateChannelConfig(u *models.User, serverID uint, t models.C
 
 // checkMemberRecipients says which address of to is not the server's owner's
 // or a subuser's, if one is not.
-func (s *Server) checkMemberRecipients(serverID uint, to string) string {
+func (s *Server) checkMemberRecipients(serverID uint, to string) error {
 	members, err := s.Store.ServerMemberEmails(serverID)
 	if err != nil {
-		return "could not read the server's members"
+		return errors.New("could not read the server's members")
 	}
 	for _, addr := range notify.Recipients(to) {
 		if !slices.Contains(members, strings.ToLower(addr)) {
-			return fmt.Sprintf("through the panel's mail server, a server's channel writes only to the addresses of the server's owner and subusers, and %s is not one: give the channel an SMTP server of its own to write to it", addr)
+			return apierr.Newf("channel_recipient_not_member", apierr.Params{"address": addr},
+				"through the panel's mail server, a server's channel writes only to the addresses of the server's owner and subusers, and %s is not one: give the channel an SMTP server of its own to write to it", addr)
 		}
 	}
-	return ""
+	return nil
 }
 
 // panelRelayServerChannel says whether a channel is a server's, sending
@@ -207,11 +209,11 @@ func panelRelayServerChannel(serverID uint, t models.ChannelType, cfg map[string
 func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 	var req channelRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	if !validChannelType(req.Type) {
-		writeError(w, http.StatusBadRequest, "unknown channel type")
+		writeCode(w, http.StatusBadRequest, "channel_type_unknown", "unknown channel type")
 		return
 	}
 	if !s.authorizeChannelScope(w, r, req.ServerID) {
@@ -221,11 +223,11 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 		req.Config = map[string]string{}
 	}
 	if bad := s.validateChannelConfig(userFrom(r.Context()), req.ServerID, req.Type, req.Config, nil); bad != nil {
-		writeError(w, bad.code, bad.msg)
+		writeErr(w, bad.code, bad.err)
 		return
 	}
-	if msg := checkEvents(cleanEvents(req.Events)); msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
+	if err := checkEvents(cleanEvents(req.Events)); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	c := &models.NotificationChannel{
@@ -277,12 +279,12 @@ func (s *Server) handleListServerChannels(w http.ResponseWriter, r *http.Request
 func (s *Server) lookupChannel(w http.ResponseWriter, r *http.Request) (*models.NotificationChannel, bool) {
 	id, ok := pathID(r, "nid")
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid id")
+		writeCode(w, http.StatusBadRequest, "invalid_id", "invalid id")
 		return nil, false
 	}
 	c, err := s.Store.GetChannel(id)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "channel not found")
+		writeCode(w, http.StatusNotFound, "channel_not_found", "channel not found")
 		return nil, false
 	}
 	if !s.authorizeChannelScope(w, r, c.ServerID) {
@@ -306,7 +308,7 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	var patch channelPatch
 	if err := decodeJSON(r, &patch); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	// Scope (serverId) and type are immutable; recreate to change them. Only the
@@ -321,8 +323,8 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	if patch.Events != nil {
 		c.Events = cleanEvents(*patch.Events)
-		if msg := checkEvents(c.Events); msg != "" {
-			writeError(w, http.StatusBadRequest, msg)
+		if err := checkEvents(c.Events); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
 	}
@@ -366,7 +368,7 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if bad := s.validateChannelConfig(userFrom(r.Context()), c.ServerID, c.Type, merged, existing); bad != nil {
-			writeError(w, bad.code, bad.msg)
+			writeErr(w, bad.code, bad.err)
 			return
 		}
 		if panelRelayServerChannel(c.ServerID, c.Type, merged) {
@@ -415,7 +417,7 @@ func (s *Server) handleTestChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.Dispatch == nil {
-		writeError(w, http.StatusServiceUnavailable, "notifications are not enabled")
+		writeCode(w, http.StatusServiceUnavailable, "notifications_disabled", "notifications are not enabled")
 		return
 	}
 	cfg, err := s.Store.ChannelConfig(c)
@@ -429,7 +431,7 @@ func (s *Server) handleTestChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Dispatch.DeliverTo(r.Context(), c, cfg, ev); err != nil {
 		// Not recorded against the channel: a test is not an event it missed.
-		writeError(w, http.StatusBadGateway, "delivery failed: "+err.Error())
+		writeErr(w, http.StatusBadGateway, apierr.Detail("notification_delivery_failed", "delivery failed", err))
 		return
 	}
 	// A test that gets through proves the channel works again -- typically just
@@ -483,13 +485,13 @@ func eventPageSize(limit int) int {
 
 // checkEvents refuses a filter naming an event the panel never records: the
 // channel would receive nothing, and nothing said so.
-func checkEvents(events []string) string {
+func checkEvents(events []string) error {
 	for _, e := range events {
 		if !models.KnownEventType(e) {
-			return fmt.Sprintf("unknown event type %q: GET /api/notifications/event-types lists them", e)
+			return apierr.Newf("event_type_unknown", apierr.Params{"type": e}, "unknown event type %q: GET /api/notifications/event-types lists them", e)
 		}
 	}
-	return ""
+	return nil
 }
 
 // handleEventTypes lists the event types a channel can filter on.

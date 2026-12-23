@@ -26,7 +26,7 @@ func writeCredentialError(w http.ResponseWriter, err error) {
 		return
 	}
 	if errors.Is(err, store.ErrCredentialsChanged) {
-		writeError(w, http.StatusUnauthorized, "credentials changed; authenticate again")
+		writeCode(w, http.StatusUnauthorized, "credentials_changed", "credentials changed; authenticate again")
 		return
 	}
 	writeError(w, http.StatusInternalServerError, "credential operation failed")

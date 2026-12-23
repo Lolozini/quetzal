@@ -10,6 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/cluster"
 	"github.com/lolozini/quetzal/internal/egg"
 	"github.com/lolozini/quetzal/internal/models"
@@ -82,26 +83,26 @@ func (s *Server) handleCreateCluster(w http.ResponseWriter, r *http.Request) {
 	}
 	var req clusterRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	if req.Name == "" || strings.TrimSpace(req.Kubeconfig) == "" {
-		writeError(w, http.StatusBadRequest, "name and kubeconfig are required")
+		writeCode(w, http.StatusBadRequest, "cluster_fields_required", "name and kubeconfig are required")
 		return
 	}
 	clients, err := cluster.Build(req.Kubeconfig)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid kubeconfig: "+err.Error())
+		writeErr(w, http.StatusBadRequest, apierr.Detail("kubeconfig_invalid", "invalid kubeconfig", err))
 		return
 	}
 	slug := egg.Slugify(req.Name)
 	if slug == "" {
-		writeError(w, http.StatusBadRequest, "name produces an empty slug")
+		writeCode(w, http.StatusBadRequest, "name_without_slug", "name produces an empty slug")
 		return
 	}
 	if _, err := s.Store.GetClusterBySlug(slug); err == nil {
-		writeError(w, http.StatusConflict, "a cluster with this name already exists")
+		writeCode(w, http.StatusConflict, "cluster_name_taken", "a cluster with this name already exists")
 		return
 	}
 	c := &models.Cluster{Slug: slug, Name: req.Name}
@@ -111,7 +112,7 @@ func (s *Server) handleCreateCluster(w http.ResponseWriter, r *http.Request) {
 	if req.EndpointHost != nil {
 		c.EndpointHost = strings.TrimSpace(*req.EndpointHost)
 		if err := checkEndpointHost(c.EndpointHost); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
 	}
@@ -143,7 +144,7 @@ func (s *Server) handleUpdateCluster(w http.ResponseWriter, r *http.Request) {
 	}
 	var req clusterRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	name := strings.TrimSpace(req.Name)
@@ -152,17 +153,17 @@ func (s *Server) handleUpdateCluster(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Kubeconfig != "" {
 		if c.InCluster {
-			writeError(w, http.StatusBadRequest, "the local cluster has no stored kubeconfig")
+			writeCode(w, http.StatusBadRequest, "cluster_local_no_kubeconfig", "the local cluster has no stored kubeconfig")
 			return
 		}
 		if _, err := cluster.Build(req.Kubeconfig); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid kubeconfig: "+err.Error())
+			writeErr(w, http.StatusBadRequest, apierr.Detail("kubeconfig_invalid", "invalid kubeconfig", err))
 			return
 		}
 	}
 	if req.EndpointHost != nil {
 		if err := checkEndpointHost(strings.TrimSpace(*req.EndpointHost)); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
 	}
@@ -184,7 +185,7 @@ func (s *Server) handleDeleteCluster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.InCluster {
-		writeError(w, http.StatusBadRequest, "cannot delete the local cluster")
+		writeCode(w, http.StatusBadRequest, "cluster_local_undeletable", "cannot delete the local cluster")
 		return
 	}
 	n, err := s.Store.CountServersByCluster(c.ID)
@@ -193,7 +194,7 @@ func (s *Server) handleDeleteCluster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n > 0 {
-		writeError(w, http.StatusConflict, "cluster still has servers; delete or move them first")
+		writeCode(w, http.StatusConflict, "cluster_has_servers", "cluster still has servers; delete or move them first")
 		return
 	}
 	// A transfer references both its source and target clusters while running,
@@ -203,7 +204,7 @@ func (s *Server) handleDeleteCluster(w http.ResponseWriter, r *http.Request) {
 	if transferring, err := s.Store.ListServersWithTransfer(); err == nil {
 		for i := range transferring {
 			if t := transferring[i].Transfer; t != nil && (t.SourceCluster == c.ID || t.TargetCluster == c.ID) {
-				writeError(w, http.StatusConflict, "cluster is involved in an in-progress server transfer")
+				writeCode(w, http.StatusConflict, "cluster_in_transfer", "cluster is involved in an in-progress server transfer")
 				return
 			}
 		}
@@ -266,12 +267,12 @@ func (s *Server) handleClusterNodes(w http.ResponseWriter, r *http.Request) {
 	}
 	clients, err := s.Registry.For(c.ID)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "cluster unavailable: "+err.Error())
+		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("cluster_unavailable", "cluster unavailable", err))
 		return
 	}
 	nl, err := clients.Clientset.CoreV1().Nodes().List(r.Context(), metav1.ListOptions{})
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
 	out := make([]nodeInfo, 0, len(nl.Items))
@@ -317,12 +318,12 @@ func (s *Server) handleClusterStorageClasses(w http.ResponseWriter, r *http.Requ
 	}
 	clients, err := s.Registry.For(c.ID)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "cluster unavailable: "+err.Error())
+		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("cluster_unavailable", "cluster unavailable", err))
 		return
 	}
 	scl, err := clients.Clientset.StorageV1().StorageClasses().List(r.Context(), metav1.ListOptions{})
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
 	out := make([]storageClassInfo, 0, len(scl.Items))
@@ -340,13 +341,13 @@ func (s *Server) handleClusterStorageClasses(w http.ResponseWriter, r *http.Requ
 func (s *Server) lookupCluster(w http.ResponseWriter, r *http.Request) (*models.Cluster, bool) {
 	id, ok := pathID(r, "cid")
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid cluster id")
+		writeCode(w, http.StatusBadRequest, "invalid_id", "invalid cluster id")
 		return nil, false
 	}
 	c, err := s.Store.GetCluster(id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "cluster not found")
+			writeCode(w, http.StatusNotFound, "cluster_not_found", "cluster not found")
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}

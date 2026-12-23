@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/reconciler"
 	"github.com/lolozini/quetzal/internal/store"
@@ -43,12 +43,12 @@ func (s *Server) handleSetNetworkSettings(w http.ResponseWriter, r *http.Request
 	}
 	var req networkSettingsRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	host := strings.TrimSpace(req.EndpointHost)
 	if err := checkEndpointHost(host); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	if err := s.Store.SetSetting(store.SettingEndpointHost, host); err != nil {
@@ -73,7 +73,7 @@ func checkEndpointHost(host string) error {
 		ok = ok && len(validation.IsDNS1123Label(strings.ToLower(label))) == 0
 	}
 	if !ok {
-		return fmt.Errorf("%q is not a host name or an IP address: give the name or address players connect to, without scheme or port (play.example.com)", host)
+		return apierr.Newf("endpoint_host_invalid", apierr.Params{"host": host}, "%q is not a host name or an IP address: give the name or address players connect to, without scheme or port (play.example.com)", host)
 	}
 	return nil
 }

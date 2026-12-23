@@ -11,6 +11,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/lolozini/quetzal/internal/apierr"
 )
 
 // Validate checks a value given to a variable against the variable's rules,
@@ -30,7 +32,7 @@ func (v TemplateVariable) Validate(value string) error {
 	rules := splitRules(v.Rules)
 	if strings.TrimSpace(value) == "" {
 		if v.Required || slices.Contains(rules, "required") {
-			return fmt.Errorf("variable %q is required", v.EnvVariable)
+			return apierr.Newf("variable_required", apierr.Params{"variable": v.EnvVariable}, "variable %q is required", v.EnvVariable)
 		}
 		return nil
 	}
@@ -38,7 +40,8 @@ func (v TemplateVariable) Validate(value string) error {
 	for _, rule := range rules {
 		name, arg, _ := strings.Cut(rule, ":")
 		if err := checkRule(strings.TrimSpace(name), arg, value, numericRules); err != nil {
-			return fmt.Errorf("variable %q %s", v.EnvVariable, err.Error())
+			return apierr.Newf("variable_rule", apierr.Params{"variable": v.EnvVariable, "detail": err.Error()},
+				"variable %q %s", v.EnvVariable, err.Error())
 		}
 	}
 	return nil

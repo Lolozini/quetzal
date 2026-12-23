@@ -2,11 +2,11 @@ package api
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/store"
 )
@@ -16,7 +16,7 @@ import (
 // the migration consistent).
 func transferInProgress(w http.ResponseWriter, srv *models.Server) bool {
 	if srv.Transfer != nil {
-		writeError(w, http.StatusConflict, "a cluster transfer is in progress for this server")
+		writeCode(w, http.StatusConflict, "transfer_active", "a cluster transfer is in progress for this server")
 		return true
 	}
 	return false
@@ -35,7 +35,7 @@ func (s *Server) restoreInProgress(w http.ResponseWriter, srv *models.Server) bo
 		return true
 	}
 	if active {
-		writeError(w, http.StatusConflict, restoreActiveMessage)
+		writeCode(w, http.StatusConflict, "restore_active", restoreActiveMessage)
 		return true
 	}
 	return false
@@ -59,20 +59,20 @@ func (s *Server) transferTarget(req transferRequest) (*models.Cluster, error) {
 	case slug != "":
 		c, err := s.Store.GetClusterBySlug(slug)
 		if err != nil {
-			return nil, fmt.Errorf("unknown cluster %q", slug)
+			return nil, apierr.Newf("cluster_unknown", apierr.Params{"cluster": slug}, "unknown cluster %q", slug)
 		}
 		if req.TargetCluster != 0 && req.TargetCluster != c.ID {
-			return nil, fmt.Errorf("cluster %q and targetCluster %d are two different clusters", slug, req.TargetCluster)
+			return nil, apierr.Newf("transfer_target_ambiguous", apierr.Params{"cluster": slug, "targetCluster": req.TargetCluster}, "cluster %q and targetCluster %d are two different clusters", slug, req.TargetCluster)
 		}
 		return c, nil
 	case req.TargetCluster != 0:
 		c, err := s.Store.GetCluster(req.TargetCluster)
 		if err != nil {
-			return nil, errors.New("unknown target cluster")
+			return nil, apierr.New("cluster_unknown_target", "unknown target cluster")
 		}
 		return c, nil
 	}
-	return nil, errors.New(`name the target cluster: "cluster", its slug`)
+	return nil, apierr.New("transfer_target_required", `name the target cluster: "cluster", its slug`)
 }
 
 // handleTransferServer starts migrating a server to another cluster. It is an
@@ -98,7 +98,7 @@ func (s *Server) handleCancelTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if srv.Transfer == nil {
-		writeError(w, http.StatusConflict, "no transfer is in progress")
+		writeCode(w, http.StatusConflict, "transfer_not_active", "no transfer is in progress")
 		return
 	}
 	if srv.Transfer.Cancelled {
@@ -111,7 +111,7 @@ func (s *Server) handleCancelTransfer(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, store.ErrTransferChanged) {
 			code = http.StatusConflict
 		}
-		writeError(w, code, err.Error())
+		writeErr(w, code, err)
 		return
 	}
 	s.audit(r, srv.ID, "server.transfer", "cancel requested")
@@ -127,7 +127,7 @@ func (s *Server) handleTransferServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if srv.Transfer != nil {
-		writeError(w, http.StatusConflict, "a transfer is already in progress")
+		writeCode(w, http.StatusConflict, "transfer_active", "a transfer is already in progress")
 		return
 	}
 	if s.restoreInProgress(w, srv) || s.databaseImportInProgress(w, srv) {
@@ -135,23 +135,23 @@ func (s *Server) handleTransferServer(w http.ResponseWriter, r *http.Request) {
 	}
 	var req transferRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	// The target must be a real, registered cluster.
 	target, err := s.transferTarget(req)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	if target.ID == srv.ClusterID {
-		writeError(w, http.StatusBadRequest, "server is already on that cluster")
+		writeCode(w, http.StatusBadRequest, "transfer_same_cluster", "server is already on that cluster")
 		return
 	}
 	// Data crosses clusters via the backup target, so it must be configured.
 	cfg, err := s.Store.GetBackupConfig()
 	if err != nil || strings.TrimSpace(cfg.Endpoint) == "" || strings.TrimSpace(cfg.Bucket) == "" {
-		writeError(w, http.StatusBadRequest, "configure a backup target first (transfers move data through it)")
+		writeCode(w, http.StatusBadRequest, "transfer_needs_backup_target", "configure a backup target first (transfers move data through it)")
 		return
 	}
 
@@ -163,7 +163,7 @@ func (s *Server) handleTransferServer(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, store.ErrTransferActive) || errors.Is(err, store.ErrTransferOperationActive) || errors.Is(err, store.ErrTransferChanged) {
 			code = http.StatusConflict
 		}
-		writeError(w, code, err.Error())
+		writeErr(w, code, err)
 		return
 	}
 	s.audit(r, srv.ID, "server.transfer", "to cluster "+target.Slug)

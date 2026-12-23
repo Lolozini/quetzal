@@ -815,6 +815,7 @@ paths:
                 type: object
                 properties:
                   error: { type: string }
+                  code: { $ref: "#/components/schemas/ErrorCode" }
                   existing:
                     type: object
                     description: The key already registered
@@ -1522,6 +1523,7 @@ paths:
                 type: object
                 properties:
                   error: { type: string }
+                  code: { $ref: "#/components/schemas/ErrorCode" }
                   received: { type: integer, format: int64 }
         "411": { description: No Content-Length }
         "413": { description: The piece is over 32 MiB }
@@ -2696,6 +2698,8 @@ components:
             type: object
             properties:
               error: { type: string }
+              code: { $ref: "#/components/schemas/ErrorCode" }
+              params: { type: object, additionalProperties: true }
               existing:
                 type: object
                 properties:
@@ -2715,8 +2719,302 @@ components:
   schemas:
     Error:
       type: object
+      required: [error, code]
       properties:
-        error: { type: string }
+        error:
+          type: string
+          description: What went wrong, in English, for people. The wording may change.
+        code: { $ref: "#/components/schemas/ErrorCode" }
+        params:
+          type: object
+          additionalProperties: true
+          description: |
+            The values the sentence holds (a limit, a variable's name), when it
+            holds any. "detail" is the text of an error that comes from elsewhere
+            (Kubernetes, a mail server, a parser).
+    ErrorCode:
+      type: string
+      description: |
+        A stable name for the error, for programs to compare. A code keeps its
+        meaning; new ones appear, and an error that has a generic code today
+        (invalid_request, forbidden, not_found, conflict, internal...) may get
+        one of its own, so treat a code you do not know by its HTTP status.
+      enum:
+        - admin_account_superadmin_only
+        - admin_create_superadmin_only
+        - admin_delete_superadmin_only
+        - admin_grant_superadmin_only
+        - admin_required
+        - already_configured
+        - already_owner
+        - annotations_admin_only
+        - archive_format_unsupported
+        - authentication_required
+        - backup_credentials_required
+        - backup_endpoint_required
+        - backup_in_transfer
+        - backup_just_started
+        - backup_not_found
+        - backup_not_restorable
+        - backup_other_target
+        - backup_runner_superadmin_only
+        - backup_running
+        - backup_target_refused
+        - backups_not_configured
+        - body_unreadable
+        - channel_not_found
+        - channel_recipient_not_member
+        - channel_sender_fixed
+        - channel_sender_required
+        - channel_sender_superadmin_only
+        - channel_smtp_required
+        - channel_type_unknown
+        - channel_url_invalid
+        - cluster_fields_required
+        - cluster_has_servers
+        - cluster_in_transfer
+        - cluster_local_no_kubeconfig
+        - cluster_local_undeletable
+        - cluster_name_taken
+        - cluster_not_found
+        - cluster_unavailable
+        - cluster_unknown
+        - cluster_unknown_target
+        - cluster_unreachable
+        - confirmation_invalid
+        - conflict
+        - copy_source_required
+        - cpu_invalid
+        - cpu_limit_required
+        - cpu_negative
+        - credentials_changed
+        - cron_invalid
+        - cross_origin_blocked
+        - current_password_incorrect
+        - data_root_undeletable
+        - database_host_address_changed
+        - database_host_fields_required
+        - database_host_full
+        - database_host_in_use
+        - database_host_kind_invalid
+        - database_host_namespace_invalid
+        - database_host_namespace_taken
+        - database_host_not_found
+        - database_host_password_required
+        - database_host_tls_invalid
+        - database_host_tls_password_required
+        - database_host_unknown
+        - database_import_active
+        - database_import_running
+        - database_not_found
+        - database_provision_failed
+        - database_rotation_failed
+        - destination_required
+        - egg_fetch_failed
+        - egg_invalid
+        - egg_is_web_page
+        - email_invalid
+        - email_taken
+        - endpoint_host_invalid
+        - env_without_template_change
+        - event_type_unknown
+        - expose_type_invalid
+        - expose_without_ports
+        - file_name_duplicate
+        - file_name_invalid
+        - files_required
+        - files_starting
+        - files_too_many
+        - files_unavailable
+        - forbidden
+        - hibernation_address_limit_invalid
+        - if_exists_invalid
+        - image_not_offered
+        - image_required
+        - import_already_active
+        - import_just_started
+        - import_loading
+        - import_needs_files_permission
+        - import_not_waiting
+        - import_path_is_directory
+        - import_path_required
+        - internal
+        - invalid_body
+        - invalid_credentials
+        - invalid_id
+        - invalid_request
+        - invitation_account_exists
+        - invitation_expired
+        - invitation_not_found
+        - invitation_not_sent
+        - invitation_signup_disabled
+        - invitations_too_many
+        - keep_without_wipe
+        - key_not_found
+        - kubeconfig_invalid
+        - last_admin_delete
+        - last_admin_demote
+        - load_balancer_admin_only
+        - mail_address_refused
+        - mail_not_configured
+        - mail_send_failed
+        - memory_invalid
+        - memory_required
+        - memory_too_small
+        - method_not_allowed
+        - name_multiline
+        - name_required
+        - name_too_long
+        - name_without_slug
+        - no_pending_email
+        - node_ports_exhausted
+        - not_found
+        - notification_delivery_failed
+        - notifications_disabled
+        - own_account_page
+        - own_account_undeletable
+        - owner_only_access
+        - password_too_short
+        - path_outside_data
+        - permission_denied
+        - permission_invalid
+        - permission_required
+        - pod_unreadable
+        - port_duplicate
+        - port_invalid
+        - port_name_duplicate
+        - port_name_invalid
+        - port_name_too_long
+        - port_primary_duplicate
+        - ports_too_many
+        - power_action_invalid
+        - protocol_invalid
+        - proxy_protocol_needs_proxy
+        - public_address_admin_only
+        - public_host_invalid
+        - public_port_out_of_range
+        - public_port_unknown
+        - quota_cpu
+        - quota_invalid
+        - quota_memory
+        - quota_servers
+        - quota_storage
+        - rate_limited
+        - reach_not_allowed
+        - reach_other_cluster
+        - reach_server_unknown
+        - reach_too_many
+        - recipient_required
+        - reinstall_keep_invalid
+        - reply_to_invalid
+        - reset_token_invalid
+        - restore_active
+        - restore_already_active
+        - restore_needs_databases_permission
+        - role_in_use
+        - role_name_required
+        - role_name_taken
+        - role_not_found
+        - role_unknown
+        - route_not_found
+        - schedule_active
+        - schedule_limit_reached
+        - schedule_not_found
+        - sender_invalid
+        - sender_required
+        - server_creation_disabled
+        - server_fields_required
+        - server_no_pod
+        - server_not_found
+        - server_not_running
+        - server_not_suspended
+        - server_reaches_itself
+        - server_running_import
+        - server_running_restore
+        - server_suspended
+        - server_without_owner
+        - session_required
+        - session_required_admin
+        - setup_code_invalid
+        - sftp_unreadable
+        - ssh_key_invalid
+        - ssh_key_taken
+        - startup_admin_only
+        - startup_invalid
+        - startup_too_long
+        - storage_not_allowed
+        - storage_size_invalid
+        - storage_size_not_positive
+        - storage_type_unsupported
+        - superadmin_has_all_permissions
+        - task_action_invalid
+        - task_action_unknown
+        - task_command_required
+        - task_delay_invalid
+        - task_permission_missing
+        - task_required
+        - tasks_too_many
+        - template_change_forbidden
+        - template_copy_no_slug
+        - template_data_path_invalid
+        - template_exists
+        - template_in_use
+        - template_json_invalid
+        - template_name_required
+        - template_not_found
+        - template_ports_invalid
+        - template_unknown
+        - template_without_image
+        - template_without_install
+        - template_without_install_wipe
+        - time_zone_unknown
+        - too_large
+        - transfer_active
+        - transfer_changed
+        - transfer_needs_backup_target
+        - transfer_not_active
+        - transfer_same_cluster
+        - transfer_target_ambiguous
+        - transfer_target_required
+        - two_factor_already_enabled
+        - two_factor_code_invalid
+        - two_factor_enrollment_required
+        - two_factor_not_enabled
+        - two_factor_not_started
+        - two_factor_own_account
+        - two_factor_policy_invalid
+        - two_factor_policy_needs_own
+        - unauthorized
+        - unavailable
+        - upload_busy
+        - upload_incomplete
+        - upload_kind_invalid
+        - upload_length_required
+        - upload_limit_reached
+        - upload_name_required
+        - upload_not_found
+        - upload_offset_invalid
+        - upload_offset_mismatch
+        - upload_past_end
+        - upload_piece_too_large
+        - upload_size_invalid
+        - upload_size_unreadable
+        - upstream_failed
+        - url_required
+        - user_already_owner
+        - user_not_found
+        - user_owns_servers
+        - username_characters
+        - username_length
+        - username_start
+        - username_taken
+        - variable_not_an_option
+        - variable_not_editable
+        - variable_required
+        - variable_rule
+        - variable_unknown
+        - volume_too_large
+        - wake_protocol_invalid
     Credentials:
       type: object
       required: [username, password]

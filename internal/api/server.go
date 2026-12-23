@@ -23,6 +23,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/cluster"
 	"github.com/lolozini/quetzal/internal/dbprovision"
 	"github.com/lolozini/quetzal/internal/models"
@@ -243,7 +244,7 @@ func tooManyRequests(w http.ResponseWriter, retryAfter int) {
 	if retryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 	}
-	writeError(w, http.StatusTooManyRequests, "too many requests, slow down")
+	writeCode(w, http.StatusTooManyRequests, "rate_limited", "too many requests, slow down")
 }
 
 // clientsFor returns the Kubernetes clientset + rest config for a server's
@@ -461,9 +462,9 @@ func jsonMisses(mux *http.ServeMux) http.Handler {
 		}
 		switch rec.code {
 		case http.StatusMethodNotAllowed:
-			writeError(w, rec.code, "this route does not take "+r.Method)
+			writeErr(w, rec.code, apierr.Newf("method_not_allowed", apierr.Params{"method": r.Method}, "this route does not take %s", r.Method))
 		default:
-			writeError(w, http.StatusNotFound, "no such API route")
+			writeCode(w, http.StatusNotFound, "route_not_found", "no such API route")
 		}
 	})
 }
@@ -490,7 +491,7 @@ func (s *Server) csrf(next http.Handler) http.Handler {
 			// safe, no state change
 		default:
 			if !s.sameOriginRequest(r) {
-				writeError(w, http.StatusForbidden, "cross-origin request blocked")
+				writeCode(w, http.StatusForbidden, "cross_origin_blocked", "cross-origin request blocked")
 				return
 			}
 		}
@@ -525,15 +526,14 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, err := s.currentUser(r)
 		if err != nil {
-			writeError(w, http.StatusUnauthorized, "authentication required")
+			writeCode(w, http.StatusUnauthorized, "authentication_required", "authentication required")
 			return
 		}
 		// A panel that requires a second factor must not be usable without one.
 		// The session stays valid so the account can enrol; everything else is
 		// refused with a code the UI turns into an enrolment prompt.
 		if s.twoFactorMissing(user) && !twoFactorExempt(r.URL.Path) {
-			writeError(w, http.StatusForbidden,
-				"this panel requires two-factor authentication — enable it in Account to continue")
+			writeCode(w, http.StatusForbidden, "two_factor_enrollment_required", "this panel requires two-factor authentication — enable it in Account to continue")
 			return
 		}
 		ctx := context.WithValue(r.Context(), userCtxKey, user)
@@ -551,10 +551,10 @@ func (s *Server) sessionAuth(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if viaAPIKey(r) {
 			if _, err := s.resolveCurrentUser(r, false); err != nil {
-				writeError(w, http.StatusUnauthorized, "authentication required")
+				writeCode(w, http.StatusUnauthorized, "authentication_required", "authentication required")
 				return
 			}
-			writeError(w, http.StatusForbidden, "this needs a signed-in session: an API key cannot change the account's address, password, two-factor setting or keys")
+			writeCode(w, http.StatusForbidden, "session_required", "this needs a signed-in session: an API key cannot change the account's address, password, two-factor setting or keys")
 			return
 		}
 		inner.ServeHTTP(w, r)
@@ -574,7 +574,7 @@ func viaAPIKey(r *http.Request) bool {
 // key, as scripts do, is unchanged.
 func adminStandingNeedsSession(w http.ResponseWriter, r *http.Request) bool {
 	if viaAPIKey(r) {
-		writeError(w, http.StatusForbidden, "this needs a signed-in session: an API key cannot give an account administrator standing, or change the credentials of one that has it")
+		writeCode(w, http.StatusForbidden, "session_required_admin", "this needs a signed-in session: an API key cannot give an account administrator standing, or change the credentials of one that has it")
 		return false
 	}
 	return true
@@ -698,16 +698,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
-}
-
-func writeError(w http.ResponseWriter, status int, msg string) {
-	// A failure of the panel's own (a database error, say) was answered and
-	// forgotten, so the log had nothing to show for it. A 503 is left out: it
-	// answers states the UI polls through, a stopped server's stats for one.
-	if status == http.StatusInternalServerError {
-		log.Printf("answered %d: %s", status, msg)
-	}
-	writeJSON(w, status, map[string]string{"error": msg})
 }
 
 // writeCount reports how many rows exist behind a paged response, so a client

@@ -7,6 +7,15 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- Every error of the API carries a stable `code` beside its English sentence
+  (`{"error": "username already taken", "code": "username_taken"}`), and the
+  values the sentence holds in `params`. `error` reads as before, so a client
+  that shows or compares it is unaffected; compare `code` from now on. The
+  codes are listed in the OpenAPI description (`ErrorCode`). The panel uses
+  them, and so shows in French many refusals it left in English.
+
 ## [0.21.5] - 2026-12-12
 
 A security release that closes the review's last findings. In proxy mode one

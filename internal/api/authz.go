@@ -102,9 +102,9 @@ func (s *Server) requireServer(w http.ResponseWriter, r *http.Request, perm stri
 		return srv, true
 	}
 	if s.can(u, srv, models.PermView) {
-		writeError(w, http.StatusForbidden, "insufficient permissions")
+		writeCode(w, http.StatusForbidden, "permission_denied", "insufficient permissions")
 	} else {
-		writeError(w, http.StatusNotFound, "server not found")
+		writeCode(w, http.StatusNotFound, "server_not_found", "server not found")
 	}
 	return nil, false
 }
@@ -119,7 +119,7 @@ func refuseSuspended(w http.ResponseWriter, u *models.User, srv *models.Server) 
 	if srv.DesiredState != models.StateSuspended || u.HasAdminPerm(models.AdminPermServers) {
 		return false
 	}
-	writeError(w, http.StatusConflict, "server is suspended by an administrator")
+	writeCode(w, http.StatusConflict, "server_suspended", "server is suspended by an administrator")
 	return true
 }
 
@@ -129,7 +129,7 @@ func refuseSuspended(w http.ResponseWriter, u *models.User, srv *models.Server) 
 func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 	u := userFrom(r.Context())
 	if u == nil || !u.IsAdmin {
-		writeError(w, http.StatusForbidden, "admin privileges required")
+		writeCode(w, http.StatusForbidden, "admin_required", "admin privileges required")
 		return false
 	}
 	return true
@@ -141,7 +141,7 @@ func (s *Server) requireAdminPerm(w http.ResponseWriter, r *http.Request, perm s
 	if u := userFrom(r.Context()); u.HasAdminPerm(perm) {
 		return true
 	}
-	writeError(w, http.StatusForbidden, "admin privileges required")
+	writeCode(w, http.StatusForbidden, "admin_required", "admin privileges required")
 	return false
 }
 

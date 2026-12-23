@@ -1,8 +1,9 @@
 package models
 
 import (
-	"errors"
 	"strings"
+
+	"github.com/lolozini/quetzal/internal/apierr"
 )
 
 // MaxUsernameLen bounds a username. The column holds 190, and a 204-character
@@ -18,15 +19,15 @@ const MaxUsernameLen = 64
 // apart by case alone is refused where accounts are made.
 func ValidUsername(name string) error {
 	if len(name) < 3 || len(name) > MaxUsernameLen {
-		return errors.New("a username is 3 to 64 characters")
+		return apierr.New("username_length", "a username is 3 to 64 characters")
 	}
 	for i, r := range name {
 		alnum := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
 		if i == 0 && !alnum {
-			return errors.New("a username starts with a letter or a digit")
+			return apierr.New("username_start", "a username starts with a letter or a digit")
 		}
 		if !alnum && !strings.ContainsRune("._-", r) {
-			return errors.New("a username is letters, digits, dots, dashes and underscores")
+			return apierr.New("username_characters", "a username is letters, digits, dots, dashes and underscores")
 		}
 	}
 	return nil

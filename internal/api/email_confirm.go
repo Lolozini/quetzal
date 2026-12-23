@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/auth"
 	"github.com/lolozini/quetzal/internal/mailtmpl"
 	"github.com/lolozini/quetzal/internal/models"
@@ -53,7 +54,7 @@ func (s *Server) sendEmailConfirmation(w http.ResponseWriter, r *http.Request, c
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	if err := s.Mailer(ctx, cfg, []string{address}, m); err != nil {
-		writeError(w, http.StatusBadGateway, "could not send the confirmation mail: "+err.Error())
+		writeErr(w, http.StatusBadGateway, apierr.Detail("mail_send_failed", "could not send the confirmation mail", err))
 		return false
 	}
 	if err := s.Store.StartEmailConfirmation(&models.EmailConfirmation{
@@ -75,12 +76,12 @@ func (s *Server) handleResendEmailConfirmation(w http.ResponseWriter, r *http.Re
 		address = u.Email
 	}
 	if address == "" {
-		writeError(w, http.StatusConflict, "there is no address to confirm")
+		writeCode(w, http.StatusConflict, "no_pending_email", "there is no address to confirm")
 		return
 	}
 	cfg, base := s.confirmationMail()
 	if cfg == nil {
-		writeError(w, http.StatusConflict, "the panel cannot send mail: an administrator has to set up email and the panel's public URL")
+		writeCode(w, http.StatusConflict, "mail_not_configured", "the panel cannot send mail: an administrator has to set up email and the panel's public URL")
 		return
 	}
 	if !s.sendEmailConfirmation(w, r, cfg, base, u, address) {
@@ -113,21 +114,21 @@ func (s *Server) handleConfirmEmail(w http.ResponseWriter, r *http.Request) {
 		Token string `json:"token"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	token := strings.TrimSpace(req.Token)
 	if token == "" {
-		writeError(w, http.StatusBadRequest, store.ErrConfirmationInvalid.Error())
+		writeErr(w, http.StatusBadRequest, store.ErrConfirmationInvalid)
 		return
 	}
 	u, err := s.Store.ConfirmEmail(hashToken(token))
 	switch {
 	case errors.Is(err, store.ErrConfirmationInvalid):
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	case errors.Is(err, store.ErrDuplicate):
-		writeError(w, http.StatusConflict, "another account took this email address meanwhile")
+		writeCode(w, http.StatusConflict, "email_taken", "another account took this email address meanwhile")
 		return
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, err.Error())

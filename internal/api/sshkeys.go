@@ -2,7 +2,6 @@ package api
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -10,6 +9,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/reconciler"
 	"github.com/lolozini/quetzal/internal/store"
@@ -32,12 +32,12 @@ func (s *Server) handleAddSSHKey(w http.ResponseWriter, r *http.Request) {
 		PublicKey string `json:"publicKey"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	pub, comment, _, _, err := ssh.ParseAuthorizedKey([]byte(req.PublicKey))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid SSH public key")
+		writeCode(w, http.StatusBadRequest, "ssh_key_invalid", "invalid SSH public key")
 		return
 	}
 	name := strings.TrimSpace(req.Name)
@@ -56,15 +56,15 @@ func (s *Server) handleAddSSHKey(w http.ResponseWriter, r *http.Request) {
 	// Once per account: with two rows for one key, deleting either left the key
 	// working through the other, so "revoke" revoked nothing.
 	if old, err := s.Store.SSHKeyByFingerprint(u.ID, key.Fingerprint); err == nil {
-		writeJSON(w, http.StatusConflict, map[string]any{
-			"error":    fmt.Sprintf("this key is already on your account, as %q", old.Name),
+		writeErrWith(w, http.StatusConflict, apierr.Newf("ssh_key_taken", apierr.Params{"name": old.Name},
+			"this key is already on your account, as %q", old.Name), map[string]any{
 			"existing": map[string]any{"id": old.ID, "name": old.Name},
 		})
 		return
 	}
 	if err := s.Store.AddSSHKey(key); err != nil {
 		if errors.Is(err, store.ErrDuplicate) {
-			writeError(w, http.StatusConflict, "this key is already on your account")
+			writeCode(w, http.StatusConflict, "ssh_key_taken", "this key is already on your account")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "could not store key")
@@ -78,12 +78,12 @@ func (s *Server) handleDeleteSSHKey(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r.Context())
 	id, ok := pathID(r, "kid")
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid id")
+		writeCode(w, http.StatusBadRequest, "invalid_id", "invalid id")
 		return
 	}
 	key, err := s.Store.GetSSHKey(id)
 	if err != nil || key.UserID != u.ID {
-		writeError(w, http.StatusNotFound, "key not found")
+		writeCode(w, http.StatusNotFound, "key_not_found", "key not found")
 		return
 	}
 	if err := s.Store.DeleteSSHKey(key.ID); err != nil {
@@ -111,7 +111,7 @@ func (s *Server) handleServerSFTP(w http.ResponseWriter, r *http.Request) {
 	if srv.SFTP.Enabled {
 		cs, _, err := s.clientsFor(srv)
 		if err != nil {
-			writeError(w, http.StatusServiceUnavailable, "could not reach the server's cluster")
+			writeCode(w, http.StatusServiceUnavailable, "cluster_unreachable", "could not reach the server's cluster")
 			return
 		}
 		svc, err := cs.CoreV1().Services(srv.Namespace).Get(r.Context(), reconciler.SFTPServiceName, metav1.GetOptions{})
@@ -122,7 +122,7 @@ func (s *Server) handleServerSFTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		} else if !apierrors.IsNotFound(err) {
-			writeError(w, http.StatusServiceUnavailable, "could not read SFTP service")
+			writeCode(w, http.StatusServiceUnavailable, "sftp_unreadable", "could not read SFTP service")
 			return
 		}
 		// Advertise the configured DNS name (or the detected node address) so the

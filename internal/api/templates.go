@@ -9,6 +9,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/egg"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/store"
@@ -44,12 +45,12 @@ func (s *Server) handleImportEgg(w http.ResponseWriter, r *http.Request) {
 	}
 	data, err := io.ReadAll(io.LimitReader(r.Body, maxTemplateBody))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "could not read body")
+		writeCode(w, http.StatusBadRequest, "body_unreadable", "could not read body")
 		return
 	}
 	t, err := egg.Parse(data)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, eggParseError(data, err))
+		writeErr(w, http.StatusBadRequest, eggParseError(data, err))
 		return
 	}
 	s.saveImport(w, r, t, "template.import")
@@ -65,7 +66,7 @@ func (s *Server) handleImportEgg(w http.ResponseWriter, r *http.Request) {
 func (s *Server) saveImport(w http.ResponseWriter, r *http.Request, t *models.Template, action string) {
 	ifExists := r.URL.Query().Get("ifExists")
 	if ifExists != "" && ifExists != "replace" && ifExists != "copy" {
-		writeError(w, http.StatusBadRequest, `ifExists must be "replace" or "copy"`)
+		writeCode(w, http.StatusBadRequest, "if_exists_invalid", `ifExists must be "replace" or "copy"`)
 		return
 	}
 	detail := t.Slug
@@ -79,15 +80,16 @@ func (s *Server) saveImport(w http.ResponseWriter, r *http.Request, t *models.Te
 		detail += fmt.Sprintf(" (replaced version %d)", existing.Version)
 	case ifExists == "copy":
 		if !s.copySlug(t) {
-			writeError(w, http.StatusConflict, "no free slug for a copy of "+t.Slug)
+			writeErr(w, http.StatusConflict, apierr.Newf("template_copy_no_slug", apierr.Params{"slug": t.Slug}, "no free slug for a copy of %s", t.Slug))
 			return
 		}
 		detail = t.Slug + " (copy of " + existing.Slug + ")"
 	default:
 		n, _ := s.Store.CountServersByTemplate(existing.ID)
-		writeJSON(w, http.StatusConflict, map[string]any{
-			"error": fmt.Sprintf("a template %q (%s, version %d) already exists, used by %d server(s): replace it (a running server keeps the version it started with until it restarts), or import this one as a new template",
-				existing.Name, existing.Slug, existing.Version, n),
+		writeErrWith(w, http.StatusConflict, apierr.Newf("template_exists",
+			apierr.Params{"name": existing.Name, "slug": existing.Slug, "version": existing.Version, "servers": n},
+			"a template %q (%s, version %d) already exists, used by %d server(s): replace it (a running server keeps the version it started with until it restarts), or import this one as a new template",
+			existing.Name, existing.Slug, existing.Version, n), map[string]any{
 			"existing": map[string]any{"slug": existing.Slug, "name": existing.Name, "version": existing.Version, "servers": n},
 		})
 		return
@@ -128,16 +130,16 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	data, err := io.ReadAll(io.LimitReader(r.Body, maxTemplateBody))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "could not read body")
+		writeCode(w, http.StatusBadRequest, "body_unreadable", "could not read body")
 		return
 	}
 	var t models.Template
 	if err := json.Unmarshal(data, &t); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid template JSON: "+err.Error())
+		writeErr(w, http.StatusBadRequest, apierr.Detail("template_json_invalid", "invalid template JSON", err))
 		return
 	}
 	if strings.TrimSpace(t.Name) == "" {
-		writeError(w, http.StatusBadRequest, "template name is required")
+		writeCode(w, http.StatusBadRequest, "template_name_required", "template name is required")
 		return
 	}
 	// The data path is where the volume mounts and where the file manager is
@@ -145,18 +147,17 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	// start and a file manager rooted somewhere it should not be.
 	if p := t.DataPath; p != "" {
 		if !strings.HasPrefix(p, "/") || path.Clean(p) != p || p == "/" {
-			writeError(w, http.StatusBadRequest,
-				`dataPath must be an absolute, already-clean directory other than "/" (e.g. /home/container)`)
+			writeCode(w, http.StatusBadRequest, "template_data_path_invalid", `dataPath must be an absolute, already-clean directory other than "/" (e.g. /home/container)`)
 			return
 		}
 	}
 	if !models.ValidWakeProtocol(t.WakeProtocol) {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("wakeProtocol must be %q, %q or empty", models.WakeAnyConnection, models.WakeMinecraft))
+		writeErr(w, http.StatusBadRequest, apierr.Newf("wake_protocol_invalid", nil, "wakeProtocol must be %q, %q or empty", models.WakeAnyConnection, models.WakeMinecraft))
 		return
 	}
 	keep, err := models.CleanKeepPaths(t.ReinstallKeep)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "reinstallKeep: "+err.Error())
+		writeErr(w, http.StatusBadRequest, apierr.Detail("reinstall_keep_invalid", "reinstallKeep", err))
 		return
 	}
 	t.ReinstallKeep = keep
@@ -208,7 +209,7 @@ func (s *Server) handleDeleteTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n, _ := s.Store.CountServersByTemplate(t.ID); n > 0 {
-		writeError(w, http.StatusConflict, fmt.Sprintf("%d server(s) still use this template", n))
+		writeErr(w, http.StatusConflict, apierr.Newf("template_in_use", apierr.Params{"servers": n}, "%d server(s) still use this template", n))
 		return
 	}
 	if err := s.Store.DeleteTemplate(t.ID); err != nil {
@@ -224,7 +225,7 @@ func (s *Server) lookupTemplate(w http.ResponseWriter, r *http.Request) (*models
 	t, err := s.Store.GetTemplateBySlug(slug)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "template not found")
+			writeCode(w, http.StatusNotFound, "template_not_found", "template not found")
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}

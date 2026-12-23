@@ -3,9 +3,9 @@ package api
 import (
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/store"
 )
@@ -70,7 +70,7 @@ func sanitizeAdminPerms(in []string) ([]string, error) {
 	seen := make(map[string]bool, len(in))
 	for _, p := range in {
 		if !models.ValidAdminPermission(p) {
-			return nil, errors.New("invalid permission: " + p)
+			return nil, apierr.Newf("permission_invalid", apierr.Params{"permission": p}, "invalid permission: %s", p)
 		}
 		seen[p] = true
 	}
@@ -89,23 +89,23 @@ func (s *Server) handleCreateAdminRole(w http.ResponseWriter, r *http.Request) {
 	}
 	var req adminRoleRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" || len(name) > 190 {
-		writeError(w, http.StatusBadRequest, "name is required (<=190 chars)")
+		writeCode(w, http.StatusBadRequest, "role_name_required", "name is required (<=190 chars)")
 		return
 	}
 	perms, err := sanitizeAdminPerms(req.Permissions)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	role := &models.AdminRole{Name: name, Description: strings.TrimSpace(req.Description), Permissions: perms}
 	if err := s.Store.CreateAdminRole(role); err != nil {
 		if isUniqueViolation(err) {
-			writeError(w, http.StatusConflict, "a role with that name already exists")
+			writeCode(w, http.StatusConflict, "role_name_taken", "a role with that name already exists")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -125,22 +125,22 @@ func (s *Server) handleUpdateAdminRole(w http.ResponseWriter, r *http.Request) {
 	}
 	var req adminRoleRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" || len(name) > 190 {
-		writeError(w, http.StatusBadRequest, "name is required (<=190 chars)")
+		writeCode(w, http.StatusBadRequest, "role_name_required", "name is required (<=190 chars)")
 		return
 	}
 	perms, err := sanitizeAdminPerms(req.Permissions)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	if err := s.Store.UpdateAdminRole(role.ID, name, strings.TrimSpace(req.Description), perms); err != nil {
 		if isUniqueViolation(err) {
-			writeError(w, http.StatusConflict, "a role with that name already exists")
+			writeCode(w, http.StatusConflict, "role_name_taken", "a role with that name already exists")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -165,7 +165,7 @@ func (s *Server) handleDeleteAdminRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n > 0 {
-		writeError(w, http.StatusConflict, "role is assigned to "+strconv.FormatInt(n, 10)+" user(s); reassign them first")
+		writeErr(w, http.StatusConflict, apierr.Newf("role_in_use", apierr.Params{"users": n}, "role is assigned to %d user(s); reassign them first", n))
 		return
 	}
 	if err := s.Store.DeleteAdminRole(role.ID); err != nil {
@@ -189,18 +189,18 @@ func (s *Server) handleSetUserAdminRole(w http.ResponseWriter, r *http.Request) 
 		RoleID *uint `json:"roleId"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	if target.IsAdmin {
-		writeError(w, http.StatusConflict, "superadmins already hold every admin permission")
+		writeCode(w, http.StatusConflict, "superadmin_has_all_permissions", "superadmins already hold every admin permission")
 		return
 	}
 	detail := target.Username + ": none"
 	if req.RoleID != nil {
 		role, err := s.Store.GetAdminRole(*req.RoleID)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "no such role")
+			writeCode(w, http.StatusBadRequest, "role_unknown", "no such role")
 			return
 		}
 		detail = target.Username + ": " + role.Name
@@ -217,13 +217,13 @@ func (s *Server) handleSetUserAdminRole(w http.ResponseWriter, r *http.Request) 
 func (s *Server) lookupAdminRole(w http.ResponseWriter, r *http.Request) (*models.AdminRole, bool) {
 	id, ok := pathID(r, "rid")
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid role id")
+		writeCode(w, http.StatusBadRequest, "invalid_id", "invalid role id")
 		return nil, false
 	}
 	role, err := s.Store.GetAdminRole(id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "role not found")
+			writeCode(w, http.StatusNotFound, "role_not_found", "role not found")
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/mailtmpl"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/notify"
@@ -63,7 +64,7 @@ func (s *Server) handleSetEmailSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	var req emailSettingsRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	if err := s.Store.SetSetting(store.SettingPublicURL, strings.TrimSpace(req.PublicURL)); err != nil {
@@ -82,18 +83,18 @@ func (s *Server) handleSetEmailSettings(w http.ResponseWriter, r *http.Request) 
 	// Refused here rather than by the relay on every send, password resets
 	// included, which nobody sees until someone needs one.
 	if strings.TrimSpace(req.From) == "" {
-		writeError(w, http.StatusBadRequest, "from is required: the email address the panel's mail comes from")
+		writeCode(w, http.StatusBadRequest, "sender_required", "from is required: the email address the panel's mail comes from")
 		return
 	}
 	if _, err := notify.ParseFrom(req.From); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, apierr.Detail("sender_invalid", "", err))
 		return
 	}
 	// An address a reader can write back to. Mail from a noreply@ address
 	// nobody answers is read as less legitimate, by people and by filters.
 	if rt := strings.TrimSpace(req.ReplyTo); rt != "" {
 		if _, err := notify.ParseFrom(rt); err != nil {
-			writeError(w, http.StatusBadRequest, "reply-to: "+err.Error())
+			writeErr(w, http.StatusBadRequest, apierr.Detail("reply_to_invalid", "reply-to", err))
 			return
 		}
 	}
@@ -142,12 +143,12 @@ func (s *Server) handleTestEmail(w http.ResponseWriter, r *http.Request) {
 		to = strings.TrimSpace(userFrom(r.Context()).Email)
 	}
 	if to == "" {
-		writeError(w, http.StatusBadRequest, "no recipient (set your account email or pass one)")
+		writeCode(w, http.StatusBadRequest, "recipient_required", "no recipient (set your account email or pass one)")
 		return
 	}
 	cfg, _ := s.Store.GetSMTPConfig()
 	if len(cfg) == 0 {
-		writeError(w, http.StatusBadRequest, "email is not configured")
+		writeCode(w, http.StatusBadRequest, "mail_not_configured", "email is not configured")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
@@ -158,7 +159,7 @@ func (s *Server) handleTestEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Mailer(ctx, cfg, []string{to}, m); err != nil {
-		writeError(w, http.StatusBadGateway, "send failed: "+err.Error())
+		writeErr(w, http.StatusBadGateway, apierr.Detail("mail_send_failed", "send failed", err))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

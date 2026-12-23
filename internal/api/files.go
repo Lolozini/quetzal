@@ -20,6 +20,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/console"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/reconciler"
@@ -77,7 +78,7 @@ func jail(root, rel string) string {
 func outsideRoot(w http.ResponseWriter, paths ...string) bool {
 	for _, p := range paths {
 		if c := path.Clean(strings.TrimLeft(p, "/")); c == ".." || strings.HasPrefix(c, "../") {
-			writeError(w, http.StatusBadRequest, "path escapes the data directory: "+p)
+			writeErr(w, http.StatusBadRequest, apierr.Newf("path_outside_data", apierr.Params{"path": p}, "path escapes the data directory: %s", p))
 			return true
 		}
 	}
@@ -110,17 +111,17 @@ func (s *Server) fileContext(w http.ResponseWriter, r *http.Request) (srv *model
 	root = s.dataRoot(srv)
 	cs, cfg, err := s.clientsFor(srv)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "target cluster unavailable: "+err.Error())
+		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("cluster_unavailable", "target cluster unavailable", err))
 		return nil, "", nil, nil, "", false
 	}
 	pod, err = s.dataPodName(r.Context(), cs, srv.Namespace, srv.Slug)
 	var unavailable errDataUnavailable
 	switch {
 	case errors.As(err, &unavailable):
-		writeError(w, http.StatusServiceUnavailable, "file management is unavailable: "+unavailable.msg)
+		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("files_unavailable", "file management is unavailable", unavailable))
 		return nil, "", nil, nil, "", false
 	case err != nil:
-		writeError(w, http.StatusConflict, "file management is temporarily unavailable (the data manager is starting, or a restore is in progress)")
+		writeCode(w, http.StatusConflict, "files_starting", "file management is temporarily unavailable (the data manager is starting, or a restore is in progress)")
 		return nil, "", nil, nil, "", false
 	}
 	return srv, root, cs, cfg, pod, true
@@ -574,7 +575,7 @@ func (s *Server) handleWriteFile(w http.ResponseWriter, r *http.Request) {
 		if r.ContentLength <= maxRetriableWrite {
 			buf, err := io.ReadAll(body)
 			if err != nil {
-				writeError(w, http.StatusBadRequest, "could not read body")
+				writeCode(w, http.StatusBadRequest, "body_unreadable", "could not read body")
 				return
 			}
 			retry, src = buf, bytes.NewReader(buf)
@@ -625,7 +626,7 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 	}
 	rel := r.URL.Query().Get("path")
 	if path.Clean("/"+rel) == "/" {
-		writeError(w, http.StatusBadRequest, "refusing to delete the data root")
+		writeCode(w, http.StatusBadRequest, "data_root_undeletable", "refusing to delete the data root")
 		return
 	}
 	full := jail(root, rel)
@@ -648,7 +649,7 @@ func (s *Server) handleRenameFile(w http.ResponseWriter, r *http.Request) {
 	from := jail(root, r.URL.Query().Get("path"))
 	toRel := r.URL.Query().Get("to")
 	if strings.TrimSpace(toRel) == "" {
-		writeError(w, http.StatusBadRequest, "missing 'to'")
+		writeCode(w, http.StatusBadRequest, "destination_required", "missing 'to'")
 		return
 	}
 	to := jail(root, toRel)

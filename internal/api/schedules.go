@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/scheduler"
 	"github.com/lolozini/quetzal/internal/store"
@@ -62,16 +63,16 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	var req scheduleRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	tasks, err := validateSchedule(req)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	if err := s.authorizeTasks(r, srv, tasks); err != nil {
-		writeError(w, http.StatusForbidden, err.Error())
+		writeErr(w, http.StatusForbidden, err)
 		return
 	}
 	sc := &models.Schedule{
@@ -91,7 +92,8 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Store.CreateSchedule(sc); err != nil {
 		if errors.Is(err, store.ErrTooManySchedules) {
-			writeError(w, http.StatusConflict, err.Error()+"; delete one first")
+			writeErr(w, http.StatusConflict, apierr.Newf("schedule_limit_reached", apierr.Params{"max": models.MaxSchedulesPerServer},
+				"%v; delete one first", err))
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}
@@ -108,7 +110,7 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	var patch schedulePatch
 	if err := decodeJSON(r, &patch); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	// Seed the request from what is stored, then overlay only the fields the
@@ -141,7 +143,7 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	tasks, err := validateSchedule(req)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	// Turning a schedule off, or renaming it, causes nothing to run: a subuser
@@ -150,7 +152,7 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	// authorized like a fresh chain.
 	if req.Enabled || !sameChain(sc.TaskChain(), tasks) {
 		if err := s.authorizeTasks(r, srv, tasks); err != nil {
-			writeError(w, http.StatusForbidden, err.Error())
+			writeErr(w, http.StatusForbidden, err)
 			return
 		}
 	}
@@ -168,9 +170,9 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Store.UpdateSchedule(sc); err != nil {
 		if errors.Is(err, store.ErrScheduleActive) {
-			writeError(w, http.StatusConflict, err.Error())
+			writeErr(w, http.StatusConflict, err)
 		} else if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "schedule not found")
+			writeCode(w, http.StatusNotFound, "schedule_not_found", "schedule not found")
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}
@@ -207,20 +209,20 @@ func (s *Server) lookupSchedule(w http.ResponseWriter, r *http.Request, perm str
 	}
 	sid, ok := pathID(r, "sid")
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid schedule id")
+		writeCode(w, http.StatusBadRequest, "invalid_id", "invalid schedule id")
 		return nil, nil, false
 	}
 	sc, err := s.Store.GetSchedule(sid)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "schedule not found")
+			writeCode(w, http.StatusNotFound, "schedule_not_found", "schedule not found")
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}
 		return nil, nil, false
 	}
 	if sc.ServerID != srv.ID {
-		writeError(w, http.StatusNotFound, "schedule not found")
+		writeCode(w, http.StatusNotFound, "schedule_not_found", "schedule not found")
 		return nil, nil, false
 	}
 	return sc, srv, true
@@ -265,12 +267,12 @@ func (s *Server) authorizeTasks(r *http.Request, srv *models.Server, tasks []mod
 	for _, t := range tasks {
 		perm, known := taskPermission(t.Action)
 		if !known {
-			return fmt.Errorf("unknown task action %q", t.Action)
+			return apierr.Newf("task_action_unknown", apierr.Params{"action": t.Action}, "unknown task action %q", t.Action)
 		}
 		if s.can(u, srv, perm) {
 			continue
 		}
-		return fmt.Errorf("scheduling a %q task needs the %q permission on this server", t.Action, perm)
+		return apierr.Newf("task_permission_missing", apierr.Params{"action": t.Action, "permission": perm}, "scheduling a %q task needs the %q permission on this server", t.Action, perm)
 	}
 	return nil
 }
@@ -279,19 +281,19 @@ func (s *Server) authorizeTasks(r *http.Request, srv *models.Server, tasks []mod
 // legacy single Action/Payload (no Tasks) is accepted and turned into one task.
 func validateSchedule(req scheduleRequest) ([]models.ScheduleTask, error) {
 	if strings.TrimSpace(req.Name) == "" {
-		return nil, errors.New("name is required")
+		return nil, apierr.New("name_required", "name is required")
 	}
 	if _, err := scheduler.LoadZone(req.Timezone); err != nil {
 		return nil, err
 	}
 	if _, err := scheduler.NextRunIn(req.Cron, time.Now(), req.Timezone); err != nil {
-		return nil, errors.New("invalid cron expression: " + err.Error())
+		return nil, apierr.Detail("cron_invalid", "invalid cron expression", err)
 	}
 	// An enabled schedule must not fire on every controller tick. Only an
 	// enabled one fires, so one saved before this check can still be disabled.
 	if req.Enabled {
 		if err := scheduler.CheckFiring(req.Cron, time.Now(), req.Timezone); err != nil {
-			return nil, errors.New("invalid cron expression: " + err.Error())
+			return nil, apierr.Detail("cron_invalid", "invalid cron expression", err)
 		}
 	}
 	tasks := req.Tasks
@@ -299,23 +301,23 @@ func validateSchedule(req scheduleRequest) ([]models.ScheduleTask, error) {
 		tasks = []models.ScheduleTask{{Action: req.Action, Payload: req.Payload}}
 	}
 	if len(tasks) == 0 {
-		return nil, errors.New("at least one task is required")
+		return nil, apierr.New("task_required", "at least one task is required")
 	}
 	if len(tasks) > models.MaxScheduleTasks {
-		return nil, fmt.Errorf("too many tasks (max %d)", models.MaxScheduleTasks)
+		return nil, apierr.Newf("tasks_too_many", apierr.Params{"max": models.MaxScheduleTasks}, "too many tasks (max %d)", models.MaxScheduleTasks)
 	}
 	for i, t := range tasks {
 		switch t.Action {
 		case models.SchedStart, models.SchedStop, models.SchedRestart, models.SchedBackup:
 		case models.SchedCommand:
 			if strings.TrimSpace(t.Payload) == "" {
-				return nil, fmt.Errorf("task %d: command action requires a payload", i+1)
+				return nil, apierr.Newf("task_command_required", apierr.Params{"task": i + 1}, "task %d: command action requires a payload", i+1)
 			}
 		default:
-			return nil, fmt.Errorf("task %d: action must be start|stop|restart|command|backup", i+1)
+			return nil, apierr.Newf("task_action_invalid", apierr.Params{"task": i + 1}, "task %d: action must be start|stop|restart|command|backup", i+1)
 		}
 		if t.TimeOffset < 0 || t.TimeOffset > models.MaxTaskOffsetSeconds {
-			return nil, fmt.Errorf("task %d: timeOffset must be 0–%d seconds", i+1, models.MaxTaskOffsetSeconds)
+			return nil, apierr.Newf("task_delay_invalid", apierr.Params{"task": i + 1, "max": models.MaxTaskOffsetSeconds}, "task %d: timeOffset must be 0–%d seconds", i+1, models.MaxTaskOffsetSeconds)
 		}
 	}
 	return tasks, nil

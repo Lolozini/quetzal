@@ -16,6 +16,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/console"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/store"
@@ -97,7 +98,7 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 		Format string `json:"format"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	srv, root, cs, cfg, pod, ok := s.fileContext(w, r)
@@ -112,7 +113,7 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 	switch kind {
 	case models.UploadFile:
 		if strings.Trim(path.Clean("/"+req.Path), "/") == "" {
-			writeError(w, http.StatusBadRequest, "a file upload needs the name of the file")
+			writeCode(w, http.StatusBadRequest, "upload_name_required", "a file upload needs the name of the file")
 			return
 		}
 	case models.UploadArchive:
@@ -121,11 +122,11 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 			format = "zip"
 		}
 	default:
-		writeError(w, http.StatusBadRequest, `kind must be "file" or "archive"`)
+		writeCode(w, http.StatusBadRequest, "upload_kind_invalid", `kind must be "file" or "archive"`)
 		return
 	}
 	if req.Size <= 0 || req.Size > maxUploadSize {
-		writeError(w, http.StatusBadRequest, "size must be between 1 byte and 64 GiB")
+		writeCode(w, http.StatusBadRequest, "upload_size_invalid", "size must be between 1 byte and 64 GiB")
 		return
 	}
 	u := userFrom(r.Context())
@@ -133,7 +134,7 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	} else if n >= maxOpenUploads {
-		writeError(w, http.StatusConflict, "too many unfinished uploads; cancel some, or let them expire")
+		writeCode(w, http.StatusConflict, "upload_limit_reached", "too many unfinished uploads; cancel some, or let them expire")
 		return
 	}
 	id, err := newUploadID()
@@ -187,7 +188,7 @@ func (s *Server) uploadContext(w http.ResponseWriter, r *http.Request) (up *mode
 	}
 	up, err := s.Store.GetUpload(r.PathValue("uid"), srv.ID, userFrom(r.Context()).ID)
 	if err != nil || !up.ExpiresAt.After(time.Now()) {
-		writeError(w, http.StatusNotFound, "no such upload; it may have expired")
+		writeCode(w, http.StatusNotFound, "upload_not_found", "no such upload; it may have expired")
 		return nil, nil, "", nil, nil, "", false
 	}
 	return up, srv, root, cs, cfg, pod, true
@@ -202,7 +203,7 @@ func (s *Server) lockUpload(w http.ResponseWriter, up *models.FileUpload, d time
 		return false
 	}
 	if !got {
-		writeError(w, http.StatusConflict, "another request is working on this upload")
+		writeCode(w, http.StatusConflict, "upload_busy", "another request is working on this upload")
 		return false
 	}
 	return true
@@ -242,19 +243,19 @@ func (s *Server) handlePutUploadChunk(w http.ResponseWriter, r *http.Request) {
 	}
 	offset, err := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
 	if err != nil || offset < 0 {
-		writeError(w, http.StatusBadRequest, "offset must be a byte count")
+		writeCode(w, http.StatusBadRequest, "upload_offset_invalid", "offset must be a byte count")
 		return
 	}
 	n := r.ContentLength
 	switch {
 	case n < 0:
-		writeError(w, http.StatusLengthRequired, "a piece needs its Content-Length")
+		writeCode(w, http.StatusLengthRequired, "upload_length_required", "a piece needs its Content-Length")
 		return
 	case n > maxUploadChunk:
-		writeError(w, http.StatusRequestEntityTooLarge, "a piece may hold at most 32 MiB")
+		writeCode(w, http.StatusRequestEntityTooLarge, "upload_piece_too_large", "a piece may hold at most 32 MiB")
 		return
 	case offset+n > up.Size:
-		writeError(w, http.StatusBadRequest, "the piece goes past the size the upload was started with")
+		writeCode(w, http.StatusBadRequest, "upload_past_end", "the piece goes past the size the upload was started with")
 		return
 	}
 	if !s.lockUpload(w, up, uploadChunkTimeout+time.Minute) {
@@ -272,11 +273,12 @@ func (s *Server) handlePutUploadChunk(w http.ResponseWriter, r *http.Request) {
 	var ex *console.ExitError
 	switch {
 	case errors.As(err, &ex) && ex.Code() == fileOpConflict && perr == nil:
-		writeJSON(w, http.StatusConflict, map[string]any{"error": strings.TrimSpace(ex.Stderr), "received": got})
+		writeErrWith(w, http.StatusConflict, apierr.New("upload_offset_mismatch", strings.TrimSpace(ex.Stderr)),
+			map[string]any{"received": got})
 	case err != nil:
 		writeFileOpError(w, "the piece could not be written", err)
 	case perr != nil:
-		writeError(w, http.StatusBadGateway, "the piece was written, but its size could not be read back")
+		writeCode(w, http.StatusBadGateway, "upload_size_unreadable", "the piece was written, but its size could not be read back")
 	default:
 		writeJSON(w, http.StatusOK, map[string]int64{"received": got})
 	}
@@ -308,7 +310,7 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 	if errors.As(err, &ex) && ex.Code() == fileOpConflict {
 		// Not all there yet: the upload stays, to be completed.
 		_ = s.Store.TouchUpload(up.ID, time.Now().Add(uploadIdle))
-		writeError(w, http.StatusConflict, strings.TrimSpace(ex.Stderr))
+		writeCode(w, http.StatusConflict, "upload_incomplete", strings.TrimSpace(ex.Stderr))
 		return
 	}
 	if err != nil && up.Kind == models.UploadFile {

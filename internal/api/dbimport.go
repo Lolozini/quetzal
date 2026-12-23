@@ -28,7 +28,7 @@ func (s *Server) handleImportDatabase(w http.ResponseWriter, r *http.Request) {
 	// database the caller can read: a subuser trusted with the databases alone
 	// would read any file of the server's through it.
 	if !s.can(userFrom(r.Context()), srv, models.PermFiles) {
-		writeError(w, http.StatusForbidden, "an import reads one of the server's files: it takes the files permission as well as the databases one")
+		writeCode(w, http.StatusForbidden, "import_needs_files_permission", "an import reads one of the server's files: it takes the files permission as well as the databases one")
 		return
 	}
 	if transferInProgress(w, srv) {
@@ -46,12 +46,12 @@ func (s *Server) handleImportDatabase(w http.ResponseWriter, r *http.Request) {
 		Wipe *bool `json:"wipe"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	p := strings.TrimSpace(req.Path)
 	if p == "" {
-		writeError(w, http.StatusBadRequest, "path is required: the SQL file to load, from the server's files")
+		writeCode(w, http.StatusBadRequest, "import_path_required", "path is required: the SQL file to load, from the server's files")
 		return
 	}
 	if outsideRoot(w, p) {
@@ -59,7 +59,7 @@ func (s *Server) handleImportDatabase(w http.ResponseWriter, r *http.Request) {
 	}
 	rel := path.Clean("/" + p)
 	if rel == "/" {
-		writeError(w, http.StatusBadRequest, "path names the data directory, not a file")
+		writeCode(w, http.StatusBadRequest, "import_path_is_directory", "path names the data directory, not a file")
 		return
 	}
 	wipe := true
@@ -72,13 +72,13 @@ func (s *Server) handleImportDatabase(w http.ResponseWriter, r *http.Request) {
 	}
 	switch err := s.Store.CreateDatabaseImport(b); {
 	case errors.Is(err, store.ErrServerRunning):
-		writeError(w, http.StatusConflict, "stop the server before importing: the game would write to the database while the file replaces it")
+		writeCode(w, http.StatusConflict, "server_running_import", "stop the server before importing: the game would write to the database while the file replaces it")
 		return
 	case errors.Is(err, store.ErrDatabaseImportActive):
-		writeError(w, http.StatusConflict, "an import is already waiting or running for this server; wait for it to finish, or cancel it")
+		writeCode(w, http.StatusConflict, "import_already_active", "an import is already waiting or running for this server; wait for it to finish, or cancel it")
 		return
 	case errors.Is(err, store.ErrRestoreActive):
-		writeError(w, http.StatusConflict, restoreActiveMessage)
+		writeCode(w, http.StatusConflict, "restore_active", restoreActiveMessage)
 		return
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -110,10 +110,10 @@ func (s *Server) handleCancelDatabaseImport(w http.ResponseWriter, r *http.Reque
 	b, ok := latest[d.ID]
 	switch {
 	case !ok || (b.Phase != models.BackupPending && b.Phase != models.BackupRunning):
-		writeError(w, http.StatusNotFound, "no import is waiting for this database")
+		writeCode(w, http.StatusNotFound, "import_not_waiting", "no import is waiting for this database")
 		return
 	case b.Phase == models.BackupRunning:
-		writeError(w, http.StatusConflict, "the import is loading the file; it cannot be stopped half way")
+		writeCode(w, http.StatusConflict, "import_loading", "the import is loading the file; it cannot be stopped half way")
 		return
 	}
 	cancelled, err := s.Store.CancelPendingBackup(b.ID)
@@ -122,7 +122,7 @@ func (s *Server) handleCancelDatabaseImport(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if !cancelled {
-		writeError(w, http.StatusConflict, "the import has just started; it cannot be stopped half way")
+		writeCode(w, http.StatusConflict, "import_just_started", "the import has just started; it cannot be stopped half way")
 		return
 	}
 	s.audit(r, srv.ID, "database.import-cancel", d.DatabaseName)
@@ -138,7 +138,7 @@ func (s *Server) databaseImportInProgress(w http.ResponseWriter, srv *models.Ser
 		return true
 	}
 	if active {
-		writeError(w, http.StatusConflict, databaseImportActiveMessage)
+		writeCode(w, http.StatusConflict, "database_import_running", databaseImportActiveMessage)
 		return true
 	}
 	return false

@@ -1,7 +1,7 @@
 // Typed client for the Quetzal API. Cookies carry the session, so every
 // request uses credentials: "include".
+import { ERROR_TEXTS, type ErrorParams } from "./errors";
 import type { TFunc } from "./i18n";
-
 
 export interface User {
   id: number;
@@ -717,22 +717,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) {
-    let msg = res.statusText;
-    let data: unknown;
-    try {
-      data = await res.json();
-      const e = (data as { error?: string } | null)?.error;
-      if (e) msg = e;
-    } catch {
-      /* ignore */
-    }
-    // Session expired/invalid: let the app return to the login screen.
-    if (res.status === 401) {
-      window.dispatchEvent(new Event("quetzal:unauthorized"));
-    }
-    throw new ApiError(res.status, msg, data);
-  }
+  if (!res.ok) throw await refused(res);
   // Any success may legitimately carry no body — 204 on a delete, 202 when the
   // work was only accepted — so parse only what is actually there. Calling
   // res.json() on an empty body throws, which would surface a completed action
@@ -753,47 +738,50 @@ export interface PolicyImpact {
 // What an egg import does when its template's slug is taken.
 export type ImportIfExists = "replace" | "copy";
 
+interface ErrorBody {
+  error?: string;
+  code?: string;
+  params?: ErrorParams;
+}
+
 export class ApiError extends Error {
+  // code is the API's stable name for the error, "" when a proxy answered;
+  // params are the values its message holds.
+  readonly code: string;
+  readonly params: ErrorParams;
   // data is the error's JSON body, for the errors that say more than a message
   // (an egg import's 409 describes the template in the way).
   constructor(public status: number, message: string, public data?: unknown) {
     super(message);
+    const body = data as ErrorBody | null | undefined;
+    this.code = body?.code ?? "";
+    this.params = body?.params ?? {};
   }
 }
 
-// API messages use the same English-source keys as the rest of the interface.
-// Keep unknown diagnostics intact rather than replace useful server details
-// with a generic failure. Parameterized validation messages retain their values.
-const validationMessages: readonly [RegExp, string][] = [
-  [/^name is longer than (\d+) characters$/, "Name must be at most {value} characters."],
-  [/^quota exceeded: at most (\d+) servers$/, "Server quota reached: at most {value} servers."],
-  [/^quota exceeded: memory limit (\d+) MB$/, "Memory quota exceeded: {value} MB."],
-  [/^quota exceeded: CPU limit (\d+)m$/, "CPU quota exceeded: {value}m."],
-  [/^unknown variable (.+)$/, "Unknown variable: {value}."],
-  [/^variable (.+) is required$/, "Variable {value} is required."],
-  [/^variable (.+) is not editable$/, "Variable {value} cannot be edited."],
-  [/^variable (.+) must be one of (.+)$/, "Variable {value} must be one of {other}."],
-  [/^invalid memory (.+)$/, "Invalid memory limit: {value}."],
-  [/^invalid cpu (.+)$/, "Invalid CPU limit: {value}."],
-  [/^memory limit (.+) is too small — did you forget a unit\? e\.g\. 4Gi or 512Mi$/, "Memory limit {value} is too small. Include a unit such as 4Gi or 512Mi."],
-  [/^invalid storage size (.+) — use a Kubernetes quantity such as 10Gi or 500Mi$/, "Invalid storage size {value}. Use a quantity such as 10Gi or 500Mi."],
-  [/^storage size (.+) must be greater than zero$/, "Storage size {value} must be greater than zero."],
-  [/^unknown time zone (.+) \(use an IANA name such as Europe\/Paris\)$/, "Unknown time zone {value}. Use an IANA name such as Europe/Paris."],
-  [/^too many tasks \(max (\d+)\)$/, "Too many tasks: the maximum is {value}."],
-  [/^task (\d+): command action requires a payload$/, "Task {value} needs a command."],
-  [/^task (\d+): timeOffset must be 0–(\d+) seconds$/, "Task {value}: the delay must be between 0 and {other} seconds."],
-  [/^task (\d+): action must be start\|stop\|restart\|command\|backup$/, "Task {value} has an invalid action."],
-  [/^unknown cluster (.+)$/, "Unknown cluster: {value}."],
-];
+// refused turns a refused request into the ApiError to throw.
+async function refused(res: Response): Promise<ApiError> {
+  let data: unknown;
+  try {
+    data = await res.json();
+  } catch {
+    /* not JSON: a proxy in front of the panel answered */
+  }
+  // Session expired/invalid: let the app return to the login screen.
+  if (res.status === 401) window.dispatchEvent(new Event("quetzal:unauthorized"));
+  return new ApiError(res.status, (data as ErrorBody | undefined)?.error || res.statusText, data);
+}
 
+// errorMessage says an error in the active language. The API's stable code picks
+// the words; an error without words of its own (a generic code, or no JSON at
+// all) keeps the server's message, translated if it is a known one: a file
+// operation's refusal comes from the helper in the server's pod, as text.
 export function errorMessage(error: unknown, t: TFunc): string {
+  const text = error instanceof ApiError ? ERROR_TEXTS.get(error.code) : undefined;
+  if (text && error instanceof ApiError) return text(t, error.params);
   const message = error instanceof Error ? error.message : String(error);
   const translated = t(message);
   if (translated !== message) return translated;
-  for (const [pattern, key] of validationMessages) {
-    const match = pattern.exec(message);
-    if (match) return t(key, { value: match[1], other: match[2] ?? "" });
-  }
   const colon = message.indexOf(": ");
   if (colon > 0) {
     const prefix = message.slice(0, colon);
@@ -817,18 +805,7 @@ async function rawTemplate(method: string, path: string, body: string): Promise<
     headers: { "Content-Type": "application/json" },
     body,
   });
-  if (!res.ok) {
-    let msg = res.statusText;
-    let data: unknown;
-    try {
-      data = await res.json();
-      msg = (data as { error?: string } | null)?.error || msg;
-    } catch {
-      /* ignore */
-    }
-    if (res.status === 401) window.dispatchEvent(new Event("quetzal:unauthorized"));
-    throw new ApiError(res.status, msg, data);
-  }
+  if (!res.ok) throw await refused(res);
   return (await res.json()) as Template;
 }
 
@@ -1039,11 +1016,7 @@ export const api = {
     const res = await fetch(`/api/servers/${id}/files/content?path=${encodeURIComponent(path)}`, {
       credentials: "include",
     });
-    if (!res.ok) {
-      let msg = res.statusText;
-      try { msg = (await res.json()).error || msg; } catch { /* ignore */ }
-      throw new ApiError(res.status, msg);
-    }
+    if (!res.ok) throw await refused(res);
     return res.text();
   },
   writeFile: async (id: number, path: string, body: BodyInit): Promise<void> => {
@@ -1053,11 +1026,7 @@ export const api = {
       headers: { "Content-Type": "application/octet-stream" },
       body,
     });
-    if (!res.ok) {
-      let msg = res.statusText;
-      try { msg = (await res.json()).error || msg; } catch { /* ignore */ }
-      throw new ApiError(res.status, msg);
-    }
+    if (!res.ok) throw await refused(res);
   },
   // Upload an archive (world, modpack, a backup from another panel) and extract it into a
   // directory. format is "zip" or "tar" (covers .tar.gz/.tgz/.tar.bz2/.tar.xz).
@@ -1066,11 +1035,7 @@ export const api = {
       `/api/servers/${id}/files/extract?path=${encodeURIComponent(path)}&format=${format}`,
       { method: "POST", credentials: "include", headers: { "Content-Type": "application/octet-stream" }, body: file },
     );
-    if (!res.ok) {
-      let msg = res.statusText;
-      try { msg = (await res.json()).error || msg; } catch { /* ignore */ }
-      throw new ApiError(res.status, msg);
-    }
+    if (!res.ok) throw await refused(res);
   },
   // Uploads in pieces: start one, send its pieces, finish it. See upload.ts.
   uploads: (id: number) => req<FileUpload[]>("GET", `/api/servers/${id}/uploads`),
@@ -1086,13 +1051,8 @@ export const api = {
       body: piece,
       signal,
     });
-    let data: unknown;
-    try { data = await res.json(); } catch { /* ignore */ }
-    if (!res.ok) {
-      if (res.status === 401) window.dispatchEvent(new Event("quetzal:unauthorized"));
-      throw new ApiError(res.status, (data as { error?: string } | undefined)?.error || res.statusText, data);
-    }
-    return data as { received: number };
+    if (!res.ok) throw await refused(res);
+    return (await res.json()) as { received: number };
   },
   completeUpload: (id: number, uid: string) => req<void>("POST", `/api/servers/${id}/uploads/${uid}/complete`),
   cancelUpload: (id: number, uid: string) => req<void>("DELETE", `/api/servers/${id}/uploads/${uid}`),

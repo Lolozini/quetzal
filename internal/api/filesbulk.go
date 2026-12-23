@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/console"
 )
 
@@ -35,18 +35,18 @@ type bulkRequest struct {
 // checkNames validates entry names: plain names within Root, never a path.
 func checkNames(names []string) error {
 	if len(names) == 0 {
-		return errors.New("no files given")
+		return apierr.New("files_required", "no files given")
 	}
 	if len(names) > maxBulkFiles {
-		return fmt.Errorf("at most %d files at once", maxBulkFiles)
+		return apierr.Newf("files_too_many", apierr.Params{"max": maxBulkFiles}, "at most %d files at once", maxBulkFiles)
 	}
 	seen := map[string]bool{}
 	for _, n := range names {
 		if n == "" || n == "." || n == ".." || strings.ContainsAny(n, "/\x00") {
-			return fmt.Errorf("invalid file name %q", n)
+			return apierr.Newf("file_name_invalid", apierr.Params{"name": n}, "invalid file name %q", n)
 		}
 		if seen[n] {
-			return fmt.Errorf("%q is given twice", n)
+			return apierr.Newf("file_name_duplicate", apierr.Params{"name": n}, "%q is given twice", n)
 		}
 		seen[n] = true
 	}
@@ -60,11 +60,11 @@ func (s *Server) handleBulkDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	var req bulkRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	if err := checkNames(req.Files); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	if outsideRoot(w, req.Root) {
@@ -98,11 +98,11 @@ func (s *Server) handleBulkMove(w http.ResponseWriter, r *http.Request) {
 	}
 	var req moveRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	if err := checkNames(req.Files); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	if outsideRoot(w, req.Root, req.Destination) {
@@ -162,7 +162,7 @@ func (s *Server) handleCopyFile(w http.ResponseWriter, r *http.Request) {
 	}
 	var req copyRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	if outsideRoot(w, req.Path) {
@@ -170,7 +170,7 @@ func (s *Server) handleCopyFile(w http.ResponseWriter, r *http.Request) {
 	}
 	rel := path.Clean("/" + req.Path)
 	if rel == "/" {
-		writeError(w, http.StatusBadRequest, "choose a file or folder to copy")
+		writeCode(w, http.StatusBadRequest, "copy_source_required", "choose a file or folder to copy")
 		return
 	}
 	src := jail(root, rel)
@@ -197,11 +197,11 @@ func (s *Server) handleCompressFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	var req bulkRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	if err := checkNames(req.Files); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	if outsideRoot(w, req.Root) {
@@ -258,7 +258,7 @@ func (s *Server) handleDecompressFile(w http.ResponseWriter, r *http.Request) {
 	}
 	var req decompressRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	if outsideRoot(w, req.Path) {
@@ -266,7 +266,7 @@ func (s *Server) handleDecompressFile(w http.ResponseWriter, r *http.Request) {
 	}
 	format, ok := archiveFormat(req.Path)
 	if !ok {
-		writeError(w, http.StatusBadRequest, "not an archive that can be extracted (.zip, .tar, .tar.gz/.tgz, .tar.bz2, .tar.xz)")
+		writeCode(w, http.StatusBadRequest, "archive_format_unsupported", "not an archive that can be extracted (.zip, .tar, .tar.gz/.tgz, .tar.bz2, .tar.xz)")
 		return
 	}
 	cmd := fileCommand(root, "decompress", jail(root, req.Path), format)
