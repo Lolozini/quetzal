@@ -78,7 +78,7 @@ func (s *Server) handleSetSecuritySettings(w http.ResponseWriter, r *http.Reques
 	}
 	var req securitySettingsRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	// Both fields are checked before either is written, so a refused request
@@ -91,7 +91,7 @@ func (s *Server) handleSetSecuritySettings(w http.ResponseWriter, r *http.Reques
 			policy = store.Require2FAOff
 		case store.Require2FAAdmins, store.Require2FAAll:
 		default:
-			writeError(w, http.StatusBadRequest, `requireTwoFactor must be "off", "admins" or "all"`)
+			writeCode(w, http.StatusBadRequest, "two_factor_policy_invalid", `requireTwoFactor must be "off", "admins" or "all"`)
 			return
 		}
 		// Turning the requirement on locks nobody out: a user without a second
@@ -104,7 +104,7 @@ func (s *Server) handleSetSecuritySettings(w http.ResponseWriter, r *http.Reques
 		// keys refused, including for turning it back off. Whoever requires a
 		// second factor holds one first.
 		if u := userFrom(r.Context()); policyCovers(policy, u) && !u.TOTPEnabled {
-			writeError(w, http.StatusConflict, "enable two-factor authentication on your own account before requiring it")
+			writeCode(w, http.StatusConflict, "two_factor_policy_needs_own", "enable two-factor authentication on your own account before requiring it")
 			return
 		}
 	}

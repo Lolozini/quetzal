@@ -40,7 +40,7 @@ func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 		Identifier string `json:"identifier"` // username or email
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	// Uniform response no matter what happens past here.
@@ -133,20 +133,20 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	if strings.TrimSpace(req.Token) == "" {
-		writeError(w, http.StatusBadRequest, "invalid or expired reset token")
+		writeCode(w, http.StatusBadRequest, "reset_token_invalid", "invalid or expired reset token")
 		return
 	}
 	if len(req.Password) < 8 {
-		writeError(w, http.StatusBadRequest, "password must be >=8 chars")
+		writeCode(w, http.StatusBadRequest, "password_too_short", "password must be >=8 chars")
 		return
 	}
 	pr, err := s.Store.GetPasswordResetByHash(hashToken(strings.TrimSpace(req.Token)))
 	if err != nil || time.Now().After(pr.ExpiresAt) {
-		writeError(w, http.StatusBadRequest, "invalid or expired reset token")
+		writeCode(w, http.StatusBadRequest, "reset_token_invalid", "invalid or expired reset token")
 		return
 	}
 	hash, err := auth.HashPassword(req.Password)
@@ -156,7 +156,7 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Store.ResetPassword(pr, hash); err != nil {
 		if err == store.ErrNotFound {
-			writeError(w, http.StatusBadRequest, "invalid or expired reset token")
+			writeCode(w, http.StatusBadRequest, "reset_token_invalid", "invalid or expired reset token")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())

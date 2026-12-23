@@ -164,9 +164,9 @@ export function TwoFactor({
           </p>
           <QRCode value={enroll.uri} label={t("QR code that adds this account to an authenticator app")} />
           <div className="kv"><span className="k">{t("Account")}</span><span>{username}</span></div>
-          <div style={{ display: "block", margin: "10px 0 4px", color: "var(--ink-muted)", fontSize: 13 }}>{t("Setup key (manual entry)")}</div>
+          <div className="field-label">{t("Setup key (manual entry)")}</div>
           <code style={{ display: "block", wordBreak: "break-all", marginBottom: 8 }}>{enroll.secret}</code>
-          <div style={{ display: "block", margin: "10px 0 4px", color: "var(--ink-muted)", fontSize: 13 }}>{t("otpauth URI (to paste)")}</div>
+          <div className="field-label">{t("otpauth URI (to paste)")}</div>
           <code style={{ display: "block", wordBreak: "break-all" }}>{enroll.uri}</code>
           <label htmlFor={`${fieldId}-verification-code`} style={{ marginTop: 12 }}>{t("Verification code")}</label>
           <input aria-describedby={`${fieldId}-verification-help`} id={`${fieldId}-verification-code`} value={code} autoComplete="one-time-code" onChange={(e) => setCode(e.target.value)} />

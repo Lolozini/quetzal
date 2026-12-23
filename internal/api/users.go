@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/auth"
 	"github.com/lolozini/quetzal/internal/mailtmpl"
 	"github.com/lolozini/quetzal/internal/models"
@@ -74,7 +75,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	var req createUserRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	// Only a superadmin can mint other superadmins; a scoped users-admin can't
@@ -83,25 +84,25 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.IsAdmin && !userFrom(r.Context()).IsAdmin {
-		writeError(w, http.StatusForbidden, "only a superadmin can create admin accounts")
+		writeCode(w, http.StatusForbidden, "admin_create_superadmin_only", "only a superadmin can create admin accounts")
 		return
 	}
 	req.Username = strings.TrimSpace(req.Username)
 	if err := models.ValidUsername(req.Username); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	if len(req.Password) < 8 {
-		writeError(w, http.StatusBadRequest, "a password is at least 8 characters")
+		writeCode(w, http.StatusBadRequest, "password_too_short", "a password is at least 8 characters")
 		return
 	}
 	if _, err := s.Store.GetUserByUsername(req.Username); err == nil {
-		writeError(w, http.StatusConflict, "username already taken")
+		writeCode(w, http.StatusConflict, "username_taken", "username already taken")
 		return
 	}
 	email := strings.TrimSpace(req.Email)
 	if email != "" && !looksLikeEmail(email) {
-		writeError(w, http.StatusBadRequest, "invalid email")
+		writeCode(w, http.StatusBadRequest, "email_invalid", "invalid email")
 		return
 	}
 	if !s.emailFree(w, email, 0) {
@@ -125,7 +126,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		maxStorage = *req.MaxStorageMB
 	}
 	if !validQuotas(maxServers, maxMem, maxCPU, maxStorage) {
-		writeError(w, http.StatusBadRequest, quotasInvalid)
+		writeCode(w, http.StatusBadRequest, "quota_invalid", quotasInvalid)
 		return
 	}
 	hash, err := auth.HashPassword(req.Password)
@@ -139,7 +140,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Store.CreateUser(u); err != nil {
 		if errors.Is(err, store.ErrDuplicate) {
-			writeError(w, http.StatusConflict, "username already taken")
+			writeCode(w, http.StatusConflict, "username_taken", "username already taken")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -173,7 +174,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	var req updateUserRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	isAdmin := target.IsAdmin
@@ -200,16 +201,16 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	// admin status.
 	if caller := userFrom(r.Context()); !caller.IsAdmin {
 		if target.IsAdmin || target.AdminRoleID != nil {
-			writeError(w, http.StatusForbidden, "only a superadmin can modify an admin account")
+			writeCode(w, http.StatusForbidden, "admin_account_superadmin_only", "only a superadmin can modify an admin account")
 			return
 		}
 		if isAdmin {
-			writeError(w, http.StatusForbidden, "only a superadmin can grant admin status")
+			writeCode(w, http.StatusForbidden, "admin_grant_superadmin_only", "only a superadmin can grant admin status")
 			return
 		}
 	}
 	if !validQuotas(maxServers, maxMem, maxCPU, maxStorage) {
-		writeError(w, http.StatusBadRequest, quotasInvalid)
+		writeCode(w, http.StatusBadRequest, "quota_invalid", quotasInvalid)
 		return
 	}
 	// Everything is checked before anything is written, so a request refused for
@@ -218,7 +219,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	// and the current password (and the code, with two-factor on). Here an
 	// API key could: a superadmin's key, leaked, took its own account over.
 	if (req.Password != nil || req.Email != nil) && target.ID == userFrom(r.Context()).ID {
-		writeError(w, http.StatusForbidden, "change your own password and email address from your account page")
+		writeCode(w, http.StatusForbidden, "own_account_page", "change your own password and email address from your account page")
 		return
 	}
 	hasStanding := target.IsAdmin || target.AdminRoleID != nil
@@ -228,7 +229,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	var hash, email string
 	if req.Password != nil {
 		if len(*req.Password) < 8 {
-			writeError(w, http.StatusBadRequest, "password must be >=8 chars")
+			writeCode(w, http.StatusBadRequest, "password_too_short", "password must be >=8 chars")
 			return
 		}
 		var err error
@@ -240,7 +241,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	if req.Email != nil {
 		email = strings.TrimSpace(*req.Email)
 		if email != "" && !looksLikeEmail(email) {
-			writeError(w, http.StatusBadRequest, "invalid email")
+			writeCode(w, http.StatusBadRequest, "email_invalid", "invalid email")
 			return
 		}
 		if !s.emailFree(w, email, target.ID) {
@@ -250,7 +251,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	// Don't allow demoting the last admin.
 	if target.IsAdmin && !isAdmin {
 		if n, _ := s.Store.CountAdmins(); n <= 1 {
-			writeError(w, http.StatusConflict, "cannot demote the last admin")
+			writeCode(w, http.StatusConflict, "last_admin_demote", "cannot demote the last admin")
 			return
 		}
 	}
@@ -285,18 +286,18 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 	me := userFrom(r.Context())
 	if me != nil && me.ID == target.ID {
-		writeError(w, http.StatusConflict, "cannot delete your own account")
+		writeCode(w, http.StatusConflict, "own_account_undeletable", "cannot delete your own account")
 		return
 	}
 	// A scoped users-admin can't delete admin accounts of any kind (privilege
 	// boundary): superadmins or scoped admins.
 	if (target.IsAdmin || target.AdminRoleID != nil) && (me == nil || !me.IsAdmin) {
-		writeError(w, http.StatusForbidden, "only a superadmin can delete an admin account")
+		writeCode(w, http.StatusForbidden, "admin_delete_superadmin_only", "only a superadmin can delete an admin account")
 		return
 	}
 	if target.IsAdmin {
 		if n, _ := s.Store.CountAdmins(); n <= 1 {
-			writeError(w, http.StatusConflict, "cannot delete the last admin")
+			writeCode(w, http.StatusConflict, "last_admin_delete", "cannot delete the last admin")
 			return
 		}
 	}
@@ -310,7 +311,8 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if owned > 0 && !me.HasAdminPerm(models.AdminPermServers) {
-		writeError(w, http.StatusConflict, fmt.Sprintf(
+		writeErr(w, http.StatusConflict, apierr.Newf("user_owns_servers",
+			apierr.Params{"username": target.Username, "servers": owned, "permission": models.AdminPermServers},
 			"%s owns %d server(s); deleting the account would hand them over, which needs the %q admin permission",
 			target.Username, owned, models.AdminPermServers))
 		return
@@ -338,7 +340,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		NewPassword string `json:"newPassword"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	ok, err := auth.VerifyPassword(u.PasswordHash, req.OldPassword)
@@ -347,11 +349,11 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "current password is incorrect")
+		writeCode(w, http.StatusUnauthorized, "current_password_incorrect", "current password is incorrect")
 		return
 	}
 	if len(req.NewPassword) < 8 {
-		writeError(w, http.StatusBadRequest, "new password must be >=8 chars")
+		writeCode(w, http.StatusBadRequest, "password_too_short", "new password must be >=8 chars")
 		return
 	}
 	hash, err := auth.HashPassword(req.NewPassword)
@@ -385,11 +387,11 @@ func (s *Server) reauthenticate(w http.ResponseWriter, u *models.User, password,
 		return false
 	}
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "current password is incorrect")
+		writeCode(w, http.StatusUnauthorized, "current_password_incorrect", "current password is incorrect")
 		return false
 	}
 	if u.TOTPEnabled && !s.verifyTwoFactor(u, code) {
-		writeError(w, http.StatusBadRequest, "invalid code")
+		writeCode(w, http.StatusBadRequest, "two_factor_code_invalid", "invalid code")
 		return false
 	}
 	return true
@@ -435,12 +437,12 @@ func (s *Server) handleSetMyEmail(w http.ResponseWriter, r *http.Request) {
 		Code     string `json:"code"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	email := strings.TrimSpace(req.Email)
 	if email != "" && !looksLikeEmail(email) {
-		writeError(w, http.StatusBadRequest, "invalid email")
+		writeCode(w, http.StatusBadRequest, "email_invalid", "invalid email")
 		return
 	}
 	if !strings.EqualFold(email, u.Email) && !s.reauthenticate(w, u, req.Password, req.Code) {
@@ -508,7 +510,7 @@ func (s *Server) emailFree(w http.ResponseWriter, email string, except uint) boo
 		return false
 	}
 	if taken {
-		writeError(w, http.StatusConflict, "another account uses this email address")
+		writeCode(w, http.StatusConflict, "email_taken", "another account uses this email address")
 		return false
 	}
 	return true
@@ -525,13 +527,13 @@ func looksLikeEmail(s string) bool {
 func (s *Server) lookupUser(w http.ResponseWriter, r *http.Request) (*models.User, bool) {
 	id, ok := pathID(r, "uid")
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid user id")
+		writeCode(w, http.StatusBadRequest, "invalid_id", "invalid user id")
 		return nil, false
 	}
 	u, err := s.Store.GetUser(id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "user not found")
+			writeCode(w, http.StatusNotFound, "user_not_found", "user not found")
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}
@@ -558,9 +560,9 @@ func (s *Server) requireOwnerOrAdmin(w http.ResponseWriter, r *http.Request) (*m
 	}
 	// Hide existence from users who can't even view it.
 	if s.can(u, srv, models.PermView) {
-		writeError(w, http.StatusForbidden, "only the owner can manage access")
+		writeCode(w, http.StatusForbidden, "owner_only_access", "only the owner can manage access")
 	} else {
-		writeError(w, http.StatusNotFound, "server not found")
+		writeCode(w, http.StatusNotFound, "server_not_found", "server not found")
 	}
 	return nil, false
 }
@@ -590,25 +592,25 @@ func (s *Server) handleGrantAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	var req grantAccessRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	target, err := s.Store.GetUserByUsername(strings.TrimSpace(req.Username))
 	if err != nil {
-		writeError(w, http.StatusNotFound, "no such user")
+		writeCode(w, http.StatusNotFound, "user_not_found", "no such user")
 		return
 	}
 	if target.ID == srv.OwnerID {
-		writeError(w, http.StatusBadRequest, "user already owns this server")
+		writeCode(w, http.StatusBadRequest, "user_already_owner", "user already owns this server")
 		return
 	}
 	if len(req.Permissions) == 0 {
-		writeError(w, http.StatusBadRequest, "at least one permission is required")
+		writeCode(w, http.StatusBadRequest, "permission_required", "at least one permission is required")
 		return
 	}
 	for _, p := range req.Permissions {
 		if !models.ValidPermission(p) {
-			writeError(w, http.StatusBadRequest, "invalid permission: "+p)
+			writeErr(w, http.StatusBadRequest, apierr.Newf("permission_invalid", apierr.Params{"permission": p}, "invalid permission: %s", p))
 			return
 		}
 	}
@@ -627,7 +629,7 @@ func (s *Server) handleRevokeAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	uid, ok := pathID(r, "uid")
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid user id")
+		writeCode(w, http.StatusBadRequest, "invalid_id", "invalid user id")
 		return
 	}
 	if err := s.Store.RevokeAccess(srv.ID, uid); err != nil {

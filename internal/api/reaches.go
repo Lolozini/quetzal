@@ -1,10 +1,10 @@
 package api
 
 import (
-	"fmt"
 	"net/http"
 	"strings"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/models"
 )
 
@@ -32,22 +32,22 @@ func (s *Server) checkReaches(r *http.Request, srv *models.Server, want []string
 		}
 		seen[slug] = true
 		if slug == srv.Slug {
-			return nil, &httpErr{http.StatusBadRequest, "a server does not need to reach itself"}
+			return nil, &httpErr{http.StatusBadRequest, apierr.New("server_reaches_itself", "a server does not need to reach itself")}
 		}
 		target, err := s.Store.GetServerBySlug(slug)
 		if err != nil || !s.can(u, target, models.PermView) {
-			return nil, &httpErr{http.StatusBadRequest, fmt.Sprintf("no server %q", slug)}
+			return nil, &httpErr{http.StatusBadRequest, apierr.Newf("reach_server_unknown", apierr.Params{"server": slug}, "no server %q", slug)}
 		}
 		if !s.can(u, target, models.PermSettings) {
-			return nil, &httpErr{http.StatusForbidden, fmt.Sprintf("you cannot change the settings of %q, so you cannot open it to another server", slug)}
+			return nil, &httpErr{http.StatusForbidden, apierr.Newf("reach_not_allowed", apierr.Params{"server": slug}, "you cannot change the settings of %q, so you cannot open it to another server", slug)}
 		}
 		if target.ClusterID != srv.ClusterID {
-			return nil, &httpErr{http.StatusBadRequest, fmt.Sprintf("%q runs on another cluster; servers reach each other only inside one", slug)}
+			return nil, &httpErr{http.StatusBadRequest, apierr.Newf("reach_other_cluster", apierr.Params{"server": slug}, "%q runs on another cluster; servers reach each other only inside one", slug)}
 		}
 		slugs = append(slugs, slug)
 	}
 	if len(slugs) > maxReaches {
-		return nil, &httpErr{http.StatusBadRequest, fmt.Sprintf("a server may reach at most %d others", maxReaches)}
+		return nil, &httpErr{http.StatusBadRequest, apierr.Newf("reach_too_many", apierr.Params{"max": maxReaches}, "a server may reach at most %d others", maxReaches)}
 	}
 	return slugs, nil
 }

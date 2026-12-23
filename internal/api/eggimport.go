@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/egg"
 	"github.com/lolozini/quetzal/internal/models"
 )
@@ -21,21 +22,21 @@ func (s *Server) handleImportEggURL(w http.ResponseWriter, r *http.Request) {
 		URL string `json:"url"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid request body")
 		return
 	}
 	if strings.TrimSpace(req.URL) == "" {
-		writeError(w, http.StatusBadRequest, "url is required")
+		writeCode(w, http.StatusBadRequest, "url_required", "url is required")
 		return
 	}
 	data, err := s.Fetch(r.Context(), rawFileURL(req.URL), maxTemplateBody)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "could not fetch egg: "+err.Error())
+		writeErr(w, http.StatusBadGateway, apierr.Detail("egg_fetch_failed", "could not fetch egg", err))
 		return
 	}
 	t, err := egg.Parse(data)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, eggParseError(data, err))
+		writeErr(w, http.StatusBadRequest, eggParseError(data, err))
 		return
 	}
 	s.saveImport(w, r, t, "template.import-url")
@@ -73,11 +74,11 @@ func rawFileURL(raw string) string {
 // it. The common mistake is feeding a web page (a repository blob page, or an
 // error/login page) instead of the raw egg JSON, which reads as a cryptic
 // "invalid character '<'".
-func eggParseError(data []byte, err error) string {
+func eggParseError(data []byte, err error) error {
 	if looksLikeHTML(data) {
-		return "that looks like a web page, not an egg: use the raw JSON file (on GitHub, the \"Raw\" button)"
+		return apierr.New("egg_is_web_page", "that looks like a web page, not an egg: use the raw JSON file (on GitHub, the \"Raw\" button)")
 	}
-	return "invalid egg: " + err.Error()
+	return apierr.Detail("egg_invalid", "invalid egg", err)
 }
 
 // looksLikeHTML reports whether the payload starts like an HTML document.

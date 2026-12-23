@@ -24,6 +24,7 @@ import (
 
 	"github.com/robfig/cron/v3"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/store"
 )
@@ -126,7 +127,7 @@ func LoadZone(tz string) (*time.Location, error) {
 	}
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
-		return nil, fmt.Errorf("unknown time zone %q (use an IANA name such as Europe/Paris)", tz)
+		return nil, apierr.Newf("time_zone_unknown", apierr.Params{"timeZone": tz}, "unknown time zone %q (use an IANA name such as Europe/Paris)", tz)
 	}
 	return loc, nil
 }

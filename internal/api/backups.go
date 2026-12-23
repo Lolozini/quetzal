@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/backup"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/objectstore"
@@ -107,11 +108,11 @@ func (s *Server) handleSetBackupConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	var req backupConfigRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	if strings.TrimSpace(req.Endpoint) == "" || strings.TrimSpace(req.Bucket) == "" {
-		writeError(w, http.StatusBadRequest, "endpoint and bucket are required")
+		writeCode(w, http.StatusBadRequest, "backup_endpoint_required", "endpoint and bucket are required")
 		return
 	}
 	existing, _ := s.Store.GetBackupConfig()
@@ -129,12 +130,12 @@ func (s *Server) handleSetBackupConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	imageChanged := req.RunnerImage != storedImage
 	if imageChanged && !userFrom(r.Context()).IsAdmin {
-		writeError(w, http.StatusForbidden, "only a superadmin can change the backup runner image")
+		writeCode(w, http.StatusForbidden, "backup_runner_superadmin_only", "only a superadmin can change the backup runner image")
 		return
 	}
 	// On first configuration the credentials + repo password are mandatory.
 	if firstTime && (req.AccessKey == "" || req.SecretKey == "" || req.RepoPassword == "") {
-		writeError(w, http.StatusBadRequest, "accessKey, secretKey and repoPassword are required on first setup")
+		writeCode(w, http.StatusBadRequest, "backup_credentials_required", "accessKey, secretKey and repoPassword are required on first setup")
 		return
 	}
 	if req.KeepLast <= 0 {
@@ -146,7 +147,7 @@ func (s *Server) handleSetBackupConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	warning, err := s.checkBackupTarget(r.Context(), cfg, existing, req)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, apierr.Detail("backup_target_refused", "", err))
 		return
 	}
 	// Backups made before targets were recorded went to the one being left:
@@ -256,7 +257,7 @@ func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := s.Store.GetBackupConfig(); errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusBadRequest, "backups are not configured")
+		writeCode(w, http.StatusBadRequest, "backups_not_configured", "backups are not configured")
 		return
 	}
 	b := &models.Backup{ServerID: srv.ID, Direction: models.DirBackup, Phase: models.BackupPending}
@@ -274,7 +275,7 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if src.Direction != models.DirBackup || src.Phase != models.BackupSucceeded {
-		writeError(w, http.StatusBadRequest, "can only restore from a succeeded backup")
+		writeCode(w, http.StatusBadRequest, "backup_not_restorable", "can only restore from a succeeded backup")
 		return
 	}
 	var req struct {
@@ -286,11 +287,11 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	// The body is optional; one that does not parse is refused rather than
 	// read as a restore of the files alone.
 	if err := decodeJSON(r, &req); err != nil && !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	if cfg, err := s.Store.GetBackupConfig(); err == nil && otherTarget(src, cfg) {
-		writeError(w, http.StatusConflict, backup.OtherTargetMessage)
+		writeCode(w, http.StatusConflict, "backup_other_target", backup.OtherTargetMessage)
 		return
 	}
 	srv, err := s.Store.GetServer(src.ServerID)
@@ -306,7 +307,7 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	// Writing over the databases is the databases permission's, as dropping
 	// one is: the backups permission alone restores the files.
 	if req.Databases && !s.can(userFrom(r.Context()), srv, models.PermDatabases) {
-		writeError(w, http.StatusForbidden, "restoring the databases takes the databases permission")
+		writeCode(w, http.StatusForbidden, "restore_needs_databases_permission", "restoring the databases takes the databases permission")
 		return
 	}
 	b := &models.Backup{
@@ -323,13 +324,13 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	// under the same lock as a start, which is refused while the restore waits.
 	switch err := s.Store.CreateRestore(b); {
 	case errors.Is(err, store.ErrServerRunning):
-		writeError(w, http.StatusConflict, "stop the server before restoring (a live restore would corrupt the data volume)")
+		writeCode(w, http.StatusConflict, "server_running_restore", "stop the server before restoring (a live restore would corrupt the data volume)")
 		return
 	case errors.Is(err, store.ErrRestoreActive):
-		writeError(w, http.StatusConflict, "a restore is already waiting or running for this server; cancel it, or wait for it to finish")
+		writeCode(w, http.StatusConflict, "restore_already_active", "a restore is already waiting or running for this server; cancel it, or wait for it to finish")
 		return
 	case errors.Is(err, store.ErrDatabaseImportActive):
-		writeError(w, http.StatusConflict, databaseImportActiveMessage)
+		writeCode(w, http.StatusConflict, "database_import_running", databaseImportActiveMessage)
 		return
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -366,7 +367,7 @@ func (s *Server) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if t := srv.Transfer; t != nil && (b.ID == t.BackupID || b.ID == t.RestoreID) {
-		writeError(w, http.StatusConflict, "this operation belongs to the cluster transfer in progress; it can be deleted once the transfer has finished")
+		writeCode(w, http.StatusConflict, "backup_in_transfer", "this operation belongs to the cluster transfer in progress; it can be deleted once the transfer has finished")
 		return
 	}
 	// A running operation owns a Job — and, for a restore, the exclusive write
@@ -383,14 +384,14 @@ func (s *Server) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !cancelled {
-			writeError(w, http.StatusConflict, "this operation has just started; wait for it to finish before deleting it")
+			writeCode(w, http.StatusConflict, "backup_just_started", "this operation has just started; wait for it to finish before deleting it")
 			return
 		}
 		s.audit(r, b.ServerID, "backup.delete", "#"+strconv.FormatUint(uint64(b.ID), 10)+" (cancelled before it started)")
 		w.WriteHeader(http.StatusNoContent)
 		return
 	case models.BackupRunning:
-		writeError(w, http.StatusConflict, "this operation is still running; wait for it to finish before deleting it")
+		writeCode(w, http.StatusConflict, "backup_running", "this operation is still running; wait for it to finish before deleting it")
 		return
 	case models.BackupDeleting:
 		w.WriteHeader(http.StatusNoContent) // already on its way out
@@ -428,20 +429,20 @@ func (s *Server) lookupBackup(w http.ResponseWriter, r *http.Request, perm strin
 	}
 	bid, ok := pathID(r, "bid")
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid backup id")
+		writeCode(w, http.StatusBadRequest, "invalid_id", "invalid backup id")
 		return nil, false
 	}
 	b, err := s.Store.GetBackup(bid)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "backup not found")
+			writeCode(w, http.StatusNotFound, "backup_not_found", "backup not found")
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}
 		return nil, false
 	}
 	if b.ServerID != srv.ID {
-		writeError(w, http.StatusNotFound, "backup not found")
+		writeCode(w, http.StatusNotFound, "backup_not_found", "backup not found")
 		return nil, false
 	}
 	return b, true

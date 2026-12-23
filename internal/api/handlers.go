@@ -26,6 +26,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/auth"
 	"github.com/lolozini/quetzal/internal/backup"
 	"github.com/lolozini/quetzal/internal/console"
@@ -57,11 +58,11 @@ func cleanServerName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	switch {
 	case name == "":
-		return "", errors.New("name is required")
+		return "", apierr.New("name_required", "name is required")
 	case utf8.RuneCountInString(name) > maxServerNameLen:
-		return "", fmt.Errorf("name is longer than %d characters", maxServerNameLen)
+		return "", apierr.Newf("name_too_long", apierr.Params{"max": maxServerNameLen}, "name is longer than %d characters", maxServerNameLen)
 	case strings.IndexFunc(name, unicode.IsControl) >= 0:
-		return "", errors.New("name must be a single line of text")
+		return "", apierr.New("name_multiline", "name must be a single line of text")
 	}
 	return name, nil
 }
@@ -123,12 +124,12 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n > 0 {
-		writeError(w, http.StatusConflict, "already configured")
+		writeCode(w, http.StatusConflict, "already_configured", "already configured")
 		return
 	}
 	var req credentials
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	// The first account is a superadmin, and the install guide publishes the
@@ -146,22 +147,22 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !store.SameSetupCode(req.SetupCode, code) {
-			writeError(w, http.StatusForbidden, "the setup code is missing or wrong: the panel prints it in its log (kubectl logs deploy/quetzal -c apiserver)")
+			writeCode(w, http.StatusForbidden, "setup_code_invalid", "the setup code is missing or wrong: the panel prints it in its log (kubectl logs deploy/quetzal -c apiserver)")
 			return
 		}
 	}
 	req.Username = strings.TrimSpace(req.Username)
 	if err := models.ValidUsername(req.Username); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	if len(req.Password) < 8 {
-		writeError(w, http.StatusBadRequest, "a password is at least 8 characters")
+		writeCode(w, http.StatusBadRequest, "password_too_short", "a password is at least 8 characters")
 		return
 	}
 	email := strings.TrimSpace(req.Email)
 	if email != "" && !looksLikeEmail(email) {
-		writeError(w, http.StatusBadRequest, "invalid email")
+		writeCode(w, http.StatusBadRequest, "email_invalid", "invalid email")
 		return
 	}
 	hash, err := auth.HashPassword(req.Password)
@@ -192,7 +193,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	var req credentials
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	u, err := s.Store.GetUserByUsername(req.Username)
@@ -216,7 +217,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			writeCredentialError(w, err)
 			return
 		}
-		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		writeCode(w, http.StatusUnauthorized, "invalid_credentials", "invalid credentials")
 		return
 	}
 	ok, err := auth.VerifyPassword(u.PasswordHash, req.Password)
@@ -225,7 +226,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		writeCode(w, http.StatusUnauthorized, "invalid_credentials", "invalid credentials")
 		return
 	}
 	// Second factor: when 2FA is enabled, the password alone yields no session.
@@ -237,9 +238,8 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !s.verifyTwoFactor(u, req.Code) {
-			writeJSON(w, http.StatusUnauthorized, map[string]any{
-				"error": "invalid two-factor code", "twoFactorRequired": true,
-			})
+			writeErrWith(w, http.StatusUnauthorized, apierr.New("two_factor_code_invalid", "invalid two-factor code"),
+				map[string]any{"twoFactorRequired": true})
 			return
 		}
 	}
@@ -379,22 +379,22 @@ type createServerRequest struct {
 func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 	var req createServerRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	if strings.TrimSpace(req.Name) == "" || req.Template == "" {
-		writeError(w, http.StatusBadRequest, "name and template are required")
+		writeCode(w, http.StatusBadRequest, "server_fields_required", "name and template are required")
 		return
 	}
 	name, err := cleanServerName(req.Name)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	req.Name = name
 	tmpl, err := s.Store.GetTemplateBySlug(req.Template)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "unknown template")
+		writeCode(w, http.StatusBadRequest, "template_unknown", "unknown template")
 		return
 	}
 	// The display name is a free, non-unique label (duplicates allowed, like
@@ -412,13 +412,13 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		// any account with a quota run any container instead — confined, but not
 		// what the operator put on the menu. An admin may still pin something
 		// else, which is how a new tag gets tried before it is added.
-		writeError(w, http.StatusBadRequest, "image is not one of the template's")
+		writeCode(w, http.StatusBadRequest, "image_not_offered", "image is not one of the template's")
 		return
 	}
 
 	env, err := resolveEnv(tmpl, req.Env)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 
@@ -450,7 +450,7 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		storage.Type = models.StoragePVC
 	}
 	if storage.Type != models.StoragePVC {
-		writeError(w, http.StatusBadRequest, "unsupported storage type (only pvc is supported)")
+		writeCode(w, http.StatusBadRequest, "storage_type_unsupported", "unsupported storage type (only pvc is supported)")
 		return
 	}
 	storage.Size = strings.TrimSpace(storage.Size)
@@ -458,11 +458,11 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		storage.Size = "10Gi"
 	}
 	if err := validateStorageSize(storage.Size); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if msg := hibernationProblem(req.Hibernation); msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
+	if err := hibernationProblem(req.Hibernation); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 
@@ -473,11 +473,11 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		var perr error
 		ports, perr = sanitizePorts(req.Ports)
 		if perr != nil {
-			writeError(w, http.StatusBadRequest, perr.Error())
+			writeErr(w, http.StatusBadRequest, perr)
 			return
 		}
 		if err := checkPortCount(userFrom(r.Context()), ports, tmpl.Ports); err != nil {
-			writeError(w, http.StatusForbidden, err.Error())
+			writeErr(w, http.StatusForbidden, err)
 			return
 		}
 	} else if len(ports) > 0 {
@@ -487,29 +487,29 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		var perr error
 		ports, perr = sanitizePorts(ports)
 		if perr != nil {
-			writeError(w, http.StatusBadRequest, "template declares invalid ports: "+perr.Error())
+			writeErr(w, http.StatusBadRequest, apierr.Detail("template_ports_invalid", "template declares invalid ports", perr))
 			return
 		}
 	}
 
 	if err := authorizeExpose(userFrom(r.Context()), &req.Expose, models.Expose{}); err != nil {
-		writeError(w, http.StatusForbidden, err.Error())
+		writeErr(w, http.StatusForbidden, err)
 		return
 	}
 	if err := validateExpose(req.Expose, ports); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 
 	if err := validateResources(models.Resources{Memory: req.Memory, CPU: req.CPU}); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 
 	// Resolve the target cluster (default: the local / in-cluster cluster).
 	clusterID, err := s.resolveCluster(req.Cluster)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	// storageClass is admin-controlled per cluster, not chosen by tenants: take
@@ -520,12 +520,12 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 
 	owner := userFrom(r.Context())
 	if err := s.checkVolumeSize(owner, storage.Size); err != nil {
-		writeError(w, http.StatusForbidden, err.Error())
+		writeErr(w, http.StatusForbidden, err)
 		return
 	}
 	withinQuota, err := creationQuota(owner, req.Memory, req.CPU, storage.Size)
 	if err != nil {
-		writeError(w, http.StatusForbidden, err.Error())
+		writeErr(w, http.StatusForbidden, err)
 		return
 	}
 
@@ -571,7 +571,7 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		}
 		var refused *quotaError
 		if errors.As(err, &refused) {
-			writeError(w, http.StatusForbidden, err.Error())
+			writeErr(w, http.StatusForbidden, err)
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -588,7 +588,7 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		allocated, err := s.setServerNetworking(srv.ID, req.Expose, srv.Ports)
 		if err != nil {
 			_ = s.Store.DeleteServer(srv.ID) // avoid a half-configured record
-			writeError(w, nodePortStatus(err), err.Error())
+			writeErr(w, nodePortStatus(err), err)
 			return
 		}
 		srv.Ports = allocated
@@ -609,7 +609,7 @@ func (s *Server) resolveCluster(slug string) (uint, error) {
 	}
 	c, err := s.Store.GetClusterBySlug(slug)
 	if err != nil {
-		return 0, fmt.Errorf("unknown cluster %q", slug)
+		return 0, apierr.Newf("cluster_unknown", apierr.Params{"cluster": slug}, "unknown cluster %q", slug)
 	}
 	return c.ID, nil
 }
@@ -631,7 +631,7 @@ func resolveEnv(tmpl *models.Template, reqEnv map[string]string) (map[string]str
 	for k, val := range reqEnv {
 		v, ok := byEnv[k]
 		if !ok {
-			return nil, fmt.Errorf("unknown variable %q", k)
+			return nil, apierr.Newf("variable_unknown", apierr.Params{"variable": k}, "unknown variable %q", k)
 		}
 		if !v.Editable {
 			// Tolerate a client echoing a non-editable variable back at its
@@ -639,10 +639,10 @@ func resolveEnv(tmpl *models.Template, reqEnv map[string]string) (map[string]str
 			if val == v.Default {
 				continue
 			}
-			return nil, fmt.Errorf("variable %q is not editable", k)
+			return nil, apierr.Newf("variable_not_editable", apierr.Params{"variable": k}, "variable %q is not editable", k)
 		}
 		if v.Type == models.VarEnum && len(v.Options) > 0 && !slices.Contains(v.Options, val) {
-			return nil, fmt.Errorf("variable %q must be one of %v", k, v.Options)
+			return nil, apierr.Newf("variable_not_an_option", apierr.Params{"variable": k, "options": strings.Join(v.Options, ", ")}, "variable %q must be one of %v", k, v.Options)
 		}
 		if err := v.Validate(val); err != nil {
 			return nil, err
@@ -651,7 +651,7 @@ func resolveEnv(tmpl *models.Template, reqEnv map[string]string) (map[string]str
 	}
 	for _, v := range tmpl.Variables {
 		if v.Required && strings.TrimSpace(env[v.EnvVariable]) == "" {
-			return nil, fmt.Errorf("variable %q is required", v.EnvVariable)
+			return nil, apierr.Newf("variable_required", apierr.Params{"variable": v.EnvVariable}, "variable %q is required", v.EnvVariable)
 		}
 	}
 	return env, nil
@@ -659,11 +659,11 @@ func resolveEnv(tmpl *models.Template, reqEnv map[string]string) (map[string]str
 
 // quotaError is a refusal under a quota, answered 403; failing to check one is
 // the panel's own error.
-type quotaError struct{ msg string }
+type quotaError struct{ err *apierr.Error }
 
-func (e *quotaError) Error() string { return e.msg }
+func (e *quotaError) Error() string { return e.err.Error() }
 
-func quotaErrorf(format string, a ...any) error { return &quotaError{fmt.Sprintf(format, a...)} }
+func (e *quotaError) Unwrap() error { return e.err }
 
 // creationQuota returns what the servers u owns must satisfy for u to create
 // one more with these limits, or nil when there is nothing to count. Admins are
@@ -675,10 +675,10 @@ func creationQuota(u *models.User, memory, cpu, storage string) (func(owned []mo
 		return nil, nil
 	}
 	if u.MaxServers == 0 {
-		return nil, &quotaError{"your account may not create servers; an administrator can allow it"}
+		return nil, &quotaError{apierr.New("server_creation_disabled", "your account may not create servers; an administrator can allow it")}
 	}
 	if u.MaxStorageMB == 0 {
-		return nil, &quotaError{"your account may not have storage, which every server needs; an administrator can allow it"}
+		return nil, &quotaError{apierr.New("storage_not_allowed", "your account may not have storage, which every server needs; an administrator can allow it")}
 	}
 	if err := requireLimits(u, memory, cpu, "your account"); err != nil {
 		return nil, err
@@ -688,7 +688,7 @@ func creationQuota(u *models.User, memory, cpu, storage string) (func(owned []mo
 	}
 	return func(owned []models.Server) error {
 		if models.Bounded(u.MaxServers) && len(owned)+1 > u.MaxServers {
-			return quotaErrorf("quota exceeded: at most %d servers", u.MaxServers)
+			return &quotaError{apierr.Newf("quota_servers", apierr.Params{"max": u.MaxServers}, "quota exceeded: at most %d servers", u.MaxServers)}
 		}
 		if err := withinStorageQuota(u, owned, storage); err != nil {
 			return err
@@ -710,7 +710,7 @@ func withinStorageQuota(u *models.User, servers []models.Server, size string) er
 		total = addCapped(total, storageMB(servers[i].Storage.Size))
 	}
 	if total > u.MaxStorageMB {
-		return quotaErrorf("quota exceeded: storage %d MB", u.MaxStorageMB)
+		return &quotaError{apierr.Newf("quota_storage", apierr.Params{"max": u.MaxStorageMB}, "quota exceeded: storage %d MB", u.MaxStorageMB)}
 	}
 	return nil
 }
@@ -744,7 +744,7 @@ func (s *Server) checkVolumeSize(u *models.User, size string) error {
 		return err
 	}
 	if q.Cmp(s.MaxVolumeSize) > 0 {
-		return fmt.Errorf("a server's volume may be at most %s; an administrator can create a bigger one", s.MaxVolumeSize.String())
+		return apierr.Newf("volume_too_large", apierr.Params{"max": s.MaxVolumeSize.String()}, "a server's volume may be at most %s; an administrator can create a bigger one", s.MaxVolumeSize.String())
 	}
 	return nil
 }
@@ -771,12 +771,12 @@ func resourceQuota(u *models.User, memory, cpu string) (func(others []models.Ser
 // a CPU quota, which a server without a limit would count as nothing against.
 func requireLimits(u *models.User, memory, cpu, whose string) error {
 	if strings.TrimSpace(memory) == "" {
-		return &quotaError{"a memory limit is required"}
+		return &quotaError{apierr.New("memory_required", "a memory limit is required")}
 	}
 	if models.Bounded(u.MaxCPUMilli) {
 		q, err := resource.ParseQuantity(cpu)
 		if err != nil || q.Sign() <= 0 {
-			return quotaErrorf("a positive CPU limit is required (%s has a CPU quota)", whose)
+			return &quotaError{apierr.Newf("cpu_limit_required", nil, "a positive CPU limit is required (%s has a CPU quota)", whose)}
 		}
 	}
 	return nil
@@ -793,10 +793,10 @@ func withinResourceQuota(u *models.User, servers []models.Server, memory, cpu st
 	}
 	nmb, ncpu := resourceTotals(models.Resources{Memory: memory, CPU: cpu})
 	if models.Bounded(u.MaxMemoryMB) && addCapped(memMB, nmb) > u.MaxMemoryMB {
-		return quotaErrorf("quota exceeded: memory limit %d MB", u.MaxMemoryMB)
+		return &quotaError{apierr.Newf("quota_memory", apierr.Params{"max": u.MaxMemoryMB}, "quota exceeded: memory limit %d MB", u.MaxMemoryMB)}
 	}
 	if models.Bounded(u.MaxCPUMilli) && addCapped(cpuM, ncpu) > u.MaxCPUMilli {
-		return quotaErrorf("quota exceeded: CPU limit %dm", u.MaxCPUMilli)
+		return &quotaError{apierr.Newf("quota_cpu", apierr.Params{"max": u.MaxCPUMilli}, "quota exceeded: CPU limit %dm", u.MaxCPUMilli)}
 	}
 	return nil
 }
@@ -841,13 +841,14 @@ func addCapped(a, b int64) int64 {
 	return a + b
 }
 
-// httpErr carries a status + message out of the per-field update helpers.
+// httpErr carries a status and the error to answer with it out of the per-field
+// update helpers.
 type httpErr struct {
 	code int
-	msg  string
+	err  error
 }
 
-func (e *httpErr) Error() string { return e.msg }
+func (e *httpErr) Error() string { return e.err.Error() }
 
 // updateServerEnv re-resolves and persists the server's startup variables.
 // Unspecified known variables keep their current value, and a blank secret
@@ -855,11 +856,11 @@ func (e *httpErr) Error() string { return e.msg }
 func (s *Server) updateServerEnv(r *http.Request, srv *models.Server, reqEnv map[string]string) *httpErr {
 	tmpl, err := s.Store.GetTemplate(srv.TemplateID)
 	if err != nil {
-		return &httpErr{http.StatusInternalServerError, "could not load template"}
+		return &httpErr{http.StatusInternalServerError, errors.New("could not load template")}
 	}
 	currentSecret, err := s.Store.OpenSecrets(srv.SecretEnvEnc)
 	if err != nil {
-		return &httpErr{http.StatusInternalServerError, "could not read current secrets"}
+		return &httpErr{http.StatusInternalServerError, errors.New("could not read current secrets")}
 	}
 	current := map[string]string{}
 	for k, v := range srv.Env {
@@ -870,7 +871,7 @@ func (s *Server) updateServerEnv(r *http.Request, srv *models.Server, reqEnv map
 	}
 	merged, verr := resolveEnvUpdate(tmpl, current, reqEnv)
 	if verr != nil {
-		return &httpErr{http.StatusBadRequest, verr.Error()}
+		return &httpErr{http.StatusBadRequest, verr}
 	}
 	secretNames := map[string]bool{}
 	for _, v := range tmpl.Variables {
@@ -888,10 +889,10 @@ func (s *Server) updateServerEnv(r *http.Request, srv *models.Server, reqEnv map
 	}
 	sealed, err := s.Store.SealSecrets(secretEnv)
 	if err != nil {
-		return &httpErr{http.StatusInternalServerError, "failed to seal secrets"}
+		return &httpErr{http.StatusInternalServerError, errors.New("failed to seal secrets")}
 	}
 	if err := s.Store.UpdateServerEnv(srv.ID, plainEnv, sealed); err != nil {
-		return &httpErr{http.StatusInternalServerError, err.Error()}
+		return &httpErr{http.StatusInternalServerError, err}
 	}
 	srv.Env = plainEnv
 	srv.SecretEnvEnc = sealed
@@ -959,7 +960,7 @@ func resolveEnvUpdate(tmpl *models.Template, current, reqEnv map[string]string) 
 	for k, val := range reqEnv {
 		v, ok := byEnv[k]
 		if !ok {
-			return nil, fmt.Errorf("unknown variable %q", k)
+			return nil, apierr.Newf("variable_unknown", apierr.Params{"variable": k}, "unknown variable %q", k)
 		}
 		if !v.Editable {
 			// Tolerate a client echoing a non-editable variable back at its
@@ -967,13 +968,13 @@ func resolveEnvUpdate(tmpl *models.Template, current, reqEnv map[string]string) 
 			if val == v.Default {
 				continue
 			}
-			return nil, fmt.Errorf("variable %q is not editable", k)
+			return nil, apierr.Newf("variable_not_editable", apierr.Params{"variable": k}, "variable %q is not editable", k)
 		}
 		if v.Secret && strings.TrimSpace(val) == "" {
 			continue // keep the current secret
 		}
 		if v.Type == models.VarEnum && len(v.Options) > 0 && !slices.Contains(v.Options, val) {
-			return nil, fmt.Errorf("variable %q must be one of %v", k, v.Options)
+			return nil, apierr.Newf("variable_not_an_option", apierr.Params{"variable": k, "options": strings.Join(v.Options, ", ")}, "variable %q must be one of %v", k, v.Options)
 		}
 		if err := v.Validate(val); err != nil {
 			return nil, err
@@ -982,7 +983,7 @@ func resolveEnvUpdate(tmpl *models.Template, current, reqEnv map[string]string) 
 	}
 	for _, v := range tmpl.Variables {
 		if v.Required && strings.TrimSpace(env[v.EnvVariable]) == "" {
-			return nil, fmt.Errorf("variable %q is required", v.EnvVariable)
+			return nil, apierr.Newf("variable_required", apierr.Params{"variable": v.EnvVariable}, "variable %q is required", v.EnvVariable)
 		}
 	}
 	return env, nil
@@ -995,20 +996,20 @@ func resolveEnvUpdate(tmpl *models.Template, current, reqEnv map[string]string) 
 // curation, and only an administrator goes off it.
 func (s *Server) updateServerImage(r *http.Request, srv *models.Server, image string) *httpErr {
 	if image == "" {
-		return &httpErr{http.StatusBadRequest, "image is empty"}
+		return &httpErr{http.StatusBadRequest, apierr.New("image_required", "image is empty")}
 	}
 	if image == srv.Image {
 		return nil
 	}
 	tmpl, err := s.Store.GetTemplate(srv.TemplateID)
 	if err != nil {
-		return &httpErr{http.StatusInternalServerError, "could not load template"}
+		return &httpErr{http.StatusInternalServerError, errors.New("could not load template")}
 	}
 	if u := userFrom(r.Context()); u == nil || (!u.HasAdminPerm(models.AdminPermServers) && !templateOffersImage(tmpl, image)) {
-		return &httpErr{http.StatusBadRequest, "image is not one of the template's"}
+		return &httpErr{http.StatusBadRequest, apierr.New("image_not_offered", "image is not one of the template's")}
 	}
 	if err := s.Store.UpdateServerImage(srv.ID, image); err != nil {
-		return &httpErr{http.StatusInternalServerError, err.Error()}
+		return &httpErr{http.StatusInternalServerError, err}
 	}
 	s.audit(r, srv.ID, "server.image", srv.Image+" -> "+image)
 	srv.Image = image
@@ -1028,18 +1029,18 @@ const maxStartupBytes = 8 << 10
 // following the template.
 func (s *Server) updateServerStartup(r *http.Request, srv *models.Server, startup string) *httpErr {
 	if u := userFrom(r.Context()); u == nil || !u.HasAdminPerm(models.AdminPermServers) {
-		return &httpErr{http.StatusForbidden, "only an administrator can change a server's startup command; its variables are edited with the server's settings"}
+		return &httpErr{http.StatusForbidden, apierr.New("startup_admin_only", "only an administrator can change a server's startup command; its variables are edited with the server's settings")}
 	}
 	startup = strings.TrimSpace(strings.ReplaceAll(startup, "\r\n", "\n"))
 	if len(startup) > maxStartupBytes {
-		return &httpErr{http.StatusBadRequest, fmt.Sprintf("the startup command is longer than %d bytes", maxStartupBytes)}
+		return &httpErr{http.StatusBadRequest, apierr.Newf("startup_too_long", apierr.Params{"max": maxStartupBytes}, "the startup command is longer than %d bytes", maxStartupBytes)}
 	}
 	if strings.ContainsRune(startup, 0) {
-		return &httpErr{http.StatusBadRequest, "the startup command contains a NUL byte"}
+		return &httpErr{http.StatusBadRequest, apierr.New("startup_invalid", "the startup command contains a NUL byte")}
 	}
 	tmpl, err := s.Store.GetTemplate(srv.TemplateID)
 	if err != nil {
-		return &httpErr{http.StatusInternalServerError, "could not load template"}
+		return &httpErr{http.StatusInternalServerError, errors.New("could not load template")}
 	}
 	if startup == strings.TrimSpace(tmpl.Startup) {
 		startup = ""
@@ -1048,7 +1049,7 @@ func (s *Server) updateServerStartup(r *http.Request, srv *models.Server, startu
 		return nil
 	}
 	if err := s.Store.UpdateServerStartup(srv.ID, startup); err != nil {
-		return &httpErr{http.StatusInternalServerError, err.Error()}
+		return &httpErr{http.StatusInternalServerError, err}
 	}
 	detail := "back to the template's"
 	if startup != "" {
@@ -1066,7 +1067,7 @@ func (s *Server) updateServerStartup(r *http.Request, srv *models.Server, startu
 // the owner's quota (admins bypass).
 func (s *Server) updateServerResources(r *http.Request, srv *models.Server, rsc models.Resources) *httpErr {
 	if err := validateResources(rsc); err != nil {
-		return &httpErr{http.StatusBadRequest, err.Error()}
+		return &httpErr{http.StatusBadRequest, err}
 	}
 	var withinQuota func([]models.Server) error
 	if editor := userFrom(r.Context()); !editor.HasAdminPerm(models.AdminPermServers) {
@@ -1075,13 +1076,13 @@ func (s *Server) updateServerResources(r *http.Request, srv *models.Server, rsc 
 		// server whose owner had been deleted into one with no limit at all.
 		owner, err := s.Store.GetUser(srv.OwnerID)
 		if errors.Is(err, store.ErrNotFound) {
-			return &httpErr{http.StatusConflict, "this server has no owner; an administrator must reassign it before its resources can change"}
+			return &httpErr{http.StatusConflict, apierr.New("server_without_owner", "this server has no owner; an administrator must reassign it before its resources can change")}
 		}
 		if err != nil {
-			return &httpErr{http.StatusInternalServerError, "could not load the server's owner"}
+			return &httpErr{http.StatusInternalServerError, errors.New("could not load the server's owner")}
 		}
 		if withinQuota, err = resourceQuota(owner, rsc.Memory, rsc.CPU); err != nil {
-			return &httpErr{http.StatusForbidden, err.Error()}
+			return &httpErr{http.StatusForbidden, err}
 		}
 	}
 	var err error
@@ -1093,9 +1094,9 @@ func (s *Server) updateServerResources(r *http.Request, srv *models.Server, rsc 
 	var refused *quotaError
 	switch {
 	case errors.As(err, &refused):
-		return &httpErr{http.StatusForbidden, err.Error()}
+		return &httpErr{http.StatusForbidden, err}
 	case err != nil:
-		return &httpErr{http.StatusInternalServerError, err.Error()}
+		return &httpErr{http.StatusInternalServerError, err}
 	}
 	srv.Resources = rsc
 	s.audit(r, srv.ID, "server.resources", strings.TrimSpace(rsc.Memory+" "+rsc.CPU))
@@ -1112,27 +1113,29 @@ const minMemoryBytes = 4 * 1024 * 1024 // 4Mi
 // validateStorageSize checks the exact value persisted for the builders, which
 // use resource.MustParse. Callers normalize input before validating and storing.
 // hibernationProblem says what is wrong with a hibernation policy a client sent,
-// or "" when it is fine.
-func hibernationProblem(h models.Hibernation) string {
+// or nil when it is fine.
+func hibernationProblem(h models.Hibernation) error {
 	if h.MaxPerAddress < 0 || h.MaxPerAddress > models.MaxProxyPerAddress {
-		return fmt.Sprintf("hibernation.maxPerAddress must be between 0 (the default) and %d", models.MaxProxyPerAddress)
+		return apierr.Newf("hibernation_address_limit_invalid", apierr.Params{"max": models.MaxProxyPerAddress},
+			"hibernation.maxPerAddress must be between 0 (the default) and %d", models.MaxProxyPerAddress)
 	}
 	// A game set to read the header takes the address it is given: with the
 	// proxy out of the way players reach the game themselves, and tell it any
 	// address they like.
 	if h.ProxyProtocol && !(h.Enabled && h.Proxy) {
-		return "hibernation.proxyProtocol passes players' addresses through the transparent proxy: it needs hibernation enabled with hibernation.proxy (turn off the game's PROXY setting, then proxyProtocol, before either)"
+		return apierr.New("proxy_protocol_needs_proxy",
+			"hibernation.proxyProtocol passes players' addresses through the transparent proxy: it needs hibernation enabled with hibernation.proxy (turn off the game's PROXY setting, then proxyProtocol, before either)")
 	}
-	return ""
+	return nil
 }
 
 func validateStorageSize(size string) error {
 	q, err := resource.ParseQuantity(size)
 	if err != nil {
-		return fmt.Errorf("invalid storage size %q — use a Kubernetes quantity such as 10Gi or 500Mi", size)
+		return apierr.Newf("storage_size_invalid", apierr.Params{"size": size}, "invalid storage size %q — use a Kubernetes quantity such as 10Gi or 500Mi", size)
 	}
 	if q.Sign() <= 0 {
-		return fmt.Errorf("storage size %q must be greater than zero", size)
+		return apierr.Newf("storage_size_not_positive", apierr.Params{"size": size}, "storage size %q must be greater than zero", size)
 	}
 	return nil
 }
@@ -1141,19 +1144,19 @@ func validateResources(rsc models.Resources) error {
 	if strings.TrimSpace(rsc.Memory) != "" {
 		q, err := resource.ParseQuantity(rsc.Memory)
 		if err != nil {
-			return fmt.Errorf("invalid memory %q", rsc.Memory)
+			return apierr.Newf("memory_invalid", apierr.Params{"memory": rsc.Memory}, "invalid memory %q", rsc.Memory)
 		}
 		if q.CmpInt64(minMemoryBytes) < 0 {
-			return fmt.Errorf("memory limit %q is too small — did you forget a unit? e.g. 4Gi or 512Mi", rsc.Memory)
+			return apierr.Newf("memory_too_small", apierr.Params{"memory": rsc.Memory}, "memory limit %q is too small — did you forget a unit? e.g. 4Gi or 512Mi", rsc.Memory)
 		}
 	}
 	if strings.TrimSpace(rsc.CPU) != "" {
 		q, err := resource.ParseQuantity(rsc.CPU)
 		if err != nil {
-			return fmt.Errorf("invalid cpu %q", rsc.CPU)
+			return apierr.Newf("cpu_invalid", apierr.Params{"cpu": rsc.CPU}, "invalid cpu %q", rsc.CPU)
 		}
 		if q.Sign() < 0 {
-			return fmt.Errorf("cpu limit %q cannot be negative", rsc.CPU)
+			return apierr.Newf("cpu_negative", apierr.Params{"cpu": rsc.CPU}, "cpu limit %q cannot be negative", rsc.CPU)
 		}
 	}
 	return nil
@@ -1206,13 +1209,13 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 	}
 	var req updateServerRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	if req.Name != nil {
 		name, err := cleanServerName(*req.Name)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
 		if name != srv.DisplayName {
@@ -1225,8 +1228,8 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.Hibernation != nil {
-		if msg := hibernationProblem(*req.Hibernation); msg != "" {
-			writeError(w, http.StatusBadRequest, msg)
+		if err := hibernationProblem(*req.Hibernation); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
 		// Turned on, or changed while on: the idle countdown starts now. It used
@@ -1260,7 +1263,7 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 	if req.Reaches != nil {
 		slugs, herr := s.checkReaches(r, srv, *req.Reaches)
 		if herr != nil {
-			writeError(w, herr.code, herr.msg)
+			writeErr(w, herr.code, herr.err)
 			return
 		}
 		if err := s.Store.UpdateServerReaches(srv.ID, slugs); err != nil {
@@ -1280,25 +1283,25 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Env != nil {
 		if err := s.updateServerEnv(r, srv, *req.Env); err != nil {
-			writeError(w, err.code, err.msg)
+			writeErr(w, err.code, err.err)
 			return
 		}
 	}
 	if req.Resources != nil {
 		if err := s.updateServerResources(r, srv, *req.Resources); err != nil {
-			writeError(w, err.code, err.msg)
+			writeErr(w, err.code, err.err)
 			return
 		}
 	}
 	if req.Image != nil {
 		if err := s.updateServerImage(r, srv, strings.TrimSpace(*req.Image)); err != nil {
-			writeError(w, err.code, err.msg)
+			writeErr(w, err.code, err.err)
 			return
 		}
 	}
 	if req.Startup != nil {
 		if err := s.updateServerStartup(r, srv, *req.Startup); err != nil {
-			writeError(w, err.code, err.msg)
+			writeErr(w, err.code, err.err)
 			return
 		}
 	}
@@ -1314,11 +1317,11 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 	if portsChanged {
 		sanitized, perr := sanitizePorts(*req.Ports)
 		if perr != nil {
-			writeError(w, http.StatusBadRequest, perr.Error())
+			writeErr(w, http.StatusBadRequest, perr)
 			return
 		}
 		if err := checkPortCount(userFrom(r.Context()), sanitized, srv.Ports); err != nil {
-			writeError(w, http.StatusForbidden, err.Error())
+			writeErr(w, http.StatusForbidden, err)
 			return
 		}
 		newPorts = sanitized
@@ -1328,11 +1331,11 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 		expose = patchExpose(srv.Expose, *req.Expose)
 	}
 	if err := authorizeExpose(userFrom(r.Context()), &expose, srv.Expose); err != nil {
-		writeError(w, http.StatusForbidden, err.Error())
+		writeErr(w, http.StatusForbidden, err)
 		return
 	}
 	if err := validateExpose(expose, newPorts); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 
@@ -1345,7 +1348,7 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 	// nothing.
 	ports, err := s.setServerNetworking(srv.ID, expose, newPorts)
 	if err != nil {
-		writeError(w, nodePortStatus(err), err.Error())
+		writeErr(w, nodePortStatus(err), err)
 		return
 	}
 	srv.Expose = expose
@@ -1395,12 +1398,12 @@ func (s *Server) handleReinstallServer(w http.ResponseWriter, r *http.Request) {
 	// not parse is refused: silently ignoring a misspelt "template" would run a
 	// reinstall of the old one instead of the change that was asked for.
 	if err := decodeJSON(r, &req); err != nil && !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	keep, err := models.CleanKeepPaths(req.Keep)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, apierr.Detail("reinstall_keep_invalid", "", err))
 		return
 	}
 	if len(keep) > 0 && !req.WipeData {
@@ -1408,7 +1411,7 @@ func (s *Server) handleReinstallServer(w http.ResponseWriter, r *http.Request) {
 		// from it; a list here is a request for a clean reinstall that forgot
 		// to ask for one, and running a plain reinstall instead would leave
 		// the old files it meant to clear.
-		writeError(w, http.StatusBadRequest, "keep applies to a reinstall that deletes the files (wipeData); without it they are all kept")
+		writeCode(w, http.StatusBadRequest, "keep_without_wipe", "keep applies to a reinstall that deletes the files (wipeData); without it they are all kept")
 		return
 	}
 	u := userFrom(r.Context())
@@ -1421,25 +1424,25 @@ func (s *Server) handleReinstallServer(w http.ResponseWriter, r *http.Request) {
 		// its owner's call, or an administrator's (Pterodactyl leaves egg changes
 		// to administrators alone).
 		if u == nil || (u.ID != srv.OwnerID && !u.HasAdminPerm(models.AdminPermServers)) {
-			writeError(w, http.StatusForbidden, "only the server's owner or an administrator can change its template")
+			writeCode(w, http.StatusForbidden, "template_change_forbidden", "only the server's owner or an administrator can change its template")
 			return
 		}
 		if target, err = s.Store.GetTemplateBySlug(req.Template); err != nil {
-			writeError(w, http.StatusBadRequest, "unknown template")
+			writeCode(w, http.StatusBadRequest, "template_unknown", "unknown template")
 			return
 		}
 	} else if len(req.Env) > 0 {
-		writeError(w, http.StatusBadRequest, "env is only accepted with a template change; set this template's variables through the server's variables instead")
+		writeCode(w, http.StatusBadRequest, "env_without_template_change", "env is only accepted with a template change; set this template's variables through the server's variables instead")
 		return
 	}
 	installs := target.Install != nil && strings.TrimSpace(target.Install.Script) != ""
 	if !installs && !switching {
-		writeError(w, http.StatusBadRequest, "this server's template has no install script to run")
+		writeCode(w, http.StatusBadRequest, "template_without_install", "this server's template has no install script to run")
 		return
 	}
 	if !installs && req.WipeData {
 		// The wipe is done by the install step, before the script runs.
-		writeError(w, http.StatusBadRequest, "the target template has no install step, so nothing would wipe the data; switch without wiping, or delete the files first")
+		writeCode(w, http.StatusBadRequest, "template_without_install_wipe", "the target template has no install step, so nothing would wipe the data; switch without wiping, or delete the files first")
 		return
 	}
 
@@ -1449,7 +1452,7 @@ func (s *Server) handleReinstallServer(w http.ResponseWriter, r *http.Request) {
 		if u == nil || (!u.HasAdminPerm(models.AdminPermServers) && !templateOffersImage(target, req.Image)) {
 			// Same rule as at creation: the template's image list is the
 			// operator's curation; only an administrator goes off it.
-			writeError(w, http.StatusBadRequest, "image is not one of the template's")
+			writeCode(w, http.StatusBadRequest, "image_not_offered", "image is not one of the template's")
 			return
 		}
 		image = req.Image
@@ -1457,7 +1460,7 @@ func (s *Server) handleReinstallServer(w http.ResponseWriter, r *http.Request) {
 		image = defaultImage(target)
 	}
 	if image == "" {
-		writeError(w, http.StatusBadRequest, "the target template offers no image to run")
+		writeCode(w, http.StatusBadRequest, "template_without_image", "the target template offers no image to run")
 		return
 	}
 
@@ -1478,7 +1481,7 @@ func (s *Server) handleReinstallServer(w http.ResponseWriter, r *http.Request) {
 		}
 		resolved, rs, err := resolveEnvSwitch(target, cur, req.Env)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
 		reset = rs
@@ -1579,7 +1582,7 @@ func checkPortCount(u *models.User, ports, prev []models.PortSpec) error {
 	if n <= maxTenantPortNumbers || n <= portNumbers(prev) {
 		return nil
 	}
-	return fmt.Errorf("a server may have at most %d port numbers; an administrator can give it more", maxTenantPortNumbers)
+	return apierr.Newf("ports_too_many", apierr.Params{"max": maxTenantPortNumbers}, "a server may have at most %d port numbers; an administrator can give it more", maxTenantPortNumbers)
 }
 
 // portNumbers counts the distinct numbers of a port list: TCP and UDP on one
@@ -1622,16 +1625,16 @@ func authorizeExpose(u *models.User, e *models.Expose, prev models.Expose) error
 	// settings, could take one per click. Keeping one an admin gave, or giving
 	// it up, is theirs to do.
 	if e.ServiceType() == models.ExposeLoadBalancer && prev.ServiceType() != models.ExposeLoadBalancer {
-		return errors.New("only an administrator can expose a server through a load balancer")
+		return apierr.New("load_balancer_admin_only", "only an administrator can expose a server through a load balancer")
 	}
 	if len(e.Annotations) > 0 && !sameAnnotations(e.Annotations, prev.Annotations) {
-		return errors.New("only an administrator can set service annotations")
+		return apierr.New("annotations_admin_only", "only an administrator can set service annotations")
 	}
 	// The public address says where the operator's network sends players: a
 	// player who could set it could point everyone sharing the server at an
 	// address of their choosing.
 	if !samePublicAddress(e.Public, prev.Public) {
-		return errors.New("only an administrator can set the public address")
+		return apierr.New("public_address_admin_only", "only an administrator can set the public address")
 	}
 	e.Annotations, e.Public = prev.Annotations, prev.Public
 	return nil
@@ -1694,10 +1697,10 @@ func validateExpose(e models.Expose, ports []models.PortSpec) error {
 	switch e.ServiceType() {
 	case models.ExposeClusterIP, models.ExposeNodePort, models.ExposeLoadBalancer:
 	default:
-		return fmt.Errorf("invalid expose type %q", e.Type)
+		return apierr.Newf("expose_type_invalid", apierr.Params{"type": e.Type}, "invalid expose type %q", e.Type)
 	}
 	if e.External() && len(ports) == 0 {
-		return errors.New("cannot publish a server that declares no ports")
+		return apierr.New("expose_without_ports", "cannot publish a server that declares no ports")
 	}
 	return validatePublicAddress(e.Public, ports)
 }
@@ -1714,7 +1717,7 @@ func validatePublicAddress(pub *models.PublicAddress, ports []models.PortSpec) e
 	}
 	if h := pub.Host; h != "" {
 		if len(h) > 253 || (!publicHostRe.MatchString(h) && net.ParseIP(h) == nil) {
-			return fmt.Errorf("public host %q is not a host name or an IP address", h)
+			return apierr.Newf("public_host_invalid", apierr.Params{"host": h}, "public host %q is not a host name or an IP address", h)
 		}
 	}
 	have := map[string]bool{}
@@ -1723,10 +1726,10 @@ func validatePublicAddress(pub *models.PublicAddress, ports []models.PortSpec) e
 	}
 	for k, v := range pub.Ports {
 		if !have[k] {
-			return fmt.Errorf("public port given for %s, which the server does not have", k)
+			return apierr.Newf("public_port_unknown", apierr.Params{"port": k}, "public port given for %s, which the server does not have", k)
 		}
 		if v < 1 || v > 65535 {
-			return fmt.Errorf("public port %d for %s is out of range", v, k)
+			return apierr.Newf("public_port_out_of_range", apierr.Params{"value": v, "port": k}, "public port %d for %s is out of range", v, k)
 		}
 	}
 	return nil
@@ -1749,11 +1752,11 @@ var portNameRe = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 func validatePortName(name string) error {
 	switch {
 	case len(name) > 15:
-		return fmt.Errorf("port name %q is too long (15 characters at most)", name)
+		return apierr.Newf("port_name_too_long", apierr.Params{"name": name}, "port name %q is too long (15 characters at most)", name)
 	case !portNameRe.MatchString(name):
-		return fmt.Errorf("port name %q must be lowercase letters, digits and dashes, starting and ending with a letter or digit", name)
+		return apierr.Newf("port_name_invalid", apierr.Params{"name": name}, "port name %q must be lowercase letters, digits and dashes, starting and ending with a letter or digit", name)
 	case !strings.ContainsAny(name, "abcdefghijklmnopqrstuvwxyz"):
-		return fmt.Errorf("port name %q must contain at least one letter", name)
+		return apierr.Newf("port_name_invalid", apierr.Params{"name": name}, "port name %q must contain at least one letter", name)
 	}
 	return nil
 }
@@ -1775,18 +1778,18 @@ func sanitizePorts(in []models.PortSpec) ([]models.PortSpec, error) {
 	}
 	for _, p := range in {
 		if p.Port < 1 || p.Port > 65535 {
-			return nil, fmt.Errorf("invalid port %d (want 1-65535)", p.Port)
+			return nil, apierr.Newf("port_invalid", apierr.Params{"port": p.Port}, "invalid port %d (want 1-65535)", p.Port)
 		}
 		proto := strings.ToUpper(strings.TrimSpace(p.Protocol))
 		if proto == "" {
 			proto = "TCP"
 		}
 		if proto != "TCP" && proto != "UDP" {
-			return nil, fmt.Errorf("invalid protocol %q (want TCP or UDP)", p.Protocol)
+			return nil, apierr.Newf("protocol_invalid", apierr.Params{"protocol": p.Protocol}, "invalid protocol %q (want TCP or UDP)", p.Protocol)
 		}
 		key := fmt.Sprintf("%d/%s", p.Port, proto)
 		if seen[key] {
-			return nil, fmt.Errorf("duplicate port %s", key)
+			return nil, apierr.Newf("port_duplicate", apierr.Params{"port": key}, "duplicate port %s", key)
 		}
 		seen[key] = true
 		name := strings.TrimSpace(p.Name)
@@ -1804,10 +1807,10 @@ func sanitizePorts(in []models.PortSpec) ([]models.PortSpec, error) {
 			if other == p.Port {
 				// One port on TCP and UDP is two entries, which Kubernetes
 				// needs to tell apart by name.
-				return nil, fmt.Errorf("duplicate port name %q: the TCP and UDP entries of port %d need a name each, or none (they are then named p%d-tcp and p%d-udp)",
+				return nil, apierr.Newf("port_name_duplicate", apierr.Params{"name": name}, "duplicate port name %q: the TCP and UDP entries of port %d need a name each, or none (they are then named p%d-tcp and p%d-udp)",
 					name, p.Port, p.Port, p.Port)
 			}
-			return nil, fmt.Errorf("duplicate port name %q", name)
+			return nil, apierr.Newf("port_name_duplicate", apierr.Params{"name": name}, "duplicate port name %q", name)
 		}
 		seenName[name] = p.Port
 		if p.Primary {
@@ -1816,7 +1819,7 @@ func sanitizePorts(in []models.PortSpec) ([]models.PortSpec, error) {
 		out = append(out, models.PortSpec{Name: name, Port: p.Port, Protocol: proto, Primary: p.Primary})
 	}
 	if primaries > 1 {
-		return nil, errors.New("only one port can be primary")
+		return nil, apierr.New("port_primary_duplicate", "only one port can be primary")
 	}
 	if primaries == 0 && len(out) > 0 {
 		out[0].Primary = true
@@ -1831,7 +1834,7 @@ func (s *Server) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
 	}
 	cs, _, err := s.clientsFor(srv)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "target cluster unavailable: "+err.Error())
+		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("cluster_unavailable", "target cluster unavailable", err))
 		return
 	}
 	// Work out what purging the server's snapshots would take while its rows are
@@ -1982,7 +1985,7 @@ func (s *Server) handlePower(w http.ResponseWriter, r *http.Request) {
 	// A suspended server is frozen by an admin; ordinary power actions are blocked
 	// until an admin lifts the suspension.
 	if srv.DesiredState == models.StateSuspended {
-		writeError(w, http.StatusConflict, "server is suspended by an administrator")
+		writeCode(w, http.StatusConflict, "server_suspended", "server is suspended by an administrator")
 		return
 	}
 	if transferInProgress(w, srv) {
@@ -1990,7 +1993,7 @@ func (s *Server) handlePower(w http.ResponseWriter, r *http.Request) {
 	}
 	var req powerRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	switch req.Action {
@@ -1998,11 +2001,11 @@ func (s *Server) handlePower(w http.ResponseWriter, r *http.Request) {
 		// StartServer also wakes a hibernated server and rearms its idle timer.
 		if err := s.Store.StartServer(srv.ID, time.Now()); err != nil {
 			if errors.Is(err, store.ErrRestoreActive) {
-				writeError(w, http.StatusConflict, restoreActiveMessage)
+				writeCode(w, http.StatusConflict, "restore_active", restoreActiveMessage)
 				return
 			}
 			if errors.Is(err, store.ErrDatabaseImportActive) {
-				writeError(w, http.StatusConflict, databaseImportActiveMessage)
+				writeCode(w, http.StatusConflict, "database_import_running", databaseImportActiveMessage)
 				return
 			}
 			writeError(w, http.StatusInternalServerError, err.Error())
@@ -2030,7 +2033,7 @@ func (s *Server) handlePower(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	default:
-		writeError(w, http.StatusBadRequest, "action must be start|stop|restart|kill")
+		writeCode(w, http.StatusBadRequest, "power_action_invalid", "action must be start|stop|restart|kill")
 		return
 	}
 	s.audit(r, srv.ID, "server.power", req.Action)
@@ -2054,7 +2057,7 @@ func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
 	}
 	var req wakeRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	srv, err := s.Store.GetServerBySlug(req.Slug)
@@ -2089,7 +2092,7 @@ func (s *Server) handleActive(w http.ResponseWriter, r *http.Request) {
 	}
 	var req wakeRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	srv, err := s.Store.GetServerBySlug(req.Slug)
@@ -2136,7 +2139,7 @@ func (s *Server) handleUnsuspend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if srv.DesiredState != models.StateSuspended {
-		writeError(w, http.StatusConflict, "server is not suspended")
+		writeCode(w, http.StatusConflict, "server_not_suspended", "server is not suspended")
 		return
 	}
 	if err := s.Store.SetDesiredState(srv.ID, models.StateStopped); err != nil {
@@ -2170,12 +2173,12 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 	// (and will be no) pod to attach to. The stream itself tolerates a pod that
 	// is still starting or crash-looping.
 	if srv.DesiredState != models.StateRunning {
-		writeError(w, http.StatusConflict, "server is not running")
+		writeCode(w, http.StatusConflict, "server_not_running", "server is not running")
 		return
 	}
 	cs, cfg, err := s.clientsFor(srv)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "target cluster unavailable: "+err.Error())
+		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("cluster_unavailable", "target cluster unavailable", err))
 		return
 	}
 	conn, err := s.upgrader.Upgrade(w, r, nil)
@@ -2216,17 +2219,17 @@ func (s *Server) handleInstallLog(w http.ResponseWriter, r *http.Request) {
 	}
 	cs, _, err := s.clientsFor(srv)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "target cluster unavailable: "+err.Error())
+		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("cluster_unavailable", "target cluster unavailable", err))
 		return
 	}
 	podName, err := console.FindRunningPod(r.Context(), cs, srv.Namespace, srv.Slug)
 	if err != nil {
-		writeError(w, http.StatusConflict, "no pod for this server yet — start it to run the install")
+		writeCode(w, http.StatusConflict, "server_no_pod", "no pod for this server yet — start it to run the install")
 		return
 	}
 	pod, err := cs.CoreV1().Pods(srv.Namespace).Get(r.Context(), podName, metav1.GetOptions{})
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "could not read the pod: "+err.Error())
+		writeErr(w, http.StatusBadGateway, apierr.Detail("pod_unreadable", "could not read the pod", err))
 		return
 	}
 	type step struct {
@@ -2296,7 +2299,7 @@ func (s *Server) handleServerStats(w http.ResponseWriter, r *http.Request) {
 	}
 	cs, cfg, err := s.clientsFor(srv)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "target cluster unavailable: "+err.Error())
+		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("cluster_unavailable", "target cluster unavailable", err))
 		return
 	}
 	// A server with nothing to measure -- stopped, installing, just started, or
@@ -2316,7 +2319,7 @@ func (s *Server) handleServerStats(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, resp)
 		return
 	case err != nil:
-		writeError(w, http.StatusServiceUnavailable, "could not read the server's pods: "+err.Error())
+		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("pod_unreadable", "could not read the server's pods", err))
 		return
 	}
 	u, err := stats.PodUsage(r.Context(), cs, srv.Namespace, pod)
@@ -2411,13 +2414,13 @@ func (s *Server) setDiskUsage(id uint, used int64) {
 func (s *Server) lookupServer(w http.ResponseWriter, r *http.Request) (*models.Server, bool) {
 	id, ok := pathID(r, "id")
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid server id")
+		writeCode(w, http.StatusBadRequest, "invalid_id", "invalid server id")
 		return nil, false
 	}
 	srv, err := s.Store.GetServer(id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "server not found")
+			writeCode(w, http.StatusNotFound, "server_not_found", "server not found")
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}

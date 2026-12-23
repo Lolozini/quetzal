@@ -300,7 +300,7 @@ export function CreateServer({
 
         {usingCustomPorts && (
           <>
-            <div id={`${fieldId}-ports-label`} style={{ display: "block", margin: "10px 0 4px", color: "var(--ink-muted)", fontSize: 13 }}>{t("Ports")}</div>
+            <div id={`${fieldId}-ports-label`} className="field-label">{t("Ports")}</div>
             <div role="group" aria-labelledby={`${fieldId}-ports-label`}>
             <div className="muted" style={{ fontSize: 12 }}>
               {tpl?.allocatedPort

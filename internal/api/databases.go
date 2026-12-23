@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/dbprovision"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/reconciler"
@@ -74,12 +75,12 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 	}
 	var req databaseHostRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	if req.Name == "" {
-		writeError(w, http.StatusBadRequest, "name is required")
+		writeCode(w, http.StatusBadRequest, "name_required", "name is required")
 		return
 	}
 	kind := req.Kind
@@ -87,7 +88,7 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 		kind = models.DBHostExternal
 	}
 	if kind != models.DBHostExternal && kind != models.DBHostManaged {
-		writeError(w, http.StatusBadRequest, "kind must be 'external' or 'managed'")
+		writeCode(w, http.StatusBadRequest, "database_host_kind_invalid", "kind must be 'external' or 'managed'")
 		return
 	}
 
@@ -110,7 +111,7 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 		h.AddressTrusted = userFrom(r.Context()).IsAdmin
 		h.AdminUser = strings.TrimSpace(req.AdminUser)
 		if h.Host == "" || h.Port == 0 || h.AdminUser == "" || adminPassword == "" {
-			writeError(w, http.StatusBadRequest, "host, port, adminUser and adminPassword are required for an external host")
+			writeCode(w, http.StatusBadRequest, "database_host_fields_required", "host, port, adminUser and adminPassword are required for an external host")
 			return
 		}
 		h.TLSMode = strings.TrimSpace(req.TLSMode)
@@ -118,7 +119,7 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 			h.TLSCA = strings.TrimSpace(*req.TLSCA)
 		}
 		if err := dbprovision.CheckTLS(h.TLSMode, h.TLSCA); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			writeErr(w, http.StatusBadRequest, apierr.Detail("database_host_tls_invalid", "", err))
 			return
 		}
 	} else {
@@ -134,8 +135,7 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 		// only when it is one Quetzal could have picked itself.
 		if n := strings.TrimSpace(req.Namespace); n != "" {
 			if !models.IsManagedDBNamespace(n) {
-				writeError(w, http.StatusBadRequest,
-					`namespace must be named "quetzal-db-<name>" — Quetzal owns and deletes the namespace of a managed host, so it will not take over one it did not create`)
+				writeCode(w, http.StatusBadRequest, "database_host_namespace_invalid", `namespace must be named "quetzal-db-<name>" — Quetzal owns and deletes the namespace of a managed host, so it will not take over one it did not create`)
 				return
 			}
 			h.Namespace = n
@@ -151,7 +151,7 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 		// Lands in the same resource.MustParse as a server's volume, in the same
 		// reconcile loop; see validateStorageSize.
 		if err := validateStorageSize(h.StorageSize); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
 		h.AdminUser = "root"
@@ -161,7 +161,7 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 
 	if err := s.Store.CreateDatabaseHost(h, adminPassword); err != nil {
 		if errors.Is(err, store.ErrDatabaseHostNamespaceInUse) {
-			writeError(w, http.StatusConflict, err.Error())
+			writeErr(w, http.StatusConflict, err)
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}
@@ -219,7 +219,7 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 	}
 	var req databaseHostRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	if n := strings.TrimSpace(req.Name); n != "" {
@@ -245,7 +245,7 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 		// Pointing the host elsewhere while keeping it would hand that secret,
 		// unseen by whoever edits the host, to the new address on the next check.
 		if (h.Host != oldHost || h.Port != oldPort || h.AdminUser != oldUser) && req.AdminPassword == nil {
-			writeError(w, http.StatusBadRequest, "adminPassword is required when host, port or adminUser changes")
+			writeCode(w, http.StatusBadRequest, "database_host_password_required", "adminPassword is required when host, port or adminUser changes")
 			return
 		}
 		if m := strings.TrimSpace(req.TLSMode); m != "" {
@@ -255,14 +255,14 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 			h.TLSCA = strings.TrimSpace(*req.TLSCA)
 		}
 		if err := dbprovision.CheckTLS(h.TLSMode, h.TLSCA); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			writeErr(w, http.StatusBadRequest, apierr.Detail("database_host_tls_invalid", "", err))
 			return
 		}
 		// Checking the server's certificate less, or against another CA, lets
 		// whoever can intercept the connection pose as the server. Like a new
 		// address, that must come with the password, not reuse the stored one.
 		if (tlsStrength(h.TLSMode) < tlsStrength(oldTLSMode) || h.TLSCA != oldTLSCA) && req.AdminPassword == nil {
-			writeError(w, http.StatusBadRequest, "adminPassword is required when tlsMode is weakened or tlsCA changes")
+			writeCode(w, http.StatusBadRequest, "database_host_tls_password_required", "adminPassword is required when tlsMode is weakened or tlsCA changes")
 			return
 		}
 		// A superadmin who sets an address, or approves them as they stand,
@@ -275,7 +275,7 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 		// if someone changed one meanwhile, it is not approved unseen.
 		if req.ApproveAddress && userFrom(r.Context()).IsAdmin && (changed ||
 			strings.TrimSpace(req.Host) != oldHost || req.Port != oldPort) {
-			writeError(w, http.StatusConflict, "the host's addresses are not the ones approved: reload them and approve again")
+			writeCode(w, http.StatusConflict, "database_host_address_changed", "the host's addresses are not the ones approved: reload them and approve again")
 			return
 		}
 		switch superadmin := userFrom(r.Context()).IsAdmin; {
@@ -287,7 +287,7 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 	} else {
 		if size := strings.TrimSpace(req.StorageSize); size != "" {
 			if err := validateStorageSize(size); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
+				writeErr(w, http.StatusBadRequest, err)
 				return
 			}
 			h.StorageSize = size
@@ -304,7 +304,7 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 	}
 	if err := s.Store.UpdateDatabaseHost(h, pw); err != nil {
 		if errors.Is(err, store.ErrDatabaseHostNamespaceInUse) {
-			writeError(w, http.StatusConflict, err.Error())
+			writeErr(w, http.StatusConflict, err)
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}
@@ -323,7 +323,7 @@ func (s *Server) handleDeleteDatabaseHost(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if n, _ := s.Store.CountDatabasesOnHost(h.ID); n > 0 {
-		writeError(w, http.StatusConflict, fmt.Sprintf("host still has %d database(s); delete them first", n))
+		writeErr(w, http.StatusConflict, apierr.Newf("database_host_in_use", apierr.Params{"databases": n}, "host still has %d database(s); delete them first", n))
 		return
 	}
 	if err := s.Store.DeleteDatabaseHost(h.ID); err != nil {
@@ -422,12 +422,12 @@ func (s *Server) handleCreateServerDatabase(w http.ResponseWriter, r *http.Reque
 		HostID uint `json:"hostId"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	host, err := s.Store.GetDatabaseHost(req.HostID)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "unknown database host")
+		writeCode(w, http.StatusBadRequest, "database_host_unknown", "unknown database host")
 		return
 	}
 	conn, err := s.adminConn(host)
@@ -456,7 +456,7 @@ func (s *Server) handleCreateServerDatabase(w http.ResponseWriter, r *http.Reque
 	// remote operation is in flight (and after an uncertain remote failure).
 	if err := s.Store.CreateServerDatabase(d, password); err != nil {
 		if errors.Is(err, store.ErrDatabaseHostFull) {
-			writeError(w, http.StatusConflict, err.Error())
+			writeErr(w, http.StatusConflict, err)
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}
@@ -473,14 +473,15 @@ func (s *Server) handleCreateServerDatabase(w http.ResponseWriter, r *http.Reque
 		defer cleanupCancel()
 		cleanupErr := deprovisionDatabase(cleanupCtx, conn, d.DatabaseName, d.Username, d.Remote)
 		if cleanupErr != nil {
-			writeError(w, http.StatusBadGateway, fmt.Sprintf("could not provision database: %v; cleanup failed: %v; database reservation %d retained", err, cleanupErr, d.ID))
+			writeErr(w, http.StatusBadGateway, apierr.Newf("database_provision_failed", apierr.Params{"detail": err.Error()},
+				"could not provision database: %v; cleanup failed: %v; database reservation %d retained", err, cleanupErr, d.ID))
 			return
 		}
 		if cleanupErr := s.Store.DeleteServerDatabase(d.ID); cleanupErr != nil {
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("could not release database reservation %d: %v", d.ID, cleanupErr))
 			return
 		}
-		writeError(w, http.StatusBadGateway, "could not provision database: "+err.Error())
+		writeErr(w, http.StatusBadGateway, apierr.Detail("database_provision_failed", "could not provision database", err))
 		return
 	}
 	s.audit(r, srv.ID, "database.create", d.DatabaseName)
@@ -539,7 +540,7 @@ func (s *Server) handleRotateServerDatabase(w http.ResponseWriter, r *http.Reque
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrDatabaseRotationRemote) {
-			writeError(w, http.StatusBadGateway, err.Error())
+			writeErr(w, http.StatusBadGateway, err)
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}
@@ -564,7 +565,7 @@ func (s *Server) handleDeleteServerDatabase(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	} else if active {
-		writeError(w, http.StatusConflict, "an import into this database is waiting or running; cancel it, or wait for it to finish")
+		writeCode(w, http.StatusConflict, "database_import_active", "an import into this database is waiting or running; cancel it, or wait for it to finish")
 		return
 	}
 	if host, err := s.Store.GetDatabaseHost(d.HostID); err == nil {
@@ -637,13 +638,13 @@ func (s *Server) databaseView(d *models.ServerDatabase, withConn bool) map[strin
 func (s *Server) lookupDatabaseHost(w http.ResponseWriter, r *http.Request) (*models.DatabaseHost, bool) {
 	id, ok := pathID(r, "hid")
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid host id")
+		writeCode(w, http.StatusBadRequest, "invalid_id", "invalid host id")
 		return nil, false
 	}
 	h, err := s.Store.GetDatabaseHost(id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "host not found")
+			writeCode(w, http.StatusNotFound, "database_host_not_found", "host not found")
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}
@@ -657,12 +658,12 @@ func (s *Server) lookupDatabaseHost(w http.ResponseWriter, r *http.Request) (*mo
 func (s *Server) lookupServerDatabase(w http.ResponseWriter, r *http.Request, serverID uint) (*models.ServerDatabase, bool) {
 	id, ok := pathID(r, "dbid")
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid database id")
+		writeCode(w, http.StatusBadRequest, "invalid_id", "invalid database id")
 		return nil, false
 	}
 	d, err := s.Store.GetServerDatabase(id)
 	if err != nil || d.ServerID != serverID {
-		writeError(w, http.StatusNotFound, "database not found")
+		writeCode(w, http.StatusNotFound, "database_not_found", "database not found")
 		return nil, false
 	}
 	return d, true

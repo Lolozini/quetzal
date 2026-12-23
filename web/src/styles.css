@@ -115,7 +115,9 @@ input, select, button, textarea {
 input, select, textarea { width: 100%; }
 input::placeholder, textarea::placeholder { color: var(--ink-muted); opacity: 1; }
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
-label { display: block; margin: 10px 0 4px; color: var(--ink-muted); font-size: 13px; }
+/* .field-label names what is not one form control (a group, a value to copy),
+   where a <label> would name nothing. */
+label, .field-label { display: block; margin: 10px 0 4px; color: var(--ink-muted); font-size: 13px; }
 button.table-sort { border: 0; background: transparent; color: inherit; font: inherit; padding: 4px 0; text-align: inherit; }
 button.table-sort:hover { color: var(--ink); background: transparent; }
 

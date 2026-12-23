@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"net/mail"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/auth"
 	"github.com/lolozini/quetzal/internal/mailtmpl"
 	"github.com/lolozini/quetzal/internal/models"
@@ -72,35 +72,35 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 		Permissions []string `json:"permissions"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	email, ok := inviteEmail(req.Email)
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid email")
+		writeCode(w, http.StatusBadRequest, "email_invalid", "invalid email")
 		return
 	}
 	if len(req.Permissions) == 0 {
-		writeError(w, http.StatusBadRequest, "at least one permission is required")
+		writeCode(w, http.StatusBadRequest, "permission_required", "at least one permission is required")
 		return
 	}
 	for _, p := range req.Permissions {
 		if !models.ValidPermission(p) {
-			writeError(w, http.StatusBadRequest, "invalid permission: "+p)
+			writeErr(w, http.StatusBadRequest, apierr.Newf("permission_invalid", apierr.Params{"permission": p}, "invalid permission: %s", p))
 			return
 		}
 	}
 	cfg, _ := s.Store.GetSMTPConfig()
 	base := s.publicURL()
 	if len(cfg) == 0 || base == "" {
-		writeError(w, http.StatusConflict, "this panel cannot send email yet: an administrator sets up email and the panel's public address first")
+		writeCode(w, http.StatusConflict, "mail_not_configured", "this panel cannot send email yet: an administrator sets up email and the panel's public address first")
 		return
 	}
 	if n, err := s.Store.CountServerInvites(srv.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	} else if n >= maxOpenInvites {
-		writeError(w, http.StatusConflict, fmt.Sprintf("this server already has %d open invitations; withdraw some first", n))
+		writeErr(w, http.StatusConflict, apierr.Newf("invitations_too_many", apierr.Params{"invitations": n}, "this server already has %d open invitations; withdraw some first", n))
 		return
 	}
 	u := userFrom(r.Context())
@@ -142,10 +142,10 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 		// settings': saying to check them sent an administrator after nothing.
 		var rcpt *notify.RecipientError
 		if errors.As(err, &rcpt) {
-			writeError(w, http.StatusBadRequest, "the mail server refused this address: "+rcpt.Err.Error())
+			writeErr(w, http.StatusBadRequest, apierr.Detail("mail_address_refused", "the mail server refused this address", rcpt.Err))
 			return
 		}
-		writeError(w, http.StatusBadGateway, "the invitation could not be sent; an administrator can check the email settings")
+		writeCode(w, http.StatusBadGateway, "invitation_not_sent", "the invitation could not be sent; an administrator can check the email settings")
 		return
 	}
 	inv.InvitedByName = u.Username
@@ -160,12 +160,12 @@ func (s *Server) handleDeleteInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	iid, ok := pathID(r, "iid")
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid invitation id")
+		writeCode(w, http.StatusBadRequest, "invalid_id", "invalid invitation id")
 		return
 	}
 	inv, err := s.Store.GetServerInvite(srv.ID, iid)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "invitation not found")
+		writeCode(w, http.StatusNotFound, "invitation_not_found", "invitation not found")
 		return
 	}
 	if err := s.Store.DeleteServerInvite(inv.ID); err != nil {
@@ -181,17 +181,17 @@ func (s *Server) handleDeleteInvite(w http.ResponseWriter, r *http.Request) {
 func (s *Server) inviteFromToken(w http.ResponseWriter, token string) (*models.ServerInvite, *models.Server, bool) {
 	token = strings.TrimSpace(token)
 	if token == "" {
-		writeError(w, http.StatusNotFound, "this invitation is no longer valid")
+		writeCode(w, http.StatusNotFound, "invitation_expired", "this invitation is no longer valid")
 		return nil, nil, false
 	}
 	inv, err := s.Store.GetServerInviteByHash(hashToken(token))
 	if err != nil {
-		writeError(w, http.StatusNotFound, "this invitation is no longer valid")
+		writeCode(w, http.StatusNotFound, "invitation_expired", "this invitation is no longer valid")
 		return nil, nil, false
 	}
 	srv, err := s.Store.GetServer(inv.ServerID)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "this invitation is no longer valid")
+		writeCode(w, http.StatusNotFound, "invitation_expired", "this invitation is no longer valid")
 		return nil, nil, false
 	}
 	return inv, srv, true
@@ -211,7 +211,7 @@ func (s *Server) handleInspectInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	var req inviteTokenRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	inv, srv, ok := s.inviteFromToken(w, req.Token)
@@ -232,7 +232,7 @@ func (s *Server) handleInspectInvite(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAcceptInvite(w http.ResponseWriter, r *http.Request) {
 	var req inviteTokenRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	inv, srv, ok := s.inviteFromToken(w, req.Token)
@@ -241,11 +241,11 @@ func (s *Server) handleAcceptInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	u := userFrom(r.Context())
 	if srv.OwnerID == u.ID {
-		writeError(w, http.StatusBadRequest, "you already own this server")
+		writeCode(w, http.StatusBadRequest, "already_owner", "you already own this server")
 		return
 	}
 	if err := s.Store.AcceptServerInvite(inv, u.ID); err != nil {
-		writeError(w, http.StatusNotFound, "this invitation is no longer valid")
+		writeCode(w, http.StatusNotFound, "invitation_expired", "this invitation is no longer valid")
 		return
 	}
 	s.audit(r, srv.ID, "access.grant", u.Username+": "+strings.Join(inv.Permissions, ",")+" (invitation to "+inv.Email+")")
@@ -268,7 +268,7 @@ func (s *Server) handleRegisterFromInvite(w http.ResponseWriter, r *http.Request
 		Password string `json:"password"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	inv, srv, ok := s.inviteFromToken(w, req.Token)
@@ -276,20 +276,20 @@ func (s *Server) handleRegisterFromInvite(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if !s.inviteSignupAllowed() {
-		writeError(w, http.StatusForbidden, "this panel does not create accounts from invitations; sign in to an existing account to accept")
+		writeCode(w, http.StatusForbidden, "invitation_signup_disabled", "this panel does not create accounts from invitations; sign in to an existing account to accept")
 		return
 	}
 	username := strings.TrimSpace(req.Username)
 	if err := models.ValidUsername(username); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	if len(req.Password) < 8 {
-		writeError(w, http.StatusBadRequest, "a password is at least 8 characters")
+		writeCode(w, http.StatusBadRequest, "password_too_short", "a password is at least 8 characters")
 		return
 	}
 	if _, err := s.Store.GetUserByUsername(username); err == nil {
-		writeError(w, http.StatusConflict, "username already taken")
+		writeCode(w, http.StatusConflict, "username_taken", "username already taken")
 		return
 	}
 	// The address the invitation went to is the new account's: one that an
@@ -298,7 +298,7 @@ func (s *Server) handleRegisterFromInvite(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	} else if taken {
-		writeError(w, http.StatusConflict, "an account already uses this email address: sign in to it to accept the invitation")
+		writeCode(w, http.StatusConflict, "invitation_account_exists", "an account already uses this email address: sign in to it to accept the invitation")
 		return
 	}
 	hash, err := auth.HashPassword(req.Password)
@@ -315,7 +315,7 @@ func (s *Server) handleRegisterFromInvite(w http.ResponseWriter, r *http.Request
 	}
 	if err := s.Store.RegisterFromInvite(inv, u); err != nil {
 		if err == store.ErrNotFound {
-			writeError(w, http.StatusNotFound, "this invitation is no longer valid")
+			writeCode(w, http.StatusNotFound, "invitation_expired", "this invitation is no longer valid")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())

@@ -38,7 +38,7 @@ func (s *Server) verifyTwoFactor(u *models.User, code string) bool {
 func (s *Server) handle2FASetup(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r.Context())
 	if u.TOTPEnabled {
-		writeError(w, http.StatusConflict, "two-factor authentication is already enabled")
+		writeCode(w, http.StatusConflict, "two_factor_already_enabled", "two-factor authentication is already enabled")
 		return
 	}
 	secret, err := totp.GenerateSecret()
@@ -69,11 +69,11 @@ func (s *Server) handle2FAEnable(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	if u.TOTPEnabled {
-		writeError(w, http.StatusConflict, "two-factor authentication is already enabled")
+		writeCode(w, http.StatusConflict, "two_factor_already_enabled", "two-factor authentication is already enabled")
 		return
 	}
 	// Two-factor is off here, so the password is the whole proof asked for.
@@ -82,18 +82,18 @@ func (s *Server) handle2FAEnable(w http.ResponseWriter, r *http.Request) {
 	}
 	secret, err := s.Store.UserTOTPSecret(u)
 	if err != nil || secret == "" {
-		writeError(w, http.StatusBadRequest, "start enrollment first")
+		writeCode(w, http.StatusBadRequest, "two_factor_not_started", "start enrollment first")
 		return
 	}
 	step, ok := totp.Validate(secret, req.Code)
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid code")
+		writeCode(w, http.StatusBadRequest, "two_factor_code_invalid", "invalid code")
 		return
 	}
 	// Spend the step here too, so the code that switched 2FA on cannot also be
 	// the code that logs someone in a moment later.
 	if fresh, err := s.Store.ConsumeTOTPStep(u.ID, step); err != nil || !fresh {
-		writeError(w, http.StatusBadRequest, "invalid code")
+		writeCode(w, http.StatusBadRequest, "two_factor_code_invalid", "invalid code")
 		return
 	}
 	plain, hashes, err := totp.NewRecoveryCodes(10)
@@ -121,15 +121,15 @@ func (s *Server) handle2FADisable(w http.ResponseWriter, r *http.Request) {
 		Code string `json:"code"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
 	if !u.TOTPEnabled {
-		writeError(w, http.StatusBadRequest, "two-factor authentication is not enabled")
+		writeCode(w, http.StatusBadRequest, "two_factor_not_enabled", "two-factor authentication is not enabled")
 		return
 	}
 	if !s.verifyTwoFactor(u, req.Code) {
-		writeError(w, http.StatusBadRequest, "invalid code")
+		writeCode(w, http.StatusBadRequest, "two_factor_code_invalid", "invalid code")
 		return
 	}
 	if err := s.Store.DisableUserTOTP(u.ID); err != nil {
@@ -148,12 +148,12 @@ func (s *Server) handleAdminDisable2FA(w http.ResponseWriter, r *http.Request) {
 	}
 	uid, ok := pathID(r, "uid")
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid id")
+		writeCode(w, http.StatusBadRequest, "invalid_id", "invalid id")
 		return
 	}
 	target, err := s.Store.GetUser(uid)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "user not found")
+		writeCode(w, http.StatusNotFound, "user_not_found", "user not found")
 		return
 	}
 	// Same boundary the update and delete paths draw: a scoped users-admin
@@ -162,7 +162,7 @@ func (s *Server) handleAdminDisable2FA(w http.ResponseWriter, r *http.Request) {
 	// alone, and the owner only finds out at their next login.
 	caller := userFrom(r.Context())
 	if !caller.IsAdmin && (target.IsAdmin || target.AdminRoleID != nil) {
-		writeError(w, http.StatusForbidden, "only a superadmin can modify an admin account")
+		writeCode(w, http.StatusForbidden, "admin_account_superadmin_only", "only a superadmin can modify an admin account")
 		return
 	}
 	// One's own second factor is switched off at /api/me/2fa/disable, which
@@ -170,7 +170,7 @@ func (s *Server) handleAdminDisable2FA(w http.ResponseWriter, r *http.Request) {
 	// key, leaked, stripped its own account's second factor, and with the
 	// password reset beside it gave a login that outlives the key.
 	if target.ID == caller.ID {
-		writeError(w, http.StatusForbidden, "switch off your own two-factor authentication from your account page")
+		writeCode(w, http.StatusForbidden, "two_factor_own_account", "switch off your own two-factor authentication from your account page")
 		return
 	}
 	if (target.IsAdmin || target.AdminRoleID != nil) && !adminStandingNeedsSession(w, r) {
