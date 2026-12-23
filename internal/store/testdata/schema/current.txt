@@ -44,9 +44,11 @@ backups.ignored text
 backups.job_name text
 backups.job_spec text
 backups.job_uid text
+backups.keep_last integer
 backups.message text
 backups.path text
 backups.phase text
+backups.retention_schedule_id integer
 backups.server_id integer
 backups.size_bytes integer
 backups.source_id integer
@@ -67,6 +69,16 @@ clusters.slug text
 clusters.status_message text
 clusters.updated_at datetime
 clusters.version text
+database_cleanups.attempts integer
+database_cleanups.created_at datetime
+database_cleanups.database_name text
+database_cleanups.host_id integer
+database_cleanups.id integer
+database_cleanups.last_error text
+database_cleanups.next_attempt datetime
+database_cleanups.remote text
+database_cleanups.slug text
+database_cleanups.username text
 database_hosts.address_trusted numeric
 database_hosts.admin_password_enc text
 database_hosts.admin_user text
@@ -122,6 +134,8 @@ index idx_audit_entries_server_id
 index idx_audit_entries_user_id
 index idx_backups_server_id
 index idx_clusters_slug
+index idx_database_cleanups_host_id
+index idx_database_cleanups_slug
 index idx_email_confirmations_token_hash
 index idx_email_confirmations_user_id
 index idx_events_server_id
@@ -129,6 +143,7 @@ index idx_events_type
 index idx_file_uploads_expires_at
 index idx_file_uploads_server_id
 index idx_file_uploads_user_id
+index idx_install_logs_server_id
 index idx_invite_server_email
 index idx_notification_channels_server_id
 index idx_password_resets_token_hash
@@ -150,6 +165,15 @@ index idx_templates_slug
 index idx_users_admin_role_id
 index idx_users_email
 index idx_users_username
+install_logs.ended_at datetime
+install_logs.generation integer
+install_logs.id integer
+install_logs.log_enc text
+install_logs.message text
+install_logs.pod text
+install_logs.run_id text
+install_logs.server_id integer
+install_logs.state text
 notification_channels.config_enc text
 notification_channels.created_at datetime
 notification_channels.enabled numeric
@@ -181,6 +205,7 @@ schedules.cron text
 schedules.enabled numeric
 schedules.generation integer
 schedules.id integer
+schedules.keep_last integer
 schedules.last_run datetime
 schedules.last_status text
 schedules.name text
@@ -300,6 +325,7 @@ users.email text
 users.email_verified numeric
 users.id integer
 users.is_admin numeric
+users.lang text
 users.last_totp_step integer
 users.max_cpu_milli integer
 users.max_memory_mb integer
