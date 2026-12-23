@@ -320,14 +320,16 @@ export function CreateServer({
           </>
         )}
 
+        {/* Shown without a port too: a server that has none, a chat bot, is made
+        in-cluster only. */}
+        <label htmlFor={`${fieldId}-expose`}>{t("Network exposure")}</label>
+        <select aria-describedby={hasPorts ? `${fieldId}-exposure-help` : undefined} id={`${fieldId}-expose`} value={expose} onChange={(e) => setExpose(e.target.value as ExposeType)}>
+          <option value="NodePort">{t("NodePort (node IP : allocated port)")}</option>
+          {canUseLoadBalancer && <option value="LoadBalancer">{t("LoadBalancer (external IP)")}</option>}
+          <option value="ClusterIP">{t("ClusterIP (in-cluster only)")}</option>
+        </select>
         {hasPorts && (
           <>
-            <label htmlFor={`${fieldId}-expose`}>{t("Network exposure")}</label>
-            <select aria-describedby={`${fieldId}-exposure-help`} id={`${fieldId}-expose`} value={expose} onChange={(e) => setExpose(e.target.value as ExposeType)}>
-              <option value="NodePort">{t("NodePort (node IP : allocated port)")}</option>
-              {canUseLoadBalancer && <option value="LoadBalancer">{t("LoadBalancer (external IP)")}</option>}
-              <option value="ClusterIP">{t("ClusterIP (in-cluster only)")}</option>
-            </select>
             <div id={`${fieldId}-exposure-help`} className="muted" style={{ fontSize: 12 }}>
               {t("Ports: {ports}", { ports: effPorts.map((p) => `${p.port}/${p.protocol}`).join(", ") })}
             </div>
