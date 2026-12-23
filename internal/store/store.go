@@ -205,7 +205,13 @@ func (s *Store) OpenSecrets(blob string) (map[string]string, error) {
 // fails with "duplicate column"/"already exists". That's benign — the schema is
 // correct either way — so retry on exactly that error: once the other process
 // finishes, AutoMigrate is a no-op and succeeds.
+//
+// A database that a newer version migrated is left as it is, and refused if
+// this version cannot run on it (ErrSchemaTooNew).
 func (s *Store) Migrate() error {
+	if newer, err := s.schemaIsNewer(); err != nil || newer {
+		return err
+	}
 	if err := s.dedupSSHKeys(); err != nil {
 		return err
 	}
@@ -238,7 +244,7 @@ func (s *Store) Migrate() error {
 	if n := s.resealPlainSecrets(); n > 0 {
 		log.Printf("sealed %d secrets that were stored in clear text while this instance ran without a usable QUETZAL_SECRET_KEY", n)
 	}
-	return nil
+	return s.recordSchema()
 }
 
 // settingQuotaSemantics marks that quotas read 0 as none and QuotaUnlimited

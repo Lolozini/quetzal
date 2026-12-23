@@ -34,6 +34,12 @@ releases may include breaking changes).
   namespace of the cluster for the pods that use it, on whatever port for a
   backup target; it is looked up like any name now. On a remote cluster with a
   domain of its own, name a Service `<service>.<namespace>.svc`.
+### Added
+
+- The database records the version of its schema. From this release on, an
+  apiserver, a controller or a `qctl` older than a database refuses to start
+  when that schema is one it would misread, and says so; after a rollback over
+  a change it can live with, it runs and leaves the newer schema alone.
 
 ## [0.21.5] - 2026-12-12
 
