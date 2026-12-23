@@ -3,6 +3,10 @@
 // calls in the components.
 export const fr: Record<string, string> = {
   "{text}: {detail}": "{text} : {detail}",
+  running: "en cours",
+  completed: "terminé",
+  "waiting: {reason}": "en attente : {reason}",
+  "failed: {reason} (exit code {code})": "échec : {reason} (code de sortie {code})",
   // Generic / chrome
   "Admin role for {name}": "Rôle administrateur de {name}",
   Command: "Commande",
