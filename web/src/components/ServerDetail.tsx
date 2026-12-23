@@ -802,7 +802,7 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
 // pod in Init:Error, and the reason is only ever in that container's log. Opened
 // by default while installing or after a failure, collapsed otherwise.
 function SetupLog({ id, phase }: { id: number; phase: string }) {
-  const { t } = useT();
+  const { t, dt } = useT();
   const [log, setLog] = useState<InstallLog | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -845,7 +845,7 @@ function SetupLog({ id, phase }: { id: number; phase: string }) {
           {busy ? t("Loading…") : t("Refresh")}
         </button>
         {!!error && <p className="error" role="alert">{errorMessage(error, t)}</p>}
-        {log && steps.length === 0 && !error && (
+        {log && steps.length === 0 && !log.last && !error && (
           <p className="muted">{t("This template has no install step.")}</p>
         )}
         {steps.map((st) => (
@@ -866,6 +866,16 @@ function SetupLog({ id, phase }: { id: number; phase: string }) {
             )}
           </div>
         ))}
+        {log?.last && (
+          <div>
+            <h4>
+              {t("Last install, {date}", { date: dt(log.last.endedAt) })}{" "}
+              <span className="muted">— {log.last.state}</span>
+            </h4>
+            {log.last.message && <p className="error">{log.last.message}</p>}
+            {log.last.log.trim() !== "" ? <pre className="log">{log.last.log}</pre> : <p className="muted">{t("This step produced no output.")}</p>}
+          </div>
+        )}
       </Collapsible>
     </div>
   );

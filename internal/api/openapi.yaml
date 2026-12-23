@@ -1704,8 +1704,22 @@ paths:
                             container that never started looks like.
                         message: { type: string }
                         error: { type: string }
+                  last:
+                    type: object
+                    description: >
+                      The last install the server went through, or tried to,
+                      kept when its pod goes. Alone, with an empty pod and no
+                      steps, when the server has no pod; absent when the steps
+                      already show that install, or when none was kept.
+                    properties:
+                      generation: { type: integer }
+                      pod: { type: string }
+                      endedAt: { type: string, format: date-time }
+                      state: { type: string }
+                      message: { type: string }
+                      log: { type: string }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { description: No pod exists for this server yet. }
+        "409": { description: The server has no pod and no install was kept. }
 
   /api/servers/{id}/schedules:
     parameters:

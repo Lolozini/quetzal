@@ -23,7 +23,8 @@ several minutes: the setup log refreshes as it goes.
 ### It is in "Error": the install failed
 
 The message gives the step and its exit code; the setup log gives the reason,
-usually in its last lines. Kubernetes tries the step again,
+usually in its last lines. Quetzal keeps the output of the last install, so it
+can still be read once the server is stopped. Kubernetes tries the step again,
 with longer and longer waits.
 
 - **A download failed**: a wrong version or file ID in the server's variables,

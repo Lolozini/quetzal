@@ -28,6 +28,7 @@ var sealedColumns = []sealedColumn{
 	{&models.Cluster{}, "kubeconfig_enc"},
 	{&models.NotificationChannel{}, "config_enc"},
 	{&models.Server{}, "secret_env_enc"},
+	{&models.InstallLog{}, "log_enc"},
 }
 
 // resealPlainSecrets seals what was stored in clear text while the instance ran

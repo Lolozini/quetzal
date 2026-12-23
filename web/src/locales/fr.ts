@@ -158,6 +158,7 @@ export const fr: Record<string, string> = {
   "Output of the install script and the config render. A server stuck on Installing, or in Error, explains itself here.":
     "Sortie du script d'installation et du rendu de configuration. Un serveur bloqué sur Installation, ou en Erreur, s'explique ici.",
   "This template has no install step.": "Ce template n'a pas d'étape d'installation.",
+  "Last install, {date}": "Dernière installation, {date}",
   "This step produced no output.": "Cette étape n'a rien écrit.",
   "No output: {reason}": "Aucune sortie : {reason}",
   Hibernation: "Hibernation",

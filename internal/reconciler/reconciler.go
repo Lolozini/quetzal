@@ -87,7 +87,9 @@ type Reconciler struct {
 
 	// LogTail, if set, returns the last lines of a container's log, its previous
 	// run's when previous is true. A crash's message quotes the error it ends
-	// with. Injected by the controller, which holds the clientset logs need.
+	// with, and an install's output is kept (keepInstallLog). At most
+	// LogTailBytes. Injected by the controller, which holds the clientset logs
+	// need.
 	LogTail func(ctx context.Context, namespace, pod, container string, previous bool, lines int64) (string, error)
 
 	// StartupSeen, if set, reports whether a game container has printed one of
@@ -1135,6 +1137,7 @@ func (r *Reconciler) writeStatus(ctx context.Context, s *models.Server, t *model
 		st.Message = "restarting: the game is stopped first, and starts again once it is down"
 	default: // Running
 		h := r.inspectPods(ctx, s.Namespace, s.Slug)
+		r.keepInstallLog(ctx, s, h.install)
 		st.CrashCount = h.restarts
 		switch {
 		// The install is checked before readiness: a pod whose init container
@@ -1417,6 +1420,8 @@ type podHealth struct {
 	// it is not final, and the message says which it is.
 	installRetrying bool
 	installAttempts int
+	// install is the last attempt at the install step that has ended.
+	install *installRun
 
 	// stuck says why a container of the pod cannot start at all: its image will
 	// not pull, its name is invalid, a Secret or ConfigMap it needs is missing.
@@ -1494,6 +1499,11 @@ func (r *Reconciler) inspectPods(ctx context.Context, ns, slug string) podHealth
 			}
 		}
 		noteInit(&h, pods.Items[i].Status.InitContainerStatuses)
+		if current {
+			if run := endedInstall(p.Name, p.Status.InitContainerStatuses); run != nil {
+				h.install = run
+			}
+		}
 	}
 	return h
 }

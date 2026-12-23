@@ -39,6 +39,13 @@ func TestSecretsWrittenWithoutAKeyAreSealedOnceThereIsOne(t *testing.T) {
 	if err := before.SaveBackupConfig(&models.BackupConfig{Endpoint: "s3.example.org", Bucket: "b"}, "AKIA-ACCESS", "s3cr3t-key", "repo-pass"); err != nil {
 		t.Fatal(err)
 	}
+	srv := &models.Server{Slug: "mc", Namespace: "ns"}
+	if err := before.CreateServer(srv); err != nil {
+		t.Fatal(err)
+	}
+	if err := before.SaveInstallLog(&models.InstallLog{ServerID: srv.ID, RunID: "c1", Log: "TOKEN=hunter2"}); err != nil {
+		t.Fatal(err)
+	}
 
 	// After: the same variable is accepted.
 	t.Setenv("QUETZAL_SECRET_KEY", strings.Repeat("ab", 32))
@@ -63,6 +70,12 @@ func TestSecretsWrittenWithoutAKeyAreSealedOnceThereIsOne(t *testing.T) {
 	access, secret, repo, err := after.BackupSecrets(bc)
 	if err != nil || access != "AKIA-ACCESS" || secret != "s3cr3t-key" || repo != "repo-pass" {
 		t.Fatalf("the backup credentials are unreadable after sealing: %q %q %q %v", access, secret, repo, err)
+	}
+	if l, err := after.GetInstallLog(srv.ID); err != nil || l.Log != "TOKEN=hunter2" {
+		t.Fatalf("the install log is unreadable after sealing: %+v %v", l, err)
+	} else if !strings.HasPrefix(l.LogEnc, secretPrefixEnc) {
+		// Looked at directly: the loop below only checks the columns listed.
+		t.Error("the install log is still stored in clear text")
 	}
 
 	var clear []string

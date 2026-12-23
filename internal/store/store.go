@@ -355,7 +355,7 @@ func (s *Store) autoMigrate() error {
 		&models.SSHKey{}, &models.PasswordReset{},
 		&models.DatabaseHost{}, &models.ServerDatabase{},
 		&models.RateCounter{}, &models.ServerInvite{}, &models.FileUpload{},
-		&models.TemplateRevision{}, &models.SFTPCursor{}, &models.EmailConfirmation{},
+		&models.TemplateRevision{}, &models.SFTPCursor{}, &models.EmailConfirmation{}, &models.InstallLog{},
 	)
 }
 
@@ -996,6 +996,9 @@ func (s *Store) DeleteServer(id uint) error {
 			return err
 		}
 		if err := tx.Where("server_id = ?", id).Delete(&models.SFTPCursor{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("server_id = ?", id).Delete(&models.InstallLog{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(&models.Server{}, id).Error

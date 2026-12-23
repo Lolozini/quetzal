@@ -9,6 +9,12 @@ releases may include breaking changes).
 
 ### Added
 
+- The output of a server's last install is kept when its pod goes: the setup log
+  shows it with its date, on a stopped server too, where there was nothing to
+  read ("last" in `GET /api/servers/{id}/install-log`, which now answers 200
+  rather than 409 when it has one). It is encrypted at rest and takes the
+  console permission, as the live log does. Installs made before the upgrade
+  have none.
 - A [troubleshooting guide](docs/TROUBLESHOOTING.md): a server that does not
   start, cannot be joined or is not backed up, and what each message means.
 
