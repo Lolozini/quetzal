@@ -7,6 +7,11 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Fixed
+
+- A server without a port, a chat bot's, can be created from the panel: the form
+  asked for an in-cluster exposure and did not show the menu that sets it.
+
 ## [0.21.5] - 2026-12-12
 
 A security release that closes the review's last findings. In proxy mode one
