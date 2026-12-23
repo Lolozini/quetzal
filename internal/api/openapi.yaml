@@ -188,6 +188,27 @@ paths:
         "204": { description: Password changed }
         "400": { $ref: "#/components/responses/BadRequest" }
         "429": { $ref: "#/components/responses/RateLimited" }
+  /api/me/lang:
+    put:
+      tags: [Email]
+      summary: Set the language of the mails sent to your account
+      description: >-
+        The panel sets it to the language it is used in. An account that never
+        opened the panel has none, and its mails are in English. Event
+        notifications, sent to a channel's recipients, are in English always.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lang]
+              properties:
+                lang: { type: string, enum: [en, fr] }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
   /api/me/email:
     put:
       tags: [Email]
@@ -2738,6 +2759,7 @@ components:
         email: { type: string, format: email }
         emailVerified: { type: boolean, description: "The address's owner opened a link mailed to it" }
         pendingEmail: { type: string, format: email, description: "An address waiting for confirmation; email stays until then" }
+        lang: { type: string, enum: [en, fr], description: "Language of the mails sent to the account; absent (English) until the panel is opened from it" }
         isAdmin: { type: boolean, description: "Superadmin: holds every admin permission" }
         adminRoleId:
           type: integer

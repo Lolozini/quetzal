@@ -3,6 +3,9 @@
 // Crème by default, Nuit for a reader in dark mode. Each comes with a text
 // version, which is what a client that shows no HTML displays.
 //
+// A mail is written in the language of the account it is for (models.User.Lang):
+// English, or French. An account that never said gets English.
+//
 // The logos are PNG renderings of docs/brand/quetzal-lockup.svg and
 // quetzal-lockup-dark.svg at 336×83 (twice the size they are shown at), since
 // mail clients do not display SVG. To render them again:
@@ -19,6 +22,7 @@ import (
 	"fmt"
 	htmltemplate "html/template"
 	"net/url"
+	"strconv"
 	"strings"
 	texttemplate "text/template"
 	"time"
@@ -47,6 +51,8 @@ type Item struct{ Term, Detail string }
 type Action struct{ Label, URL string }
 
 type content struct {
+	Lang      string
+	Colon     string // French sets a space before it
 	Subject   string
 	Preheader string // the line clients show next to the subject
 	Heading   string
@@ -59,7 +65,8 @@ type content struct {
 	LogoID, LogoDarkID string
 }
 
-func render(c content) (notify.Mail, error) {
+func render(l language, c content) (notify.Mail, error) {
+	c.Lang, c.Colon = string(l), l.say(":", " :")
 	c.LogoID, c.LogoDarkID = logoID, logoDarkID
 	var h, t bytes.Buffer
 	if err := htmlLayout.Execute(&h, c); err != nil {
@@ -87,155 +94,235 @@ func render(c content) (notify.Mail, error) {
 	}, nil
 }
 
+// language is one the mails are written in.
+type language string
+
+const (
+	english language = models.LangEnglish
+	french  language = models.LangFrench
+)
+
+// languageOf is the language to write in for an account whose language is lang.
+func languageOf(lang string) language {
+	if lang == models.LangFrench {
+		return french
+	}
+	return english
+}
+
+// say picks the wording. Both are written side by side, so that one is not
+// changed without the other.
+func (l language) say(en, fr string) string {
+	if l == french {
+		return fr
+	}
+	return en
+}
+
+// sayf is say with values, which both wordings take in the same order (or by
+// index, "%[2]s").
+func (l language) sayf(en, fr string, a ...any) string {
+	return fmt.Sprintf(l.say(en, fr), a...)
+}
+
 // panelHost names the panel by the host of its public address, or plainly
 // when it has none.
-func panelHost(publicURL string) string {
-	if u, err := url.Parse(strings.TrimSpace(publicURL)); err == nil && u.Host != "" {
-		return u.Host
+func (l language) panelHost(publicURL string) string {
+	if h := host(publicURL); h != "" {
+		return h
 	}
-	return "the Quetzal panel"
+	return l.say("the Quetzal panel", "le panneau Quetzal")
+}
+
+func host(publicURL string) string {
+	u, err := url.Parse(strings.TrimSpace(publicURL))
+	if err != nil {
+		return ""
+	}
+	return u.Host
 }
 
 // sentBy is the footer line that says where a mail comes from.
-func sentBy(publicURL string) string {
-	if h := panelHost(publicURL); h != "the Quetzal panel" {
-		return "Sent by the Quetzal panel at " + h + "."
+func (l language) sentBy(publicURL string) string {
+	if h := host(publicURL); h != "" {
+		return l.sayf("Sent by the Quetzal panel at %s.", "Envoyé par le panneau Quetzal de %s.", h)
 	}
-	return "Sent by a Quetzal panel."
+	return l.say("Sent by a Quetzal panel.", "Envoyé par un panneau Quetzal.")
 }
 
 // within says how long a link lasts, as a person says it.
-func within(d time.Duration) string {
+func (l language) within(d time.Duration) string {
 	switch {
 	case d == time.Hour:
-		return "within the next hour"
+		return l.say("within the next hour", "dans l’heure qui vient")
 	case d == 24*time.Hour:
-		return "within a day"
+		return l.say("within a day", "dans les 24 heures")
 	case d%(24*time.Hour) == 0:
-		return fmt.Sprintf("within %d days", d/(24*time.Hour))
+		return l.sayf("within %d days", "dans les %d jours", d/(24*time.Hour))
 	case d%time.Hour == 0:
-		return fmt.Sprintf("within %d hours", d/time.Hour)
+		return l.sayf("within %d hours", "dans les %d heures", d/time.Hour)
 	}
-	return "within " + d.String()
+	return l.say("within ", "dans un délai de ") + d.String()
+}
+
+var frenchMonths = [...]string{"janvier", "février", "mars", "avril", "mai", "juin",
+	"juillet", "août", "septembre", "octobre", "novembre", "décembre"}
+
+// date writes a moment in UTC: the panel does not know the reader's zone.
+func (l language) date(t time.Time) string {
+	t = t.UTC()
+	if l == french {
+		day := strconv.Itoa(t.Day())
+		if t.Day() == 1 {
+			day = "1er"
+		}
+		return fmt.Sprintf("%s %s %d à %s UTC", day, frenchMonths[t.Month()-1], t.Year(), t.Format("15:04"))
+	}
+	return t.Format("2 January 2006, 15:04 UTC")
 }
 
 // PasswordReset is the mail sent when someone asks for a new password.
-func PasswordReset(username, link string, valid time.Duration, publicURL string) (notify.Mail, error) {
-	host := panelHost(publicURL)
-	return render(content{
-		Subject:   "Reset your Quetzal password",
-		Preheader: "A link to choose a new password, " + within(valid) + ".",
-		Heading:   "Reset your password",
+func PasswordReset(lang, username, link string, valid time.Duration, publicURL string) (notify.Mail, error) {
+	l := languageOf(lang)
+	host := l.panelHost(publicURL)
+	return render(l, content{
+		Subject:   l.say("Reset your Quetzal password", "Réinitialisez votre mot de passe Quetzal"),
+		Preheader: l.sayf("A link to choose a new password, %s.", "Un lien pour choisir un nouveau mot de passe, %s.", l.within(valid)),
+		Heading:   l.say("Reset your password", "Réinitialisez votre mot de passe"),
 		Intro: []string{
-			fmt.Sprintf("Hi %s, someone asked to reset the password of your account on %s. If it was you, choose a new one:", username, host),
+			l.sayf("Hi %s, someone asked to reset the password of your account on %s. If it was you, choose a new one:",
+				"Bonjour %s, quelqu’un a demandé à réinitialiser le mot de passe de votre compte sur %s. Si c’est vous, choisissez-en un nouveau :", username, host),
 		},
-		Action: &Action{Label: "Choose a new password", URL: link},
+		Action: &Action{Label: l.say("Choose a new password", "Choisir un nouveau mot de passe"), URL: link},
 		After: []string{
-			"The link works once, " + within(valid) + ". Choosing a new password signs you out everywhere.",
-			"If you did not ask for this, ignore this email: your password stays as it is.",
+			l.sayf("The link works once, %s. Choosing a new password signs you out everywhere.",
+				"Le lien fonctionne une seule fois, %s. Choisir un nouveau mot de passe vous déconnecte partout.", l.within(valid)),
+			l.say("If you did not ask for this, ignore this email: your password stays as it is.",
+				"Si vous n’avez rien demandé, ignorez cet e-mail : votre mot de passe ne change pas."),
 		},
-		Footer: []string{sentBy(publicURL), fmt.Sprintf("It went to the address of the account %s.", username)},
+		Footer: []string{l.sentBy(publicURL), l.sayf("It went to the address of the account %s.", "Il est adressé au compte %s.", username)},
 	})
 }
 
 // EmailConfirmation is the mail that confirms an account's address.
-func EmailConfirmation(username, address, link string, valid time.Duration, publicURL string) (notify.Mail, error) {
-	host := panelHost(publicURL)
-	return render(content{
-		Subject:   "Confirm your email address on Quetzal",
-		Preheader: "A link to confirm " + address + ", " + within(valid) + ".",
-		Heading:   "Confirm your email address",
+func EmailConfirmation(lang, username, address, link string, valid time.Duration, publicURL string) (notify.Mail, error) {
+	l := languageOf(lang)
+	host := l.panelHost(publicURL)
+	return render(l, content{
+		Subject:   l.say("Confirm your email address on Quetzal", "Confirmez votre adresse e-mail sur Quetzal"),
+		Preheader: l.sayf("A link to confirm %s, %s.", "Un lien pour confirmer %s, %s.", address, l.within(valid)),
+		Heading:   l.say("Confirm your email address", "Confirmez votre adresse e-mail"),
 		Intro: []string{
-			fmt.Sprintf("Hi %s, the account %s on %s gave this address, %s, as its own. If it was you, confirm it:", username, username, host, address),
+			l.sayf("Hi %[1]s, the account %[1]s on %[2]s gave this address, %[3]s, as its own. If it was you, confirm it:",
+				"Bonjour %[1]s, le compte %[1]s sur %[2]s a indiqué cette adresse, %[3]s, comme la sienne. Si c’est vous, confirmez-la :", username, host, address),
 		},
-		Action: &Action{Label: "Confirm this address", URL: link},
+		Action: &Action{Label: l.say("Confirm this address", "Confirmer cette adresse"), URL: link},
 		After: []string{
-			"The link works once, " + within(valid) + ". Until then the account keeps the address it had, and password resets go there.",
-			"If you did not ask for this, ignore this email: the address stays out of the account.",
+			l.sayf("The link works once, %s. Until then the account keeps the address it had, and password resets go there.",
+				"Le lien fonctionne une seule fois, %s. D’ici là, le compte garde l’adresse qu’il avait, et les réinitialisations de mot de passe y sont envoyées.", l.within(valid)),
+			l.say("If you did not ask for this, ignore this email: the address stays out of the account.",
+				"Si vous n’avez rien demandé, ignorez cet e-mail : l’adresse ne sera pas associée au compte."),
 		},
-		Footer: []string{sentBy(publicURL)},
+		Footer: []string{l.sentBy(publicURL)},
 	})
 }
 
 // EmailChangeNotice tells an account's current address that the account is being
 // given another one (or none, when next is empty).
-func EmailChangeNotice(username, previous, next, publicURL string) (notify.Mail, error) {
-	host := panelHost(publicURL)
-	what := "to remove this address from the account"
+func EmailChangeNotice(lang, username, next, publicURL string) (notify.Mail, error) {
+	l := languageOf(lang)
+	host := l.panelHost(publicURL)
+	what := l.say("to remove this address from the account", "de retirer cette adresse du compte")
 	if next != "" {
-		what = "to change the address of the account to " + next
+		what = l.sayf("to change the address of the account to %s", "de remplacer l’adresse du compte par %s", next)
 	}
-	return render(content{
-		Subject:   "The email address of your Quetzal account is being changed",
-		Preheader: "A request " + what + ".",
-		Heading:   "Your account's address is being changed",
+	return render(l, content{
+		Subject:   l.say("The email address of your Quetzal account is being changed", "L’adresse e-mail de votre compte Quetzal est en cours de changement"),
+		Preheader: l.sayf("A request %s.", "Une demande %s.", what),
+		Heading:   l.say("Your account's address is being changed", "L’adresse de votre compte est en cours de changement"),
 		Intro: []string{
-			fmt.Sprintf("Hi %s, someone signed in to the account %s on %s with its password asked %s.", username, username, host, what),
+			l.sayf("Hi %[1]s, someone signed in to the account %[1]s on %[2]s with its password asked %[3]s.",
+				"Bonjour %[1]s, une personne connectée au compte %[1]s sur %[2]s avec son mot de passe a demandé %[3]s.", username, host, what),
 		},
 		After: []string{
-			"If it was you, there is nothing to do. The new address has to confirm it before it replaces this one, and password resets keep coming here until then.",
-			"If it was not you, change the account's password now: that ends every session. Then look at the account's API keys and SFTP keys.",
+			l.say("If it was you, there is nothing to do. The new address has to confirm it before it replaces this one, and password resets keep coming here until then.",
+				"Si c’est vous, il n’y a rien à faire. La nouvelle adresse doit être confirmée avant de remplacer celle-ci ; d’ici là, les réinitialisations de mot de passe arrivent toujours ici."),
+			l.say("If it was not you, change the account's password now: that ends every session. Then look at the account's API keys and SFTP keys.",
+				"Si ce n’est pas vous, changez tout de suite le mot de passe du compte : cela ferme toutes les sessions. Vérifiez ensuite les clés d’API et les clés SFTP du compte."),
 		},
-		Footer: []string{sentBy(publicURL)},
+		Footer: []string{l.sentBy(publicURL)},
 	})
 }
 
-// permissionHelp is what each permission allows, worded as in the panel.
-var permissionHelp = map[string]string{
-	models.PermView:      "its page: state, address, usage, backups, schedules and activity",
-	models.PermPower:     "start, stop, restart and kill it",
-	models.PermConsole:   "its live console and setup log, commands included",
-	models.PermSchedules: "its scheduled tasks, within the other permissions",
-	models.PermBackups:   "take, restore and delete backups",
-	models.PermFiles:     "its files, from the panel and over SFTP",
-	models.PermSettings:  "its variables, resources, ports, exposure, hibernation, reinstall",
-	models.PermDatabases: "its databases and their passwords",
-	models.PermDelete:    "delete it",
+// permissionHelp is each permission's name and what it allows, worded as in the
+// panel.
+var permissionHelp = map[string]struct{ en, frTerm, fr string }{
+	models.PermView:      {"its page: state, address, usage, backups, schedules and activity", "Consultation", "sa page : état, adresse, utilisation, sauvegardes, planifications et activité"},
+	models.PermPower:     {"start, stop, restart and kill it", "Alimentation", "le démarrer, l’arrêter, le redémarrer et forcer son arrêt"},
+	models.PermConsole:   {"its live console and setup log, commands included", "Console", "sa console en direct et son journal d’installation, commandes comprises"},
+	models.PermSchedules: {"its scheduled tasks, within the other permissions", "Planifications", "ses tâches planifiées, dans la limite des autres permissions"},
+	models.PermBackups:   {"take, restore and delete backups", "Sauvegardes", "faire, restaurer et supprimer des sauvegardes"},
+	models.PermFiles:     {"its files, from the panel and over SFTP", "Fichiers", "ses fichiers, depuis le panneau et en SFTP"},
+	models.PermSettings:  {"its variables, resources, ports, exposure, hibernation, reinstall", "Réglages", "ses variables, ressources, ports, exposition, hibernation, réinstallation"},
+	models.PermDatabases: {"its databases and their passwords", "Bases de données", "ses bases de données et leurs mots de passe"},
+	models.PermDelete:    {"delete it", "Suppression", "le supprimer"},
+}
+
+func (l language) permission(p string) Item {
+	help, known := permissionHelp[p]
+	if l == french && known {
+		return Item{Term: help.frTerm, Detail: help.fr}
+	}
+	term := p
+	if term != "" {
+		term = strings.ToUpper(term[:1]) + term[1:]
+	}
+	return Item{Term: term, Detail: help.en}
 }
 
 // Invitation is the mail that invites someone to a server.
-func Invitation(from, server string, perms []string, link string, expires time.Time, signup bool, publicURL string) (notify.Mail, error) {
-	host := panelHost(publicURL)
+func Invitation(lang, from, server string, perms []string, link string, expires time.Time, signup bool, publicURL string) (notify.Mail, error) {
+	l := languageOf(lang)
+	host := l.panelHost(publicURL)
 	items := make([]Item, 0, len(perms))
 	for _, p := range perms {
-		term := p
-		if term != "" {
-			term = strings.ToUpper(term[:1]) + term[1:]
-		}
-		items = append(items, Item{Term: term, Detail: permissionHelp[p]})
+		items = append(items, l.permission(p))
 	}
-	how := "Accept it from your account on this panel, or create one from the link."
+	how := l.say("Accept it from your account on this panel, or create one from the link.",
+		"Acceptez-la depuis votre compte sur ce panneau, ou créez-en un depuis le lien.")
 	if !signup {
-		how = "Accept it from your account on this panel."
+		how = l.say("Accept it from your account on this panel.", "Acceptez-la depuis votre compte sur ce panneau.")
 	}
-	until := expires.UTC().Format("2 January 2006, 15:04 UTC")
-	return render(content{
-		Subject:   fmt.Sprintf("Invitation to %s on Quetzal", server),
-		Preheader: fmt.Sprintf("%s invited you to the game server %s.", from, server),
-		Heading:   fmt.Sprintf("You are invited to %s", server),
+	return render(l, content{
+		Subject:   l.sayf("Invitation to %s on Quetzal", "Invitation à %s sur Quetzal", server),
+		Preheader: l.sayf("%s invited you to the game server %s.", "%s vous invite sur le serveur de jeu %s.", from, server),
+		Heading:   l.sayf("You are invited to %s", "Invitation à rejoindre %s", server),
 		Intro: []string{
-			fmt.Sprintf("%s invited you to the game server %s on %s, with access to:", from, server, host),
+			l.sayf("%s invited you to the game server %s on %s, with access to:", "%s vous invite sur le serveur de jeu %s de %s, avec accès à :", from, server, host),
 		},
 		Items:  items,
-		Action: &Action{Label: "See the invitation", URL: link},
+		Action: &Action{Label: l.say("See the invitation", "Voir l’invitation"), URL: link},
 		After: []string{
-			how + " The link works once, until " + until + ".",
-			"If you were not expecting it, ignore this email: nothing happens unless you accept.",
+			how + l.sayf(" The link works once, until %s.", " Le lien fonctionne une seule fois, jusqu’au %s.", l.date(expires)),
+			l.say("If you were not expecting it, ignore this email: nothing happens unless you accept.",
+				"Si vous ne l’attendiez pas, ignorez cet e-mail : rien ne se passe tant que vous n’acceptez pas."),
 		},
-		Footer: []string{sentBy(publicURL), fmt.Sprintf("It came to this address because %s entered it.", from)},
+		Footer: []string{l.sentBy(publicURL), l.sayf("It came to this address because %s entered it.", "Il arrive à cette adresse parce que %s l’a saisie.", from)},
 	})
 }
 
 // Test is the mail an administrator sends to check the email settings. It
 // looks like the others, so that it also shows how they will read.
-func Test(publicURL string) (notify.Mail, error) {
-	return render(content{
-		Subject:   "Quetzal test email",
-		Preheader: "Your email settings work.",
-		Heading:   "Email works",
+func Test(lang, publicURL string) (notify.Mail, error) {
+	l := languageOf(lang)
+	return render(l, content{
+		Subject:   l.say("Quetzal test email", "E-mail de test de Quetzal"),
+		Preheader: l.say("Your email settings work.", "Vos réglages d’e-mail fonctionnent."),
+		Heading:   l.say("Email works", "L’envoi d’e-mails fonctionne"),
 		Intro: []string{
-			fmt.Sprintf("This is a test from %s. Your email settings work: password resets and invitations will look like this.", panelHost(publicURL)),
+			l.sayf("This is a test from %s. Your email settings work: password resets and invitations will look like this.",
+				"Ceci est un test de %s. Vos réglages d’e-mail fonctionnent : les réinitialisations de mot de passe et les invitations ressembleront à ceci.", l.panelHost(publicURL)),
 		},
-		Footer: []string{sentBy(publicURL), "An administrator asked for it in the email settings."},
+		Footer: []string{l.sentBy(publicURL), l.say("An administrator asked for it in the email settings.", "Un administrateur l’a demandé dans les réglages d’e-mail.")},
 	})
 }

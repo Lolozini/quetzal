@@ -2,9 +2,9 @@
 {{range .Intro}}
 {{.}}
 {{end}}{{if .Items}}
-{{range .Items}}  - {{.Term}}{{if .Detail}}: {{.Detail}}{{end}}
+{{range .Items}}  - {{.Term}}{{if .Detail}}{{$.Colon}} {{.Detail}}{{end}}
 {{end}}{{end}}{{with .Action}}
-{{.Label}}:
+{{.Label}}{{$.Colon}}
 {{.URL}}
 {{end}}{{range .After}}
 {{.}}

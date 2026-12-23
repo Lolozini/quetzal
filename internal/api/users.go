@@ -407,7 +407,7 @@ func (s *Server) noticeToPreviousAddress(r *http.Request, u *models.User, previo
 	if cfg == nil || s.Mailer == nil {
 		return
 	}
-	m, err := mailtmpl.EmailChangeNotice(u.Username, previous, next, s.publicURL())
+	m, err := mailtmpl.EmailChangeNotice(u.Lang, u.Username, next, s.publicURL())
 	if err != nil {
 		log.Printf("email change notice for %s: %v", u.Username, err)
 		return
@@ -417,6 +417,27 @@ func (s *Server) noticeToPreviousAddress(r *http.Request, u *models.User, previo
 	if err := s.Mailer(ctx, cfg, []string{previous}, m); err != nil {
 		log.Printf("email change notice for %s: %v", u.Username, err)
 	}
+}
+
+// handleSetMyLang records the language the account's owner uses the panel in,
+// which the mails sent to the account are then written in.
+func (s *Server) handleSetMyLang(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Lang string `json:"lang"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	if !models.ValidLang(req.Lang) {
+		writeError(w, http.StatusBadRequest, `lang must be "en" or "fr"`)
+		return
+	}
+	if err := s.Store.UpdateUserLang(userFrom(r.Context()).ID, req.Lang); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleSetMyEmail lets the current user set or clear their own email (used for

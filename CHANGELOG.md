@@ -7,6 +7,16 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- The mails sent to an account (password reset, address confirmation and
+  change, invitation, settings test) are in the account's language, English or
+  French: the one its owner last chose in the panel. The panel saves it the
+  next time it is opened (`PUT /api/me/lang`); until then an account's mails
+  stay in English, as do event notifications, whose recipients are not
+  accounts. An invitation follows the account that has the address, or its
+  sender's language.
+
 ## [0.21.5] - 2026-12-12
 
 A security release that closes the review's last findings. In proxy mode one

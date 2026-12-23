@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, User } from "./api";
-import { useT } from "./i18n";
+import { langWasChosen, useT } from "./i18n";
 import { Auth } from "./components/Auth";
 import { ResetPassword } from "./components/ResetPassword";
 import { ConfirmEmail } from "./components/ConfirmEmail";
@@ -9,7 +9,7 @@ import { Dashboard } from "./components/Dashboard";
 import { TwoFactor } from "./components/Account";
 
 export function App() {
-  const { t } = useT();
+  const { t, lang } = useT();
   const [loading, setLoading] = useState(true);
   const [setupNeeded, setSetupNeeded] = useState(false);
   const [setupCodeRequired, setSetupCodeRequired] = useState(false);
@@ -69,6 +69,14 @@ export function App() {
     window.addEventListener("quetzal:unauthorized", onUnauthorized);
     return () => window.removeEventListener("quetzal:unauthorized", onUnauthorized);
   }, []);
+
+  // The account's mails follow the language it uses the panel in. One guessed
+  // from the browser fills an account that has none, and never replaces a
+  // choice: a borrowed browser would change the account's.
+  useEffect(() => {
+    if (!user || user.twoFactorRequired || user.lang === lang || (user.lang && !langWasChosen())) return;
+    api.setMyLang(lang).then(() => setUser((u) => u && { ...u, lang })).catch(() => {});
+  }, [user, lang]);
 
   const refreshUser = useCallback(async () => {
     setUser(await api.me());

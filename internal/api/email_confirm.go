@@ -45,7 +45,7 @@ func (s *Server) sendEmailConfirmation(w http.ResponseWriter, r *http.Request, c
 	}
 	// In the fragment, as a reset token is: never sent to a server or its logs.
 	link := strings.TrimRight(base, "/") + "/#confirm-email=" + token
-	m, err := mailtmpl.EmailConfirmation(u.Username, address, link, emailConfirmationTTL, s.publicURL())
+	m, err := mailtmpl.EmailConfirmation(u.Lang, u.Username, address, link, emailConfirmationTTL, s.publicURL())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return false

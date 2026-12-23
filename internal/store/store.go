@@ -1914,6 +1914,11 @@ func (s *Store) ListUsers() ([]models.User, error) {
 	return us, nil
 }
 
+// UpdateUserLang sets the language of an account's mails.
+func (s *Store) UpdateUserLang(id uint, lang string) error {
+	return s.db.Model(&models.User{}).Where("id = ?", id).Update("lang", lang).Error
+}
+
 // UpdateUserAdminFields persists admin-editable fields (role + quotas).
 func (s *Store) UpdateUserAdminFields(id uint, isAdmin bool, maxServers int, maxMemoryMB, maxCPUMilli, maxStorageMB int64) error {
 	fields := map[string]any{

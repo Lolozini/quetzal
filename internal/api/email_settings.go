@@ -152,7 +152,7 @@ func (s *Server) handleTestEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	m, err := mailtmpl.Test(s.publicURL())
+	m, err := mailtmpl.Test(userFrom(r.Context()).Lang, s.publicURL())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
