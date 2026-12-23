@@ -443,7 +443,7 @@ function Reinstall({ server, current, onSaved, canSwitch }: { server: Server; cu
           />
         </div>
       ))}
-      <div id={`${fieldId}-files-label`} style={{ display: "block", margin: "10px 0 4px", color: "var(--ink-muted)", fontSize: 13, marginTop: 8 }}>{t("The server's files")}</div>
+      <div id={`${fieldId}-files-label`} className="field-label" style={{ marginTop: 8 }}>{t("The server's files")}</div>
       <div role="group" aria-labelledby={`${fieldId}-files-label`}>
       <label className="row" style={{ gap: 6 }}>
         <input type="radio" name={`${fieldId}-files-mode`} style={{ width: "auto" }} checked={mode === "keep"} onChange={() => setMode("keep")} />

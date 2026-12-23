@@ -422,7 +422,7 @@ function Roles() {
           <div><label htmlFor={`${fieldId}-name`}>{t("Name")}</label><input id={`${fieldId}-name`} value={name} onChange={(e) => setName(e.target.value)} required /></div>
           <div><label htmlFor={`${fieldId}-description`}>{t("Description")}</label><input id={`${fieldId}-description`} value={description} onChange={(e) => setDescription(e.target.value)} /></div>
         </div>
-        <div id={`${fieldId}-permissions-label`} style={{ display: "block", margin: "10px 0 4px", color: "var(--ink-muted)", fontSize: 13 }}>{t("Permissions")}</div>
+        <div id={`${fieldId}-permissions-label`} className="field-label">{t("Permissions")}</div>
         <div role="group" aria-labelledby={`${fieldId}-permissions-label`} className="perm-list">
           {catalog.map((p) => (
             <label key={p.key}>

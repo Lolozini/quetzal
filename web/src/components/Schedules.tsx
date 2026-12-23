@@ -174,7 +174,7 @@ export function Schedules({ id, readOnly = false, visible, onDirtyChange }: { id
           </div>
         </div>
 
-        <div id={`${fieldId}-tasks-label`} style={{ display: "block", margin: "10px 0 4px", color: "var(--ink-muted)", fontSize: 13, marginTop: 8 }}>{t("Tasks (run in order)")}</div>
+        <div id={`${fieldId}-tasks-label`} className="field-label" style={{ marginTop: 8 }}>{t("Tasks (run in order)")}</div>
         <div role="group" aria-labelledby={`${fieldId}-tasks-label`}>
         {tasks.map((task, i) => (
           <div key={i} className="row" style={{ gap: 6, alignItems: "center", marginTop: 4, flexWrap: "wrap" }}>

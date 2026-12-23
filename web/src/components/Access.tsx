@@ -143,7 +143,7 @@ export function Access({ id }: { id: number }) {
             ? t("They get a link by email, to accept from their account or a new one.")
             : t("An account on this panel gets access at once.")}
         </p>
-        <div id={`${fieldId}-permissions-label`} style={{ display: "block", margin: "10px 0 4px", color: "var(--ink-muted)", fontSize: 13 }}>{t("Permissions")}</div>
+        <div id={`${fieldId}-permissions-label`} className="field-label">{t("Permissions")}</div>
         <div role="group" aria-labelledby={`${fieldId}-permissions-label`} className="perm-list">
           {ALL_PERMISSIONS.map((p) => (
             <label key={p}>
