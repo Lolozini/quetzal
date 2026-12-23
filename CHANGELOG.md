@@ -78,6 +78,8 @@ releases may include breaking changes).
   language menu is named in the panel's language.
 - A server that does not exist no longer reads "Loading…" under the message that
   says so.
+- A server without a port, a chat bot's, can be created from the panel: the form
+  asked for an in-cluster exposure and did not show the menu that sets it.
 
 ### Security
 
@@ -87,10 +89,6 @@ releases may include breaking changes).
   namespace of the cluster for the pods that use it, on whatever port for a
   backup target; it is looked up like any name now. On a remote cluster with a
   domain of its own, name a Service `<service>.<namespace>.svc`.
-### Fixed
-
-- A server without a port, a chat bot's, can be created from the panel: the form
-  asked for an in-cluster exposure and did not show the menu that sets it.
 
 ## [0.21.5] - 2026-12-12
 
