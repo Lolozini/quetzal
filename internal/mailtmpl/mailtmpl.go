@@ -59,6 +59,7 @@ type content struct {
 	Intro     []string
 	Items     []Item
 	Action    *Action
+	Fallback  string // before the button's address, for a client that shows no button
 	After     []string
 	Footer    []string
 
@@ -68,6 +69,8 @@ type content struct {
 func render(l language, c content) (notify.Mail, error) {
 	c.Lang, c.Colon = string(l), l.say(":", " :")
 	c.LogoID, c.LogoDarkID = logoID, logoDarkID
+	c.Fallback = l.say("If the button does not work, paste this address into your browser:",
+		"Si le bouton ne fonctionne pas, collez cette adresse dans votre navigateur :")
 	var h, t bytes.Buffer
 	if err := htmlLayout.Execute(&h, c); err != nil {
 		return notify.Mail{}, err
