@@ -53,7 +53,7 @@ func (m *mockExec) Stop(context.Context, *models.Server) error  { return m.do(mo
 func (m *mockExec) Restart(context.Context, *models.Server) error {
 	return m.do(models.SchedRestart, "")
 }
-func (m *mockExec) Backup(_ context.Context, srv *models.Server) (uint, error) {
+func (m *mockExec) Backup(_ context.Context, srv *models.Server, _ *models.Schedule) (uint, error) {
 	if err := m.do(models.SchedBackup, ""); err != nil {
 		return 0, err
 	}

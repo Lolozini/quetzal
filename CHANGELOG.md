@@ -57,6 +57,13 @@ releases may include breaking changes).
   that shows or compares it is unaffected; compare `code` from now on. The
   codes are listed in the OpenAPI description (`ErrorCode`). The panel uses
   them, and so shows in French many refusals it left in English.
+### Added
+
+- A schedule can have a backup retention of its own ("Backups of this schedule
+  to keep", `keepLast` in the API): a monthly backup kept twelve times beside
+  nightly ones kept seven. Its backups are counted apart from the server's
+  others. An administrator sets it; without it nothing changes, and the panel's
+  retention applies as before.
 
 ## [0.21.5] - 2026-12-12
 

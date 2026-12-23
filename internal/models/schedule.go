@@ -25,6 +25,9 @@ const (
 // kube API busy for everyone.
 const MaxSchedulesPerServer = 50
 
+// MaxScheduleKeepLast bounds Schedule.KeepLast: a year of nightly backups.
+const MaxScheduleKeepLast = 365
+
 // ScheduleTask is one step in a schedule's chain. Tasks run in order; TimeOffset
 // is how long to wait before this task (after the previous one), enabling
 // patterns like "warn players → wait → stop → wait → backup → start". A failing
@@ -65,6 +68,12 @@ type Schedule struct {
 	// container is UTC — so "restart at 4am" used to fire at 6am local in
 	// summer, with nothing anywhere saying why.
 	Timezone string `gorm:"size:64" json:"timezone,omitempty"`
+
+	// KeepLast is how many backups made by this schedule to retain, counted
+	// apart from the server's others: a monthly backup kept twelve times beside
+	// nightly ones kept seven. 0 leaves its backups among the server's others,
+	// under the panel-wide BackupConfig.KeepLast.
+	KeepLast int `gorm:"not null;default:0" json:"keepLast,omitempty"`
 
 	// Observed execution state, written by the scheduler.
 	NextRun    *time.Time `json:"nextRun,omitempty"`

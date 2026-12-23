@@ -292,3 +292,40 @@ func TestTerminalCleanupRetriesWithoutDeletingNewCredentials(t *testing.T) {
 		t.Fatalf("cleanup removed another operation's credentials: %v", err)
 	}
 }
+
+// The Job of a backup made by a schedule with a retention of its own carries
+// that retention, not the panel's, and applies it to that schedule's only.
+func TestJobCarriesTheSchedulesRetention(t *testing.T) {
+	m, st, srv, _, cs := dbFixture(t, true)
+	cfg, _ := st.GetBackupConfig()
+	cfg.KeepLast = 1
+	if err := st.SaveBackupConfig(cfg, "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	target := TargetID(cfg)
+	seed := func(schedule uint) *models.Backup {
+		b := &models.Backup{ServerID: srv.ID, Direction: models.DirBackup, Phase: models.BackupSucceeded, Target: target, RetentionScheduleID: schedule}
+		if err := st.CreateBackup(b); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	shared, first, second := seed(0), seed(9), seed(9)
+	fresh := &models.Backup{ServerID: srv.ID, Direction: models.DirBackup, Phase: models.BackupPending, RetentionScheduleID: 9, KeepLast: 2}
+	if err := st.CreateBackup(fresh); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	m.processPending(ctx)
+	fresh, _ = st.GetBackup(fresh.ID)
+	finishJob(t, cs, fresh.JobName, "", false)
+	m.processRunning(ctx)
+	for _, c := range []struct {
+		b    *models.Backup
+		want models.BackupPhase
+	}{{shared, models.BackupSucceeded}, {first, models.BackupDeleting}, {second, models.BackupSucceeded}, {fresh, models.BackupSucceeded}} {
+		if got, err := st.GetBackup(c.b.ID); err != nil || got.Phase != c.want {
+			t.Errorf("backup %d = %+v (%v), want %s", c.b.ID, got, err, c.want)
+		}
+	}
+}

@@ -21,7 +21,8 @@ type BackupConfig struct {
 	SecretKeyEnc    string `json:"-"`
 	RepoPasswordEnc string `json:"-"` // restic repository password (encryption key)
 
-	// KeepLast is how many snapshots to retain per server (restic forget).
+	// KeepLast is how many snapshots to retain per server (restic forget),
+	// those of a schedule with a retention of its own aside.
 	KeepLast int `json:"keepLast"`
 	// RunnerImage is the backup runner container image (restic).
 	RunnerImage string `json:"runnerImage"`
@@ -95,6 +96,14 @@ type Backup struct {
 	// OtherTarget is set in API answers for a backup made to a target the
 	// panel no longer uses: it cannot be restored from the current one.
 	OtherTarget bool `gorm:"-" json:"otherTarget,omitempty"`
+
+	// RetentionScheduleID is the schedule that made the backup, when it had a
+	// retention of its own, and KeepLast that retention: the backup is then
+	// counted with that schedule's others only. Both are 0 otherwise. They are
+	// what the schedule said when it asked for the backup; editing or deleting
+	// it later never makes a backup it kept eligible for deletion.
+	RetentionScheduleID uint `gorm:"not null;default:0" json:"retentionScheduleId,omitempty"`
+	KeepLast            int  `gorm:"not null;default:0" json:"keepLast,omitempty"`
 
 	// Databases names, for a backup, the server's databases dumped into its
 	// snapshot alongside its files; for a restore, those it loads back (set

@@ -39,6 +39,9 @@ type scheduleRequest struct {
 	// Timezone is the IANA zone the cron is read in; empty keeps the control
 	// plane's own, which in a container is UTC.
 	Timezone string `json:"timezone"`
+	// KeepLast is a retention of the schedule's own for its backups; 0 leaves
+	// them under the panel's.
+	KeepLast int `json:"keepLast"`
 }
 
 // schedulePatch is the update body. Every field is optional: PATCH edits what
@@ -54,6 +57,7 @@ type schedulePatch struct {
 	Payload  *string                `json:"payload"`
 	Enabled  *bool                  `json:"enabled"`
 	Timezone *string                `json:"timezone"`
+	KeepLast *int                   `json:"keepLast"`
 }
 
 func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
@@ -75,6 +79,9 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, err)
 		return
 	}
+	if !authorizeKeepLast(w, r, req.KeepLast, 0) {
+		return
+	}
 	sc := &models.Schedule{
 		ServerID: srv.ID,
 		Name:     req.Name,
@@ -84,6 +91,7 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		Action:   tasks[0].Action, // mirror the first task for legacy display
 		Payload:  tasks[0].Payload,
 		Enabled:  req.Enabled,
+		KeepLast: req.KeepLast,
 	}
 	if sc.Enabled {
 		if nr, err := scheduler.NextRunIn(sc.Cron, time.Now(), sc.Timezone); err == nil {
@@ -118,7 +126,7 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	// resetting the rest to their zero values.
 	req := scheduleRequest{
 		Name: sc.Name, Cron: sc.Cron, Tasks: sc.TaskChain(), Enabled: sc.Enabled,
-		Timezone: sc.Timezone,
+		Timezone: sc.Timezone, KeepLast: sc.KeepLast,
 	}
 	if patch.Name != nil {
 		req.Name = *patch.Name
@@ -141,6 +149,9 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	if patch.Timezone != nil {
 		req.Timezone = *patch.Timezone
 	}
+	if patch.KeepLast != nil {
+		req.KeepLast = *patch.KeepLast
+	}
 	tasks, err := validateSchedule(req)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -156,6 +167,10 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if !authorizeKeepLast(w, r, req.KeepLast, sc.KeepLast) {
+		return
+	}
+	sc.KeepLast = req.KeepLast
 	sc.Name, sc.Cron, sc.Enabled = req.Name, req.Cron, req.Enabled
 	sc.Timezone = strings.TrimSpace(req.Timezone)
 	sc.Tasks = tasks
@@ -228,6 +243,19 @@ func (s *Server) lookupSchedule(w http.ResponseWriter, r *http.Request, perm str
 	return sc, srv, true
 }
 
+// authorizeKeepLast settles who gives a schedule a retention of its own: an
+// administrator, as they set the panel's. Its backups are counted apart from
+// the server's others, so each such schedule holds that much more of the
+// operator's bucket. Someone else editing the schedule keeps what it has, and
+// may go back to the panel's.
+func authorizeKeepLast(w http.ResponseWriter, r *http.Request, keep, prev int) bool {
+	if keep == 0 || keep == prev || userFrom(r.Context()).HasAdminPerm(models.AdminPermServers) {
+		return true
+	}
+	writeError(w, http.StatusForbidden, "only an administrator can give a schedule its own backup retention")
+	return false
+}
+
 // taskPermission maps a scheduled action to the permission needed to perform it
 // by hand. An action it does not know returns false, and authorizeTasks refuses
 // it: validateSchedule already rejects unknown actions, so this only matters the
@@ -295,6 +323,9 @@ func validateSchedule(req scheduleRequest) ([]models.ScheduleTask, error) {
 		if err := scheduler.CheckFiring(req.Cron, time.Now(), req.Timezone); err != nil {
 			return nil, apierr.Detail("cron_invalid", "invalid cron expression", err)
 		}
+	}
+	if req.KeepLast < 0 || req.KeepLast > models.MaxScheduleKeepLast {
+		return nil, fmt.Errorf("keepLast must be between 0 (the panel's retention) and %d", models.MaxScheduleKeepLast)
 	}
 	tasks := req.Tasks
 	if len(tasks) == 0 && req.Action != "" {

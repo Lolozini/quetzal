@@ -15,8 +15,9 @@ function newTask(): ScheduleTask {
 }
 
 // readOnly shows the schedules without the means to change them, for a server
-// an administrator has suspended.
-export function Schedules({ id, readOnly = false, visible, onDirtyChange }: { id: number; readOnly?: boolean; visible: boolean; onDirtyChange: (dirty: boolean) => void }) {
+// an administrator has suspended. canSetRetention offers a schedule's own backup
+// retention, which is an administrator's to give.
+export function Schedules({ id, readOnly = false, canSetRetention, visible, onDirtyChange }: { id: number; readOnly?: boolean; canSetRetention: boolean; visible: boolean; onDirtyChange: (dirty: boolean) => void }) {
   const fieldId = useId();
   const { t } = useT();
   const actionLabels: Record<ScheduleAction, string> = {
@@ -34,6 +35,7 @@ export function Schedules({ id, readOnly = false, visible, onDirtyChange }: { id
   // where they are rather than wherever the control plane runs.
   const [timezone, setTimezone] = useState(browserTimeZone());
   const [tasks, setTasks] = useState<ScheduleTask[]>([newTask()]);
+  const [keepLast, setKeepLast] = useState(""); // empty: the panel's retention
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
   useEffect(() => {
@@ -67,6 +69,8 @@ export function Schedules({ id, readOnly = false, visible, onDirtyChange }: { id
     setTasks((ts) => (ts.length > 1 ? ts.filter((_, j) => j !== i) : ts));
   }
 
+  const hasBackup = tasks.some((x) => x.action === "backup");
+
   async function add(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -79,9 +83,11 @@ export function Schedules({ id, readOnly = false, visible, onDirtyChange }: { id
         continueOnFailure: t.continueOnFailure || undefined,
       }));
       const body: ScheduleInput = { name, cron, tasks: clean, enabled: true, timezone };
+      if (canSetRetention && keepLast && hasBackup) body.keepLast = Number(keepLast);
       await api.createSchedule(id, body);
       setName("");
       setTasks([newTask()]);
+      setKeepLast("");
       setDirty(false);
       await load();
     } catch (err) {
@@ -136,7 +142,9 @@ export function Schedules({ id, readOnly = false, visible, onDirtyChange }: { id
                   <td>{s.name}</td>
                   <td><code>{s.cron}</code></td>
                   <td className="muted">{s.timezone || t("UTC (default)")}</td>
-                  <td><TaskChain tasks={chainOf(s)} labels={actionLabels} /></td>
+                  <td><TaskChain tasks={chainOf(s)} labels={actionLabels} />
+                    {!!s.keepLast && <div className="muted" style={{ fontSize: 12 }}>{t("keeps its last {n} backups", { n: s.keepLast })}</div>}
+                  </td>
                   <td>{s.enabled ? fmt(s.nextRun) : "—"}</td>
                   <td title={s.lastStatus}>{s.lastRun ? fmt(s.lastRun) : t("never")}</td>
                   <td style={{ whiteSpace: "nowrap" }}>
@@ -211,12 +219,19 @@ export function Schedules({ id, readOnly = false, visible, onDirtyChange }: { id
           </div>
         ))}
         <button type="button" onClick={addTask} style={{ marginTop: 6 }}>+ {t("Add task")}</button>
-        {tasks.some((x) => x.action === "backup") && (
+        {hasBackup && (
           <p className="muted">
             {t("A backup step ends when its backup does, so the next step runs after it. To copy a Minecraft world without stopping the server, send save-off and save-all flush before the backup and save-on after it, with \"continue on fail\" ticked on the backup so that saving always resumes.")}
           </p>
         )}
         </div>
+        {hasBackup && canSetRetention && (
+          <div style={{ maxWidth: 420 }}>
+            <label htmlFor={`${fieldId}-keep-last`}>{t("Backups of this schedule to keep")}</label>
+            <input id={`${fieldId}-keep-last`} aria-describedby={`${fieldId}-keep-last-help`} type="number" min={1} max={365} value={keepLast} onChange={(e) => setKeepLast(e.target.value)} placeholder={t("The panel's retention")} />
+            <p id={`${fieldId}-keep-last-help`} className="muted">{t("They are then counted apart from the server's other backups, e.g. 12 for a monthly one. Those of a deleted schedule stay until you delete them.")}</p>
+          </div>
+        )}
 
         {!!error && <div className="error" role="alert" style={{ marginTop: 8 }}>{errorMessage(error, t)}</div>}
         <div>

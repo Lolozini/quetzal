@@ -1626,7 +1626,7 @@ func (s *Store) CompleteBackup(b *models.Backup, from models.BackupPhase, keepLa
 			return ErrNotFound
 		}
 		if b.Direction == models.DirBackup && b.Phase == models.BackupSucceeded {
-			return pruneBackups(tx, b.ServerID, b.Target, keepLast)
+			return pruneBackups(tx, b.ServerID, b.RetentionScheduleID, b.Target, keepLast)
 		}
 		return nil
 	})
@@ -1692,22 +1692,25 @@ func (s *Store) ClaimBackupDeletion(id uint, jobName string, clusterID uint) (bo
 	return res.RowsAffected == 1, res.Error
 }
 
-// PruneBackups queues excess recovery points for deletion in this target only.
+// PruneBackups queues excess recovery points for deletion in this target only,
+// leaving those of schedules with a retention of their own.
 // Records survive until their individual forget Jobs have durably succeeded.
 func (s *Store) PruneBackups(serverID uint, target string, keepLast int) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		return pruneBackups(tx, serverID, target, keepLast)
+		return pruneBackups(tx, serverID, 0, target, keepLast)
 	})
 }
 
-func pruneBackups(tx *gorm.DB, serverID uint, target string, keepLast int) error {
+// pruneBackups counts together the backups of one schedule with a retention of
+// its own, or, for scheduleID 0, all the server's other backups.
+func pruneBackups(tx *gorm.DB, serverID, scheduleID uint, target string, keepLast int) error {
 	if keepLast <= 0 {
 		return nil
 	}
 	var old []uint
 	if err := tx.Model(&models.Backup{}).
-		Where("server_id = ? AND target = ? AND direction = ? AND phase = ?",
-			serverID, target, models.DirBackup, models.BackupSucceeded).
+		Where("server_id = ? AND retention_schedule_id = ? AND target = ? AND direction = ? AND phase = ?",
+			serverID, scheduleID, target, models.DirBackup, models.BackupSucceeded).
 		Order("id desc").Offset(keepLast).Pluck("id", &old).Error; err != nil {
 		return err
 	}
@@ -1810,7 +1813,7 @@ func (s *Store) UpdateSchedule(sc *models.Schedule) error {
 			sc.Generation++
 		}
 		return tx.Model(&models.Schedule{}).Where("id = ?", sc.ID).
-			Select("name", "cron", "timezone", "tasks", "action", "payload", "enabled", "next_run", "run", "generation").
+			Select("name", "cron", "timezone", "tasks", "action", "payload", "enabled", "keep_last", "next_run", "run", "generation").
 			Updates(sc).Error
 	})
 }

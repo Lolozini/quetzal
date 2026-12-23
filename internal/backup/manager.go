@@ -229,6 +229,9 @@ func (m *Manager) processPending(ctx context.Context) {
 		}
 		if !imports {
 			p.Image, p.KeepLast, p.Repository, p.Region = Image(cfg), cfg.KeepLast, Repository(cfg, srv.Slug), cfg.Region
+			if b.KeepLast > 0 {
+				p.KeepLast = b.KeepLast // its schedule's own retention
+			}
 			p.AccessKey, p.SecretKey, p.RepoPassword = access, secret, pass
 		}
 		// Take the operation up before its Job exists: one cancelled meanwhile

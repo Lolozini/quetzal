@@ -572,7 +572,7 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
       {current === "backups" && <Backups id={id} readOnly={!may("backups")} canDatabases={may("databases")} />}
       {(current === "schedules" || visitedTabs.has("schedules")) && (
         <div hidden={current !== "schedules"}>
-          <Schedules id={id} readOnly={!may("schedules")} visible={current === "schedules"} onDirtyChange={setScheduleDirty} />
+          <Schedules id={id} readOnly={!may("schedules")} canSetRetention={hasAdminPerm(user, "servers")} visible={current === "schedules"} onDirtyChange={setScheduleDirty} />
         </div>
       )}
       {current === "databases" && <Databases serverId={id} canImport={may("files")} />}

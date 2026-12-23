@@ -3519,6 +3519,7 @@ components:
           description: "Legacy mirror of the first task, for older clients"
         payload: { type: string, description: "Legacy mirror of the first task's payload" }
         enabled: { type: boolean }
+        keepLast: { type: integer, description: "Backups of this schedule to keep, counted apart from the server's others; absent when they follow the panel's retention" }
         nextRun: { type: string, format: date-time }
         lastRun: { type: string, format: date-time }
         lastStatus: { type: string }
@@ -3559,6 +3560,15 @@ components:
             means the control plane's own zone, which in a container is UTC — so
             "0 4 * * *" would fire at 4am UTC rather than 4am where you are.
           example: Europe/Paris
+        keepLast:
+          type: integer
+          minimum: 0
+          maximum: 365
+          default: 0
+          description: >
+            How many backups made by this schedule to keep, counted apart from
+            the server's others. 0 leaves them under the panel's retention. Takes
+            the servers admin permission, except to keep the value or go back to 0.
     Backup:
       type: object
       properties:
@@ -3583,6 +3593,8 @@ components:
           description: >-
             A backup: the server's databases dumped into its snapshot with the
             files. A restore: those it loads back.
+        retentionScheduleId: { type: integer, description: "The schedule that made the backup, when it has a retention of its own: the backup is counted with that schedule's others only" }
+        keepLast: { type: integer, description: "That schedule's retention when the backup was made" }
         withDatabases: { type: boolean, description: A restore asked to load the backup's databases back }
         ignored:
           type: string

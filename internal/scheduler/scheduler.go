@@ -37,7 +37,7 @@ type Executor interface {
 	Command(ctx context.Context, srv *models.Server, cmd string) error
 	// Backup requests a backup and returns its ID; the chain then waits for it
 	// to end (see awaitBackup).
-	Backup(ctx context.Context, srv *models.Server) (uint, error)
+	Backup(ctx context.Context, srv *models.Server, sc *models.Schedule) (uint, error)
 }
 
 // backupPoll is how often a chain's backup step looks at its backup.
@@ -315,7 +315,7 @@ func (s *Scheduler) runChain(ctx context.Context, sc *models.Schedule, run *mode
 			// Carried on while waiting for its backup: that one, not another.
 			ok, msg = result(s.awaitBackup(ctx, run.Backup, sc.ID, run.Generation))
 		} else {
-			ok, msg = s.runTask(ctx, srv, t, func(id uint) error {
+			ok, msg = s.runTask(ctx, srv, sc, t, func(id uint) error {
 				run.Backup = id
 				if !s.saveRun(sc.ID, run) {
 					return errors.New("schedule cancelled or checkpoint unavailable")
@@ -387,7 +387,7 @@ func result(err error) (bool, string) {
 // not touch any more than they can: a power action would lift the suspension,
 // and each backup's retention pushes out a snapshot from before it (skipped,
 // not a failure).
-func (s *Scheduler) runTask(ctx context.Context, srv *models.Server, t models.ScheduleTask, backupRequested func(uint) error) (bool, string) {
+func (s *Scheduler) runTask(ctx context.Context, srv *models.Server, sc *models.Schedule, t models.ScheduleTask, backupRequested func(uint) error) (bool, string) {
 	if srv.DesiredState == models.StateSuspended {
 		return true, "skipped (server suspended)"
 	}
@@ -411,7 +411,7 @@ func (s *Scheduler) runTask(ctx context.Context, srv *models.Server, t models.Sc
 		err = s.Exec.Command(ctx, srv, t.Payload)
 	case models.SchedBackup:
 		var id uint
-		if id, err = s.Exec.Backup(ctx, srv); err == nil {
+		if id, err = s.Exec.Backup(ctx, srv, sc); err == nil {
 			err = backupRequested(id)
 		}
 	default:
