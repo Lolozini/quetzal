@@ -70,6 +70,14 @@ releases may include breaking changes).
 - The controller says so when the panel's address, called back to wake a
   server, is a private one that a network policy may not let through (a load
   balancer of the same cluster), and what to use instead.
+- A current password typed wrong, to change one's password or address or to set
+  up the second factor, is said on the page. The panel took it for an ended
+  session and went back to the login screen without a word.
+- The pages seen before the panel (sign in, setup, a link from a mail) have a
+  main region and a heading, tables name their column of buttons, and the
+  language menu is named in the panel's language.
+- A server that does not exist no longer reads "Loading…" under the message that
+  says so.
 
 ### Security
 
@@ -79,19 +87,6 @@ releases may include breaking changes).
   namespace of the cluster for the pods that use it, on whatever port for a
   backup target; it is looked up like any name now. On a remote cluster with a
   domain of its own, name a Service `<service>.<namespace>.svc`.
-
-### Fixed
-
-- A current password typed wrong, to change one's password or address or to set
-  up the second factor, is said on the page. The panel took it for an ended
-  session and went back to the login screen without a word.
-### Fixed
-
-- The pages seen before the panel (sign in, setup, a link from a mail) have a
-  main region and a heading, tables name their column of buttons, and the
-  language menu is named in the panel's language.
-- A server that does not exist no longer reads "Loading…" under the message that
-  says so.
 
 ## [0.21.5] - 2026-12-12
 
