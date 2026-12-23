@@ -102,6 +102,8 @@ QUETZAL_TEST_RESTIC=/path/to/restic go test -count=1 -run '^TestRestic' ./intern
 - **The look**: use the CSS variables at the top of `web/src/styles.css` rather
   than hard-coded colours; the [brand guide](docs/brand/README.md) describes
   the rest.
+- **Schema**: a new or changed column raises `SchemaVersion`
+  (`internal/store/schema.go`) once per release; the test that notices says how.
 - **Tests**: a fix comes with a test that fails without it, when the code allows it.
 
 ## License

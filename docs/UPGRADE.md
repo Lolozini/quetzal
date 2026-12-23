@@ -150,6 +150,11 @@ Roll back only to a version whose schema is compatible with your current
 database. Migrations are forward-only; if a release introduced an incompatible
 schema change, restore the database backup taken before the upgrade.
 
+The database records its schema's version, so a version older than an
+incompatible change refuses to start on it ("the database was migrated by a
+newer version of Quetzal") instead of misreading it. 0.21.5 and earlier do not
+check.
+
 **Restoring a database backup deletes the servers made since it was taken.** The
 controller treats a server's namespace with no row in the database as left over
 from a deleted server, and deletes it, its volume included. After a restore, the
