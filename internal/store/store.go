@@ -356,6 +356,7 @@ func (s *Store) autoMigrate() error {
 		&models.DatabaseHost{}, &models.ServerDatabase{},
 		&models.RateCounter{}, &models.ServerInvite{}, &models.FileUpload{},
 		&models.TemplateRevision{}, &models.SFTPCursor{}, &models.EmailConfirmation{},
+		&models.DatabaseCleanup{},
 	)
 }
 
@@ -970,33 +971,39 @@ func (s *Store) SetServerNetworking(id uint, expose models.Expose, ports []model
 	return out, nil
 }
 
-// DeleteServer removes a server record and frees any node ports it held. Its
+// DeleteServer removes a server record and everything that hangs on it, in one
+// transaction: either the server is gone or it still has its schedules,
+// backups, grants, channels and databases. It frees any node ports it held. Its
 // open invitations go with it: an ID can be given again to a later server,
-// which an old link must not open. So do its unfinished uploads.
+// which an old link must not open. So do its unfinished uploads. Its databases
+// are still on their hosts: they are queued to be dropped (DatabaseCleanup).
 func (s *Store) DeleteServer(id uint) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		// The namespace this deletion leaves behind, if any, is the panel's to
 		// collect (models.ServerTombstone).
 		var srv models.Server
-		if err := tx.Select("slug", "namespace").First(&srv, id).Error; err == nil && srv.Namespace != "" {
+		if err := tx.Select("slug", "namespace").First(&srv, id).Error; err != nil {
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		} else if srv.Namespace != "" {
 			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&models.ServerTombstone{
 				Namespace: srv.Namespace, Slug: srv.Slug, RemovedAt: time.Now(),
 			}).Error; err != nil {
 				return err
 			}
 		}
-		if err := tx.Where("server_id = ?", id).Delete(&models.PortAllocation{}).Error; err != nil {
+		if err := queueDatabaseCleanups(tx, id, srv.Slug, time.Now()); err != nil {
 			return err
 		}
-		if err := tx.Where("server_id = ?", id).Delete(&models.ServerInvite{}).Error; err != nil {
-			return err
-		}
-		// Unfinished uploads went with the volume their pieces were in.
-		if err := tx.Where("server_id = ?", id).Delete(&models.FileUpload{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("server_id = ?", id).Delete(&models.SFTPCursor{}).Error; err != nil {
-			return err
+		for _, owned := range []any{
+			&models.PortAllocation{}, &models.ServerInvite{}, &models.SFTPCursor{},
+			&models.FileUpload{}, // their pieces were in the volume
+			&models.Schedule{}, &models.Backup{}, &models.ServerAccess{}, &models.NotificationChannel{},
+		} {
+			if err := tx.Where("server_id = ?", id).Delete(owned).Error; err != nil {
+				return err
+			}
 		}
 		return tx.Delete(&models.Server{}, id).Error
 	})
@@ -1679,11 +1686,6 @@ func (s *Store) ClaimBackupDeletion(id uint, jobName string, clusterID uint) (bo
 	return res.RowsAffected == 1, res.Error
 }
 
-// DeleteBackupsForServer removes a server's backup records (used on teardown).
-func (s *Store) DeleteBackupsForServer(serverID uint) error {
-	return s.db.Where("server_id = ?", serverID).Delete(&models.Backup{}).Error
-}
-
 // PruneBackups queues excess recovery points for deletion in this target only.
 // Records survive until their individual forget Jobs have durably succeeded.
 func (s *Store) PruneBackups(serverID uint, target string, keepLast int) error {
@@ -1855,11 +1857,6 @@ func (s *Store) SetScheduleNextRun(sc *models.Schedule, nextRun *time.Time) erro
 // DeleteSchedule removes a schedule.
 func (s *Store) DeleteSchedule(id uint) error {
 	return s.db.Delete(&models.Schedule{}, id).Error
-}
-
-// DeleteSchedulesForServer removes all schedules of a server (used on teardown).
-func (s *Store) DeleteSchedulesForServer(serverID uint) error {
-	return s.db.Where("server_id = ?", serverID).Delete(&models.Schedule{}).Error
 }
 
 // ---- Users & sessions ----
@@ -2141,11 +2138,6 @@ func (s *Store) ServerMemberEmails(serverID uint) ([]string, error) {
 // RevokeAccess removes a subuser grant.
 func (s *Store) RevokeAccess(serverID, userID uint) error {
 	return s.db.Where("server_id = ? AND user_id = ?", serverID, userID).Delete(&models.ServerAccess{}).Error
-}
-
-// DeleteAccessForServer removes all grants on a server (on teardown).
-func (s *Store) DeleteAccessForServer(serverID uint) error {
-	return s.db.Where("server_id = ?", serverID).Delete(&models.ServerAccess{}).Error
 }
 
 // ---- Audit log ----

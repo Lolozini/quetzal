@@ -7,6 +7,15 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Fixed
+
+- Deleting a server is all or nothing: its schedules, backups, members,
+  notification channels and databases go in the same transaction as the
+  server. When the last write failed, the server stayed without them.
+- A database whose host did not answer when its server was deleted is dropped
+  once it does: the controller tries again, from every minute to every hour.
+  It stayed on the host for good, with its account.
+
 ## [0.21.5] - 2026-12-12
 
 A security release that closes the review's last findings. In proxy mode one

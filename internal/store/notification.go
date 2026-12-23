@@ -127,11 +127,6 @@ func (s *Store) DeleteChannel(id uint) error {
 	return s.db.Delete(&models.NotificationChannel{}, id).Error
 }
 
-// DeleteChannelsForServer removes a server's channels (called on server delete).
-func (s *Store) DeleteChannelsForServer(serverID uint) error {
-	return s.db.Where("server_id = ?", serverID).Delete(&models.NotificationChannel{}).Error
-}
-
 // ---- Events (notification outbox + activity feed) ----
 
 // AddEvent appends an event (best-effort source for notifications; callers must

@@ -1839,20 +1839,15 @@ func (s *Server) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
 	// one step here that cannot be undone, so it waits until the delete has
 	// actually committed below.
 	purge := s.planBackupPurge(srv)
-	// Remove the DB rows BEFORE the namespace. Once the server row is gone the
+	// Remove the DB rows, all of them at once, BEFORE the namespace. Once the server row is gone the
 	// reconciler won't recreate the workload, closing the window where a
 	// concurrent reconcile could re-materialize the namespace between teardown
 	// and row deletion. GCOrphanNamespaces is the backstop for the namespace.
-	_ = s.Store.DeleteSchedulesForServer(srv.ID)
-	_ = s.Store.DeleteBackupsForServer(srv.ID)
-	_ = s.Store.DeleteAccessForServer(srv.ID)
-	_ = s.Store.DeleteChannelsForServer(srv.ID)
-	s.dropServerDatabases(r.Context(), srv.ID)
-	s.audit(r, 0, "server.delete", srv.Slug)
 	if err := s.Store.DeleteServer(srv.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit(r, 0, "server.delete", srv.Slug)
 	// Past the point of no return: the server is gone, so nothing references its
 	// repository any more and it would sit in the bucket for good — unreachable
 	// from the panel and still billed. Asynchronous (the Job outlives this
@@ -1867,6 +1862,8 @@ func (s *Server) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
 	if err := s.deleteNamespace(r.Context(), cs, srv.Namespace); err != nil {
 		log.Printf("delete server %s: namespace teardown deferred to GC: %v", srv.Slug, err)
 	}
+	// Last, since a database host that does not answer costs its timeout.
+	s.dropServerDatabases(r.Context(), srv.Slug)
 	w.WriteHeader(http.StatusNoContent)
 }
 

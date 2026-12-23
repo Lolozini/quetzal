@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -587,25 +588,18 @@ func (s *Server) handleDeleteServerDatabase(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// dropServerDatabases deprovisions and removes every database of a server (used
-// when the server is deleted). Best-effort on the host side: the row is removed
-// regardless, so a deleted server never leaves dangling panel state.
-func (s *Server) dropServerDatabases(ctx context.Context, serverID uint) {
-	ds, err := s.Store.ListServerDatabases(serverID)
+// dropServerDatabases drops the databases a deleted server left on their hosts.
+// Best-effort: the controller keeps trying what fails here, or what a client
+// that went away cut short.
+func (s *Server) dropServerDatabases(ctx context.Context, slug string) {
+	left, err := s.Store.DatabaseCleanupsOf(slug)
 	if err != nil {
+		log.Printf("delete server %s: its databases are left to the controller: %v", slug, err)
 		return
 	}
-	for i := range ds {
-		d := &ds[i]
-		if host, err := s.Store.GetDatabaseHost(d.HostID); err == nil {
-			if conn, err := s.adminConn(host); err == nil {
-				dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-				_ = dbprovision.Deprovision(dctx, conn, d.DatabaseName, d.Username, d.Remote)
-				cancel()
-			}
-		}
-		_ = s.Store.DeleteServerDatabase(d.ID)
-	}
+	c := dbprovision.NewCleaner(s.Store)
+	c.Deprovision = deprovisionDatabase
+	c.Drop(ctx, left)
 }
 
 // ---- helpers ----
