@@ -114,9 +114,15 @@ func (s *Store) SetDatabaseHostStatus(id uint, reachable bool, msg string) error
 		Updates(models.DatabaseHost{Reachable: reachable, StatusMessage: msg, LastCheckedAt: &now}).Error
 }
 
-// DeleteDatabaseHost removes a host row.
+// DeleteDatabaseHost removes a host row, and with it the databases of deleted
+// servers still to be dropped there: nothing can reach them any more.
 func (s *Store) DeleteDatabaseHost(id uint) error {
-	return s.db.Delete(&models.DatabaseHost{}, id).Error
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("host_id = ?", id).Delete(&models.DatabaseCleanup{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&models.DatabaseHost{}, id).Error
+	})
 }
 
 // DatabaseHostAdminPassword returns the decrypted admin password for a host.

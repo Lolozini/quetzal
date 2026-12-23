@@ -155,6 +155,8 @@ func main() {
 		// Database hosts are checked on their own clock: a host that does not
 		// answer costs its timeout, which the reconcile loop should not wait on.
 		go dbprovision.NewProber(st).Run(ctx, 30*time.Second)
+		// So are the databases that deleted servers left there.
+		go dbprovision.NewCleaner(st).Run(ctx, 30*time.Second)
 		ticker := time.NewTicker(resync)
 		defer ticker.Stop()
 		// A game printing its done line kicks a reconcile, so "Running" shows
