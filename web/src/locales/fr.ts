@@ -10,6 +10,8 @@ export const fr: Record<string, string> = {
   Language: "Langue",
   Invitation: "Invitation",
   "Confirm this email address": "Confirmer cette adresse e-mail",
+  managed: "géré",
+  external: "externe",
   // Generic / chrome
   "Admin role for {name}": "Rôle administrateur de {name}",
   Command: "Commande",

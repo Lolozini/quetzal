@@ -150,7 +150,7 @@ export function Databases({ serverId, canImport = false }: { serverId: number; c
             <select aria-label={t("Database host")} value={hostId} onChange={(e) => setHostId(Number(e.target.value))}>
               {hosts.map((h) => (
                 <option key={h.id} value={h.id} disabled={h.full}>
-                  {h.name} ({h.kind}){h.full ? t(" — full") : ""}
+                  {h.name} ({h.kind === "managed" ? t("managed") : t("external")}){h.full ? t(" — full") : ""}
                 </option>
               ))}
             </select>

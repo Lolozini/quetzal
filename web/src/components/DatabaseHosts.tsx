@@ -113,7 +113,7 @@ export function DatabaseHosts({ canApprove = false }: { canApprove?: boolean }) 
               {hosts.map((h) => (
                 <tr key={h.id}>
                   <td>{h.name}</td>
-                  <td>{h.kind}</td>
+                  <td>{h.kind === "managed" ? t("managed") : t("external")}</td>
                   <td><code>{h.host}:{h.port}</code></td>
                   <td>{h.databases ?? 0}{h.maxDatabases ? ` / ${h.maxDatabases}` : ""}</td>
                   <td>

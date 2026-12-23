@@ -123,7 +123,7 @@ export function Backups({ id, readOnly = false, canDatabases = false }: { id: nu
                 <tr key={b.id}>
                   <td>{b.id}</td>
                   <td>
-                    {b.direction}{b.direction === "restore" && b.sourceId ? ` ←#${b.sourceId}` : ""}
+                    {b.direction === "restore" ? t("Restore") : t("Backup")}{b.direction === "restore" && b.sourceId ? ` ←#${b.sourceId}` : ""}
                     {(b.databases?.length ?? 0) > 0 && (
                       <div className="muted" style={{ fontSize: 11, marginTop: 2 }} title={b.databases!.join(", ")}>
                         {b.direction === "backup"
