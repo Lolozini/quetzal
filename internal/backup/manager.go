@@ -36,6 +36,23 @@ type Manager struct {
 	// ReadIgnore reads a server's IgnoreFile from its files under root: ""
 	// when it has none. Nil reads it through the server's data manager.
 	ReadIgnore func(ctx context.Context, c cluster.Clients, srv *models.Server, root string) (string, error)
+	// Only, if set, limits Process to the servers of the clusters it accepts, 0
+	// standing for an operation whose server is gone. The controller runs a
+	// Manager per cluster. An operation goes by the cluster its server is on, not
+	// by the one it runs on, so that one Manager alone decides what a server's
+	// next operation is.
+	Only func(clusterID uint) bool
+}
+
+// server returns an operation's server, and whether this Manager is the one to
+// deal with it.
+func (m *Manager) server(b *models.Backup) (srv *models.Server, mine bool, err error) {
+	srv, err = m.Store.GetServer(b.ServerID)
+	on := uint(0)
+	if err == nil {
+		on = srv.ClusterID
+	}
+	return srv, m.Only == nil || m.Only(on), err
 }
 
 // NewManager returns a backup Manager.
@@ -98,6 +115,10 @@ func (m *Manager) processPending(ctx context.Context) {
 	busy := m.busyServers()
 	for i := range pend {
 		b := &pend[i]
+		srv, mine, err := m.server(b)
+		if !mine {
+			continue
+		}
 		imports := b.Direction == models.DirDatabaseImport
 		if !imports && unusable != "" {
 			m.finish(b, models.BackupFailed, 0, unusable)
@@ -106,7 +127,6 @@ func (m *Manager) processPending(ctx context.Context) {
 		if busy[b.ServerID] {
 			continue
 		}
-		srv, err := m.Store.GetServer(b.ServerID)
 		if err != nil {
 			m.finish(b, models.BackupFailed, 0, "server not found")
 			continue
@@ -276,7 +296,10 @@ func (m *Manager) processRunning(ctx context.Context) {
 	}
 	for i := range run {
 		b := &run[i]
-		srv, err := m.Store.GetServer(b.ServerID)
+		srv, mine, err := m.server(b)
+		if !mine {
+			continue
+		}
 		if err != nil {
 			log.Printf("backup %d: cannot resolve its server; retaining operation: %v", b.ID, err)
 			continue
@@ -583,7 +606,10 @@ func (m *Manager) processDeleting(ctx context.Context) {
 	busy := m.busyServers()
 	for i := range del {
 		b := &del[i]
-		srv, err := m.Store.GetServer(b.ServerID)
+		srv, mine, err := m.server(b)
+		if !mine {
+			continue
+		}
 		if err != nil {
 			continue
 		}
@@ -680,7 +706,10 @@ func (m *Manager) processCleanup(ctx context.Context) {
 	}
 	for i := range backups {
 		b := &backups[i]
-		srv, err := m.Store.GetServer(b.ServerID)
+		srv, mine, err := m.server(b)
+		if !mine {
+			continue
+		}
 		if err != nil {
 			continue
 		}

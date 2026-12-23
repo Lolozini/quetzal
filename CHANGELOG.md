@@ -40,6 +40,15 @@ releases may include breaking changes).
   apiserver, a controller or a `qctl` older than a database refuses to start
   when that schema is one it would misread, and says so; after a rollback over
   a change it can live with, it runs and leaves the newer schema alone.
+### Changed
+
+- The controller works on each cluster in a loop of its own, and leaves alone
+  a cluster that does not answer: it asks again after one resync, then less and
+  less often, up to every two minutes, and picks its servers up where they were.
+  One loop went over all of them, so a cluster that hung cost its timeouts,
+  minutes with a few servers, to the servers, schedules and backups of the
+  others. In the metrics, `quetzal_controller_ticks_total` counts the passes of
+  all clusters, and the durations and timestamps are the slowest cluster's.
 
 ## [0.21.5] - 2026-12-12
 

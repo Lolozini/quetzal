@@ -38,6 +38,14 @@ type Manager struct {
 	// was busy" decides whether a transfer is torn down, and that is worth a
 	// test rather than a comment.
 	GetBackup func(uint) (*models.Backup, error)
+	// Lock, if set, keeps the loops of these clusters off them while a transfer
+	// between them advances: a pass that began before the server changed
+	// clusters, or before its old namespace was deleted, would write it there
+	// again.
+	Lock func(clusters ...uint) (unlock func())
+	// Beat and Wait, if set, tell the liveness probe that a step is done, and
+	// that the next one waits for a lock.
+	Beat, Wait func()
 }
 
 // backup reads a backup record through the injected hook, or the store.
@@ -61,24 +69,42 @@ func (m *Manager) Process(ctx context.Context) {
 		return
 	}
 	for i := range srvs {
-		srv := &srvs[i]
-		if srv.Transfer == nil {
-			continue
+		if srvs[i].Transfer != nil {
+			m.advance(ctx, &srvs[i])
 		}
-		// Cancellation first drains its linked operations on their original
-		// clusters; placement never changes under an executable restore.
-		if srv.Transfer.Cancelled {
-			m.rollback(ctx, srv, srv.Transfer.Message)
-			continue
+	}
+}
+
+// advance takes one transfer a step further.
+func (m *Manager) advance(ctx context.Context, srv *models.Server) {
+	if m.Lock != nil {
+		if m.Wait != nil {
+			m.Wait()
 		}
-		switch srv.Transfer.Phase {
-		case models.TransferBackingUp:
-			m.advanceBackingUp(ctx, srv)
-		case models.TransferRestoring:
-			m.advanceRestoring(ctx, srv)
-		case models.TransferCommitting:
-			m.advanceCommitting(ctx, srv)
+		defer m.Lock(srv.Transfer.SourceCluster, srv.Transfer.TargetCluster)()
+		// The wait may have been long: read it again.
+		cur, err := m.Store.GetServer(srv.ID)
+		if err != nil || cur.Transfer == nil {
+			return
 		}
+		srv = cur
+	}
+	if m.Beat != nil {
+		m.Beat()
+	}
+	// Cancellation first drains its linked operations on their original
+	// clusters; placement never changes under an executable restore.
+	if srv.Transfer.Cancelled {
+		m.rollback(ctx, srv, srv.Transfer.Message)
+		return
+	}
+	switch srv.Transfer.Phase {
+	case models.TransferBackingUp:
+		m.advanceBackingUp(ctx, srv)
+	case models.TransferRestoring:
+		m.advanceRestoring(ctx, srv)
+	case models.TransferCommitting:
+		m.advanceCommitting(ctx, srv)
 	}
 }
 

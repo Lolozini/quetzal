@@ -352,3 +352,33 @@ func TestCancelAfterTheFlipRollsBack(t *testing.T) {
 		t.Errorf("the source namespace was deleted: %v", err)
 	}
 }
+
+// Passes run on each cluster while a transfer advances, so it takes both, and
+// what it knew of the server from before it got them no longer counts.
+func TestATransferHoldsBothClustersAndReadsTheServerAgain(t *testing.T) {
+	h := newHarness(t, []runtime.Object{namespace()}, []runtime.Object{pvc()})
+	h.startTransfer(t, models.StateRunning)
+	var locked []uint
+	held := false
+	h.m.Lock = func(ids ...uint) func() {
+		locked, held = ids, true
+		// Cancelled, and over, while it waited.
+		if _, err := h.st.CancelServerTransfer(h.srv.ID, "changed my mind"); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.st.FinishServerTransfer(h.srv.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		return func() { held = false }
+	}
+	h.process()
+	if len(locked) != 2 || locked[0] != srcCluster || locked[1] != dstCluster {
+		t.Errorf("locked %v, want both clusters", locked)
+	}
+	if held {
+		t.Error("the clusters are still held")
+	}
+	if backups, err := h.st.ListBackupsForServer(h.srv.ID); err != nil || len(backups) != 0 {
+		t.Errorf("a transfer that was over went on: %v (%v)", backups, err)
+	}
+}
