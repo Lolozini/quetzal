@@ -9,6 +9,8 @@ export interface User {
   email?: string;
   // Whether the address's owner opened a link mailed to it.
   emailVerified?: boolean;
+  // Language of the mails sent to the account; absent until the panel saved one.
+  lang?: string;
   // An address waiting for confirmation; email stays the account's until then.
   pendingEmail?: string;
   isAdmin: boolean;
@@ -846,6 +848,8 @@ export const api = {
   // The password (and the two-factor code, if the account has one) prove who asks:
   // the address decides who can reset the password. Keeping the address needs neither.
   setMyEmail: (email: string, password = "", code = "") => req<User>("PUT", "/api/me/email", { email, password, code }),
+  // The language of the mails sent to the account.
+  setMyLang: (lang: string) => req<void>("PUT", "/api/me/lang", { lang }),
   resendEmailConfirmation: () => req<User>("POST", "/api/me/email/confirmation"),
   cancelPendingEmail: () => req<User>("DELETE", "/api/me/email/pending"),
   confirmEmail: (token: string) => req<{ email: string }>("POST", "/api/confirm-email", { token }),

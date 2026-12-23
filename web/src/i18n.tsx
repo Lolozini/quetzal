@@ -38,6 +38,10 @@ function detect(): Lang {
   return navigator.language?.toLowerCase().startsWith("fr") ? "fr" : "en";
 }
 
+// langWasChosen says whether the language was picked here, not guessed from the
+// browser's.
+export const langWasChosen = () => localStorage.getItem(STORAGE_KEY) !== null;
+
 export type TFunc = (key: string, vars?: Record<string, string | number>) => string;
 
 // TNFunc picks the singular or the plural key for n by the active language's

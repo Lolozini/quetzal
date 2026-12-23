@@ -16,7 +16,11 @@ type User struct {
 	Email         string `gorm:"index;size:190" json:"email,omitempty"`
 	EmailVerified bool   `json:"emailVerified"`
 	PendingEmail  string `gorm:"size:190" json:"pendingEmail,omitempty"`
-	IsAdmin       bool   `json:"isAdmin"` // superadmin: holds every admin permission implicitly
+	// Lang is the language the account's mails are written in, LangEnglish or
+	// LangFrench: the one its owner uses the panel in. Empty until the panel is
+	// opened from the account, and read as English.
+	Lang    string `gorm:"size:8" json:"lang,omitempty"`
+	IsAdmin bool   `json:"isAdmin"` // superadmin: holds every admin permission implicitly
 
 	// AdminRoleID grants a scoped, non-superadmin a bundle of admin permissions
 	// (see AdminRole). Nil means no delegated admin access. Ignored when IsAdmin.
@@ -52,6 +56,15 @@ type User struct {
 	LastTOTPStep  uint64   `json:"-"`
 	RecoveryCodes []string `gorm:"serializer:json" json:"-"`
 }
+
+// The languages of the panel and of its mails.
+const (
+	LangEnglish = "en"
+	LangFrench  = "fr"
+)
+
+// ValidLang reports whether lang is a language the panel has.
+func ValidLang(lang string) bool { return lang == LangEnglish || lang == LangFrench }
 
 // QuotaUnlimited is a quota without a bound. 0 used to mean that, which left
 // every account created without quotas free to fill the cluster.

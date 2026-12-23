@@ -57,6 +57,16 @@ func (s *Server) handleListInvites(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, invs)
 }
 
+// inviteLang is the language to write an invitation in: that of the account the
+// address belongs to, if it is one that said, and otherwise the inviter's, the
+// best guess about someone the panel does not know.
+func (s *Server) inviteLang(from *models.User, address string) string {
+	if to, err := s.Store.GetUserByEmail(address); err == nil && to.Lang != "" {
+		return to.Lang
+	}
+	return from.Lang
+}
+
 // handleCreateInvite mails an invitation to a server. The address is not looked
 // up among accounts: whoever reads that mailbox accepts it, from the account
 // they sign in to or one they create, so an account that merely lists the
@@ -127,7 +137,7 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 	// did not leave. In the fragment, like a reset link, so that the token
 	// stays out of access logs.
 	link := strings.TrimRight(base, "/") + "/#invite=" + token
-	m, err := mailtmpl.Invitation(u.Username, srv.DisplayName, inv.Permissions, link, inv.ExpiresAt, s.inviteSignupAllowed(), base)
+	m, err := mailtmpl.Invitation(s.inviteLang(u, email), u.Username, srv.DisplayName, inv.Permissions, link, inv.ExpiresAt, s.inviteSignupAllowed(), base)
 	if err != nil {
 		_ = s.Store.DeleteServerInvite(inv.ID)
 		writeError(w, http.StatusInternalServerError, err.Error())

@@ -290,6 +290,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Protected.
 	mux.Handle("GET /api/me", s.auth(s.handleMe))
+	mux.Handle("PUT /api/me/lang", s.auth(s.handleSetMyLang))
 	mux.Handle("PUT /api/me/email", s.sessionAuth(s.handleSetMyEmail))
 	mux.Handle("POST /api/me/email/confirmation", s.sessionAuth(s.handleResendEmailConfirmation))
 	mux.Handle("DELETE /api/me/email/pending", s.sessionAuth(s.handleCancelPendingEmail))

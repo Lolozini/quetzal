@@ -109,7 +109,7 @@ func (s *Server) lookupResetUser(id string) *models.User {
 func (s *Server) sendResetEmail(cfg map[string]string, u *models.User, link string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	m, err := mailtmpl.PasswordReset(u.Username, link, passwordResetTTL, s.publicURL())
+	m, err := mailtmpl.PasswordReset(u.Lang, u.Username, link, passwordResetTTL, s.publicURL())
 	if err != nil {
 		log.Printf("password reset: render: %v", err)
 		return
