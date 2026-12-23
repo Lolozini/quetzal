@@ -123,7 +123,7 @@ func (r *Runner) loop(ctx context.Context, c models.Cluster) {
 		if ctx.Err() != nil {
 			return
 		}
-		if !time.Now().Before(retry) {
+		if began := time.Now(); !began.Before(retry) {
 			err := r.turn(ctx, c.ID, line, pass, kicked)
 			switch {
 			case ctx.Err() != nil:
@@ -131,7 +131,9 @@ func (r *Runner) loop(ctx context.Context, c models.Cluster) {
 			case err != nil:
 				failures++
 				wait := retryAfter(r.Interval, failures)
-				retry = time.Now().Add(wait)
+				// The loop wakes on its ticks: half of one early, so that the
+				// tick that falls right on time is not taken for too soon.
+				retry = began.Add(wait - r.Interval/2)
 				if failures == 1 {
 					log.Printf("cluster %s does not answer; its servers are left as they are until it does: %v", c.Slug, err)
 				}
