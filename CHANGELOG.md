@@ -7,6 +7,11 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- A [troubleshooting guide](docs/TROUBLESHOOTING.md): a server that does not
+  start, cannot be joined or is not backed up, and what each message means.
+
 ## [0.21.5] - 2026-12-12
 
 A security release that closes the review's last findings. In proxy mode one

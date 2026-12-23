@@ -31,7 +31,7 @@ export default defineConfig({
 			components: { Search: './src/components/Search.astro' },
 			sidebar: [
 				{ label: 'Start here', items: ['why', 'quickstart', 'features', 'architecture'] },
-				{ label: 'Guides', items: ['install', 'upgrade', 'migrating'] },
+				{ label: 'Guides', items: ['install', 'upgrade', 'troubleshooting', 'migrating'] },
 				{ label: 'Project', items: ['changelog', 'contributing', 'code-of-conduct', 'security', 'brand'] },
 			],
 			plugins: [starlightLinksValidator({ errorOnRelativeLinks: false, errorOnLocalLinks: false })],
