@@ -7,6 +7,12 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Fixed
+
+- A server's status is written to the database when it changes, not on every
+  pass: each server cost a write every resync, stopped or not, and its
+  `updatedAt` said when the controller last looked at it.
+
 ## [0.21.5] - 2026-12-12
 
 A security release that closes the review's last findings. In proxy mode one
