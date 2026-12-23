@@ -978,6 +978,9 @@ func (s *Store) SetServerNetworking(id uint, expose models.Expose, ports []model
 // which an old link must not open. So do its unfinished uploads. Its databases
 // are still on their hosts: they are queued to be dropped (DatabaseCleanup).
 func (s *Store) DeleteServer(id uint) error {
+	if id == 0 {
+		return ErrNotFound // no server, and the ID that a panel-wide channel carries
+	}
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		// The namespace this deletion leaves behind, if any, is the panel's to
 		// collect (models.ServerTombstone).
