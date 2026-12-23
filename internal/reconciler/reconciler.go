@@ -3,7 +3,9 @@
 package reconciler
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -1180,7 +1182,18 @@ func (r *Reconciler) writeStatus(ctx context.Context, s *models.Server, t *model
 	st.Message = joinNotice(st.Message, notice)
 
 	r.emitTransition(s, s.Status.Phase, st)
+	if sameStatus(s.Status, st) {
+		return nil
+	}
 	return r.Store.UpdateServerStatus(s.ID, st)
+}
+
+// sameStatus reports whether two statuses are stored alike: an empty list and
+// none at all are, to the database.
+func sameStatus(a, b models.Status) bool {
+	x, errA := json.Marshal(a)
+	y, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(x, y)
 }
 
 // joinNotice adds a notice to a status message.

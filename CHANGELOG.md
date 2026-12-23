@@ -15,6 +15,9 @@ releases may include breaking changes).
 - A database whose host did not answer when its server was deleted is dropped
   once it does: the controller tries again, from every minute to every hour.
   It stayed on the host for good, with its account.
+- A server's status is written to the database when it changes, not on every
+  pass: each server cost a write every resync, stopped or not, and its
+  `updatedAt` said when the controller last looked at it.
 
 ## [0.21.5] - 2026-12-12
 
