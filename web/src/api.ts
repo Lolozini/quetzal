@@ -775,9 +775,13 @@ async function refused(res: Response): Promise<ApiError> {
   } catch {
     /* not JSON: a proxy in front of the panel answered */
   }
-  // Session expired/invalid: let the app return to the login screen.
-  if (res.status === 401) window.dispatchEvent(new Event("quetzal:unauthorized"));
-  return new ApiError(res.status, (data as ErrorBody | undefined)?.error || res.statusText, data);
+  const err = new ApiError(res.status, (data as ErrorBody | undefined)?.error || res.statusText, data);
+  // Session expired/invalid: let the app return to the login screen. A current
+  // password typed wrong is a 401 too, from a session that is fine.
+  if (res.status === 401 && err.code !== "current_password_incorrect") {
+    window.dispatchEvent(new Event("quetzal:unauthorized"));
+  }
+  return err;
 }
 
 // errorMessage says an error in the active language. The API's stable code picks
@@ -794,7 +798,7 @@ export function errorMessage(error: unknown, t: TFunc): string {
   if (colon > 0) {
     const prefix = message.slice(0, colon);
     const translatedPrefix = t(prefix);
-    if (translatedPrefix !== prefix) return `${translatedPrefix}: ${message.slice(colon + 2)}`;
+    if (translatedPrefix !== prefix) return t("{text}: {detail}", { text: translatedPrefix, detail: message.slice(colon + 2) });
   }
   return message;
 }

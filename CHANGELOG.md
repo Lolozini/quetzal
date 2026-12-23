@@ -16,6 +16,12 @@ releases may include breaking changes).
   codes are listed in the OpenAPI description (`ErrorCode`). The panel uses
   them, and so shows in French many refusals it left in English.
 
+### Fixed
+
+- A current password typed wrong, to change one's password or address or to set
+  up the second factor, is said on the page. The panel took it for an ended
+  session and went back to the login screen without a word.
+
 ## [0.21.5] - 2026-12-12
 
 A security release that closes the review's last findings. In proxy mode one
