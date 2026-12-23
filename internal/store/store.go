@@ -362,7 +362,7 @@ func (s *Store) autoMigrate() error {
 		&models.DatabaseHost{}, &models.ServerDatabase{},
 		&models.RateCounter{}, &models.ServerInvite{}, &models.FileUpload{},
 		&models.TemplateRevision{}, &models.SFTPCursor{}, &models.EmailConfirmation{},
-		&models.DatabaseCleanup{},
+		&models.DatabaseCleanup{}, &models.InstallLog{},
 	)
 }
 
@@ -1006,6 +1006,7 @@ func (s *Store) DeleteServer(id uint) error {
 			&models.PortAllocation{}, &models.ServerInvite{}, &models.SFTPCursor{},
 			&models.FileUpload{}, // their pieces were in the volume
 			&models.Schedule{}, &models.Backup{}, &models.ServerAccess{}, &models.NotificationChannel{},
+			&models.InstallLog{},
 		} {
 			if err := tx.Where("server_id = ?", id).Delete(owned).Error; err != nil {
 				return err

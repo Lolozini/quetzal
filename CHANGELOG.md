@@ -7,6 +7,49 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- The database records the version of its schema. From this release on, an
+  apiserver, a controller or a `qctl` older than a database refuses to start
+  when that schema is one it would misread, and says so; after a rollback over
+  a change it can live with, it runs and leaves the newer schema alone.
+- Every error of the API carries a stable `code` beside its English sentence
+  (`{"error": "username already taken", "code": "username_taken"}`), and the
+  values the sentence holds in `params`. `error` reads as before, so a client
+  that shows or compares it is unaffected; compare `code` from now on. The
+  codes are listed in the OpenAPI description (`ErrorCode`). The panel uses
+  them, and so shows in French many refusals it left in English.
+- A schedule can have a backup retention of its own ("Backups of this schedule
+  to keep", `keepLast` in the API): a monthly backup kept twelve times beside
+  nightly ones kept seven. Its backups are counted apart from the server's
+  others. An administrator sets it; without it nothing changes, and the panel's
+  retention applies as before.
+- The mails sent to an account (password reset, address confirmation and
+  change, invitation, settings test) are in the account's language, English or
+  French: the one its owner last chose in the panel. The panel saves it the
+  next time it is opened (`PUT /api/me/lang`); until then an account's mails
+  stay in English, as do event notifications, whose recipients are not
+  accounts. An invitation follows the account that has the address, or its
+  sender's language.
+- The output of a server's last install is kept when its pod goes: the setup log
+  shows it with its date, on a stopped server too, where there was nothing to
+  read ("last" in `GET /api/servers/{id}/install-log`, which now answers 200
+  rather than 409 when it has one). It is encrypted at rest and takes the
+  console permission, as the live log does. Installs made before the upgrade
+  have none.
+- A [troubleshooting guide](docs/TROUBLESHOOTING.md): a server that does not
+  start, cannot be joined or is not backed up, and what each message means.
+
+### Changed
+
+- The controller works on each cluster in a loop of its own, and leaves alone
+  a cluster that does not answer: it asks again after one resync, then less and
+  less often, up to every two minutes, and picks its servers up where they were.
+  One loop went over all of them, so a cluster that hung cost its timeouts,
+  minutes with a few servers, to the servers, schedules and backups of the
+  others. In the metrics, `quetzal_controller_ticks_total` counts the passes of
+  all clusters, and the durations and timestamps are the slowest cluster's.
+
 ### Fixed
 
 - Deleting a server is all or nothing: its schedules, backups, members,
@@ -34,45 +77,6 @@ releases may include breaking changes).
   namespace of the cluster for the pods that use it, on whatever port for a
   backup target; it is looked up like any name now. On a remote cluster with a
   domain of its own, name a Service `<service>.<namespace>.svc`.
-### Added
-
-- The database records the version of its schema. From this release on, an
-  apiserver, a controller or a `qctl` older than a database refuses to start
-  when that schema is one it would misread, and says so; after a rollback over
-  a change it can live with, it runs and leaves the newer schema alone.
-### Changed
-
-- The controller works on each cluster in a loop of its own, and leaves alone
-  a cluster that does not answer: it asks again after one resync, then less and
-  less often, up to every two minutes, and picks its servers up where they were.
-  One loop went over all of them, so a cluster that hung cost its timeouts,
-  minutes with a few servers, to the servers, schedules and backups of the
-  others. In the metrics, `quetzal_controller_ticks_total` counts the passes of
-  all clusters, and the durations and timestamps are the slowest cluster's.
-### Added
-
-- Every error of the API carries a stable `code` beside its English sentence
-  (`{"error": "username already taken", "code": "username_taken"}`), and the
-  values the sentence holds in `params`. `error` reads as before, so a client
-  that shows or compares it is unaffected; compare `code` from now on. The
-  codes are listed in the OpenAPI description (`ErrorCode`). The panel uses
-  them, and so shows in French many refusals it left in English.
-### Added
-
-- A schedule can have a backup retention of its own ("Backups of this schedule
-  to keep", `keepLast` in the API): a monthly backup kept twelve times beside
-  nightly ones kept seven. Its backups are counted apart from the server's
-  others. An administrator sets it; without it nothing changes, and the panel's
-  retention applies as before.
-### Added
-
-- The mails sent to an account (password reset, address confirmation and
-  change, invitation, settings test) are in the account's language, English or
-  French: the one its owner last chose in the panel. The panel saves it the
-  next time it is opened (`PUT /api/me/lang`); until then an account's mails
-  stay in English, as do event notifications, whose recipients are not
-  accounts. An invitation follows the account that has the address, or its
-  sender's language.
 
 ## [0.21.5] - 2026-12-12
 

@@ -2212,6 +2212,10 @@ const installLogTail = 500
 // server's environment, secret variables included, and a script that echoes one
 // would put it here. That is the same exposure the live console carries, so it
 // takes the same permission.
+//
+// The output is the pod's, and goes with it. The controller keeps that of the
+// last install (models.InstallLog): it is the answer once there is no pod, and
+// "last" beside the steps of a pod that found the server already installed.
 func (s *Server) handleInstallLog(w http.ResponseWriter, r *http.Request) {
 	srv, ok := s.requireServer(w, r, models.PermConsole)
 	if !ok {
@@ -2222,8 +2226,17 @@ func (s *Server) handleInstallLog(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("cluster_unavailable", "target cluster unavailable", err))
 		return
 	}
+	kept, err := s.Store.GetInstallLog(srv.ID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		// The live log does not need it.
+		log.Printf("server %s: kept install log: %v", srv.Slug, err)
+	}
 	podName, err := console.FindRunningPod(r.Context(), cs, srv.Namespace, srv.Slug)
 	if err != nil {
+		if kept != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"pod": "", "steps": []any{}, "last": kept})
+			return
+		}
 		writeCode(w, http.StatusConflict, "server_no_pod", "no pod for this server yet — start it to run the install")
 		return
 	}
@@ -2268,7 +2281,24 @@ func (s *Server) handleInstallLog(w http.ResponseWriter, r *http.Request) {
 		}
 		steps = append(steps, st)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"pod": podName, "steps": steps})
+	answer := map[string]any{"pod": podName, "steps": steps}
+	if kept != nil && !ranHere(states[reconciler.InstallContainer], kept.RunID) {
+		answer["last"] = kept
+	}
+	writeJSON(w, http.StatusOK, answer)
+}
+
+// ranHere says whether run is the attempt whose output a container's live log
+// holds.
+func ranHere(cs corev1.ContainerStatus, run string) bool {
+	if cs.State.Running != nil {
+		return false // the log is the new attempt's
+	}
+	if t := cs.State.Terminated; t != nil && t.ContainerID == run {
+		return true
+	}
+	last := cs.LastTerminationState.Terminated
+	return cs.ContainerID == run || cs.State.Waiting != nil && last != nil && last.ContainerID == run
 }
 
 // describeContainerState turns a container status into a short state and the

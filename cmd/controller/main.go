@@ -357,7 +357,7 @@ func startupSeenFor(w *startup.Watcher, clients cluster.Clients) func(ns, pod, c
 // logTailFor reads the last lines of a container's log on the given cluster.
 func logTailFor(clients cluster.Clients) func(ctx context.Context, ns, pod, container string, previous bool, lines int64) (string, error) {
 	return func(ctx context.Context, ns, pod, container string, previous bool, lines int64) (string, error) {
-		limit := int64(64 << 10)
+		limit := int64(reconciler.LogTailBytes)
 		b, err := clients.Clientset.CoreV1().Pods(ns).GetLogs(pod, &corev1.PodLogOptions{
 			Container: container, Previous: previous, TailLines: &lines, LimitBytes: &limit,
 		}).DoRaw(ctx)

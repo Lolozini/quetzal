@@ -452,6 +452,9 @@ export interface InstallLog {
     message?: string;
     error?: string;
   }[];
+  // The last install, kept when its pod goes: alone when there is no pod, and
+  // absent when the steps already show it.
+  last?: { endedAt: string; state: string; message?: string; log: string };
 }
 
 export interface ServerStats {
