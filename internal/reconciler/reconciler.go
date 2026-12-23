@@ -117,6 +117,11 @@ type Reconciler struct {
 	// DNS pods and node caches: see clusterDNSPeers.
 	DNSServers []string
 
+	// ClusterDomain is the DNS domain of the controller's own cluster
+	// (ClusterDomain), under which a Service has its full name. "cluster.local"
+	// is always taken for one.
+	ClusterDomain string
+
 	// ControlPlaneNamespace is where the apiserver and controller run. A managed
 	// database's ingress policy has to let it in: it is the one that creates and
 	// drops databases over 3306. Empty means unknown, and the policy is then not
@@ -987,9 +992,7 @@ func (r *Reconciler) peersFor(s *models.Server, reaches bool) []EgressPeer {
 	for _, c := range r.ExtraEgressCIDRs {
 		peers = append(peers, EgressPeer{CIDR: c})
 	}
-	for _, c := range resolverCIDRs(r.DNSServers) {
-		peers = append(peers, EgressPeer{CIDR: c, DNS: true})
-	}
+	peers = append(peers, r.dnsPeers()...)
 	if r.Store == nil {
 		return peers
 	}
@@ -1038,6 +1041,15 @@ func (r *Reconciler) peersFor(s *models.Server, reaches bool) []EgressPeer {
 	return peers
 }
 
+// dnsPeers are the resolvers the controller was given (DNSServers).
+func (r *Reconciler) dnsPeers() []EgressPeer {
+	var peers []EgressPeer
+	for _, c := range resolverCIDRs(r.DNSServers) {
+		peers = append(peers, EgressPeer{CIDR: c, DNS: true})
+	}
+	return peers
+}
+
 // resolverCIDRs turns resolver addresses into the single-host blocks a
 // NetworkPolicy names them by, skipping anything that is not an IP.
 func resolverCIDRs(ips []string) []string {
@@ -1070,6 +1082,24 @@ func Nameservers(resolvConf string) []string {
 		}
 	}
 	return out
+}
+
+// ClusterDomain reads the cluster's DNS domain from a pod's resolv.conf, whose
+// search list the kubelet starts with <namespace>.svc.<domain> svc.<domain>.
+// Empty when it is not a pod's.
+func ClusterDomain(resolvConf string) string {
+	for _, line := range strings.Split(resolvConf, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 || f[0] != "search" {
+			continue
+		}
+		for _, d := range f[1:] {
+			if domain, ok := strings.CutPrefix(strings.ToLower(strings.TrimSuffix(d, ".")), "svc."); ok {
+				return domain
+			}
+		}
+	}
+	return ""
 }
 
 // ensureSecret creates/updates the per-server Secret, skipping the write when

@@ -28,9 +28,9 @@ const (
 
 // BuildActivatorNetworkPolicy fences a server's activator: in, the game's ports,
 // from anywhere, as the game's own policy has them; out, DNS, the panel it calls
-// back (panel), and in proxy mode the game it forwards to, on those ports. It
+// back and the resolvers it asks (extra), and in proxy mode the game it forwards to, on those ports. It
 // is given no internet: it runs no code but Quetzal's, and needs none.
-func BuildActivatorNetworkPolicy(s *models.Server, t *models.Template, proxy bool, panel []EgressPeer) *networkingv1.NetworkPolicy {
+func BuildActivatorNetworkPolicy(s *models.Server, t *models.Template, proxy bool, extra []EgressPeer) *networkingv1.NetworkPolicy {
 	var ports []networkingv1.NetworkPolicyPort
 	for _, p := range serverPorts(s, t) {
 		proto := protocol(p.Protocol)
@@ -38,8 +38,8 @@ func BuildActivatorNetworkPolicy(s *models.Server, t *models.Template, proxy boo
 		ports = append(ports, networkingv1.NetworkPolicyPort{Protocol: &proto, Port: &port})
 	}
 	udp, tcp, dns := corev1.ProtocolUDP, corev1.ProtocolTCP, intstr.FromInt32(53)
-	egress := []networkingv1.NetworkPolicyEgressRule{dnsRule(udp, tcp, dns, panel)}
-	egress = append(egress, peerRules(panel)...)
+	egress := []networkingv1.NetworkPolicyEgressRule{dnsRule(udp, tcp, dns, extra)}
+	egress = append(egress, peerRules(extra)...)
 	if proxy && len(ports) > 0 {
 		egress = append(egress, networkingv1.NetworkPolicyEgressRule{
 			To: []networkingv1.NetworkPolicyPeer{{
@@ -85,7 +85,10 @@ func BuildJobsNetworkPolicy(s *models.Server, extra []EgressPeer) *networkingv1.
 // whether or not an activator or a Job does, so that neither ever starts
 // before its policy.
 func (r *Reconciler) ensureAuxPolicies(ctx context.Context, s *models.Server, t *models.Template) error {
-	if err := r.apply(ctx, BuildActivatorNetworkPolicy(s, t, r.proxyActive(s, t), r.callbackPeers(ctx, r.WakeURL))); err != nil {
+	// The resolver too: without it, on a cluster whose node cache answers on
+	// the DNS Service's address, the activator could not look the panel up.
+	out := append(r.dnsPeers(), r.callbackPeers(ctx, r.WakeURL)...)
+	if err := r.apply(ctx, BuildActivatorNetworkPolicy(s, t, r.proxyActive(s, t), out)); err != nil {
 		return err
 	}
 	return r.apply(ctx, BuildJobsNetworkPolicy(s, append(r.peersFor(s, false), r.backupTargetPeers()...)))
@@ -104,13 +107,19 @@ func (r *Reconciler) callbackPeers(ctx context.Context, rawURL string) []EgressP
 	if !ok {
 		return nil
 	}
-	if ns, ok := serviceNamespace(host); ok {
+	if ns, ok := r.serviceNamespace(host); ok {
 		return []EgressPeer{r.servicePeer(ctx, ns, strings.SplitN(host, ".", 2)[0], port)}
 	}
 	var peers []EgressPeer
 	for _, ip := range r.addresses(host) {
-		if !inAny(ip, neverReached) {
-			peers = append(peers, EgressPeer{CIDR: hostCIDR(ip), Port: port})
+		if inAny(ip, neverReached) {
+			continue
+		}
+		peers = append(peers, EgressPeer{CIDR: hostCIDR(ip), Port: port})
+		// An address the cluster translates to a pod's is not the one policy
+		// sees, and knowing which pod takes reading every Service there is.
+		if inAny(ip, needsPeer) {
+			r.warnOnce("callback-private:"+host, "the wake URL's host %s is at the private address %s: if that is a load balancer or a Service of this cluster, the activators' policy keeps them from it and no server wakes; set QUETZAL_APISERVER_URL to the panel's Service instead, http://<service>.<namespace>.svc:<port>", host, ip)
 		}
 	}
 	return peers
@@ -199,7 +208,7 @@ func (r *Reconciler) backupTargetPeers() []EgressPeer {
 	if !ok {
 		return nil
 	}
-	if ns, ok := serviceNamespace(host); ok {
+	if ns, ok := r.serviceNamespace(host); ok {
 		return []EgressPeer{{Namespace: ns}}
 	}
 	var peers []EgressPeer

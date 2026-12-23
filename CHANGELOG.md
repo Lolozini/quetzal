@@ -7,6 +7,25 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Fixed
+
+- A sleeping server wakes on a cluster whose node-local DNS cache answers on
+  the DNS Service's address: the activator's network policy lets it reach the
+  resolver the controller uses, as the game's already did. It could not look
+  the panel up there.
+- The controller says so when the panel's address, called back to wake a
+  server, is a private one that a network policy may not let through (a load
+  balancer of the same cluster), and what to use instead.
+
+### Security
+
+- `<service>.<namespace>.svc.<domain>` is taken for a Service only under the
+  cluster's own domain or `cluster.local`. Under any other, as the address of a
+  database host, a backup target or the panel, it opened the way to that
+  namespace of the cluster for the pods that use it, on whatever port for a
+  backup target; it is looked up like any name now. On a remote cluster with a
+  domain of its own, name a Service `<service>.<namespace>.svc`.
+
 ## [0.21.5] - 2026-12-12
 
 A security release that closes the review's last findings. In proxy mode one
