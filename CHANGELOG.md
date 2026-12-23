@@ -85,6 +85,13 @@ releases may include breaking changes).
 - A current password typed wrong, to change one's password or address or to set
   up the second factor, is said on the page. The panel took it for an ended
   session and went back to the login screen without a word.
+### Fixed
+
+- The pages seen before the panel (sign in, setup, a link from a mail) have a
+  main region and a heading, tables name their column of buttons, and the
+  language menu is named in the panel's language.
+- A server that does not exist no longer reads "Loading…" under the message that
+  says so.
 
 ## [0.21.5] - 2026-12-12
 

@@ -133,7 +133,7 @@ export function Schedules({ id, readOnly = false, canSetRetention, visible, onDi
                 <th>{t("Tasks")}</th>
                 <th>{t("Next run")}</th>
                 <th>{t("Last")}</th>
-                <th></th>
+                <th><span className="sr-only">{t("Actions")}</span></th>
               </tr>
             </thead>
             <tbody>

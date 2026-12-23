@@ -393,7 +393,7 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
                       {t("Modified")}<span aria-hidden="true">{arrow("mtime")}</span>
                     </button>
                   </th>
-                  <th></th>
+                  <th><span className="sr-only">{t("Actions")}</span></th>
                 </tr>
               </thead>
               <tbody>

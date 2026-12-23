@@ -107,7 +107,7 @@ export function DatabaseHosts({ canApprove = false }: { canApprove?: boolean }) 
         <div className="table-scroll">
           <table>
             <thead>
-              <tr><th>{t("Name")}</th><th>{t("Kind")}</th><th>{t("Address")}</th><th>{t("DBs")}</th><th>{t("Status")}</th><th></th></tr>
+              <tr><th>{t("Name")}</th><th>{t("Kind")}</th><th>{t("Address")}</th><th>{t("DBs")}</th><th>{t("Status")}</th><th><span className="sr-only">{t("Actions")}</span></th></tr>
             </thead>
             <tbody>
               {hosts.map((h) => (

@@ -206,7 +206,7 @@ function Users({ me }: { me: User }) {
       <div className="table-scroll">
         <table>
           <thead>
-            <tr><th>{t("User")}</th><th>{t("Role")}</th><th>{t("2FA")}</th><th>{t("Quota (servers / mem MB)")}</th><th></th></tr>
+            <tr><th>{t("User")}</th><th>{t("Role")}</th><th>{t("2FA")}</th><th>{t("Quota (servers / mem MB)")}</th><th><span className="sr-only">{t("Actions")}</span></th></tr>
           </thead>
           <tbody>
             {users.map((u) => (
@@ -393,7 +393,7 @@ function Roles() {
       <div className="table-scroll">
         <table>
           <thead>
-            <tr><th>{t("Name")}</th><th>{t("Permissions")}</th><th></th></tr>
+            <tr><th>{t("Name")}</th><th>{t("Permissions")}</th><th><span className="sr-only">{t("Actions")}</span></th></tr>
           </thead>
           <tbody>
             {roles.map((r) => (

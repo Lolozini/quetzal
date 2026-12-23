@@ -187,8 +187,8 @@ function VersionFooter() {
   }, []);
   if (!ver) return null;
   return (
-    <div className="muted" style={{ textAlign: "center", padding: "16px 0", fontSize: 12 }}>
+    <footer className="muted" style={{ textAlign: "center", padding: "16px 0", fontSize: 12 }}>
       Quetzal {ver}
-    </div>
+    </footer>
   );
 }

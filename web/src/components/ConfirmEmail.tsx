@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../api";
 import { useT } from "../i18n";
-import { Lockup } from "./Brand";
+import { EntryPage } from "./EntryPage";
 
 // ConfirmEmail is shown when the app loads with a #confirm-email=<token> link
 // from a confirmation mail. It needs no session: the link may be opened on a
@@ -23,8 +23,7 @@ export function ConfirmEmail({ token, onDone }: { token: string; onDone: () => v
   }, [token]);
 
   return (
-    <div className="center auth">
-      <Lockup stacked />
+    <EntryPage title={t("Confirm this email address")}>
       <div className="card" style={{ width: 360 }}>
         {address ? (
           <p>{t("{address} is now your account's email address.", { address })}</p>
@@ -43,6 +42,6 @@ export function ConfirmEmail({ token, onDone }: { token: string; onDone: () => v
           {t("Continue")}
         </button>
       </div>
-    </div>
+    </EntryPage>
   );
 }
