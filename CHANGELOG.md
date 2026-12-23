@@ -13,7 +13,9 @@ releases may include breaking changes).
   to keep", `keepLast` in the API): a monthly backup kept twelve times beside
   nightly ones kept seven. Its backups are counted apart from the server's
   others. An administrator sets it; without it nothing changes, and the panel's
-  retention applies as before.
+  retention applies as before. **Going back to 0.21.5 or earlier deletes
+  these backups**: read
+  [Rolling back](docs/UPGRADE.md#rolling-back) first.
 
 ## [0.21.5] - 2026-12-12
 
