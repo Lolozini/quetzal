@@ -1,5 +1,5 @@
 import { useId, FormEvent, ReactNode, useEffect, useState } from "react";
-import { AdminPermInfo, AdminRole, api, AuditEntry, EmailSettingsInput, hasAdminPerm, NetworkSettings, PolicyImpact, User, errorMessage } from "../api";
+import { AdminPermInfo, AdminRole, api, AuditEntry, EmailSettingsInput, hasAdminPerm, NetworkSettings, SecuritySettings, User, errorMessage } from "../api";
 import { useT, formatWhen } from "../i18n";
 import { tlsHint } from "../smtp";
 import { Collapsible } from "./Collapsible";
@@ -21,12 +21,7 @@ export function Admin({ user, section }: { user: User; section?: string }) {
     { key: "templates", label: t("Eggs / templates"), show: can("templates"), body: () => <Templates open /> },
     {
       key: "security", label: t("Security"), show: can("settings"),
-      body: () => (
-        <>
-          <SecuritySettingsCard isSuperadmin={user.isAdmin} hasTwoFactor={!!user.twoFactorEnabled} />
-          <InviteSettingsCard isSuperadmin={user.isAdmin} />
-        </>
-      ),
+      body: () => <SecuritySection isSuperadmin={user.isAdmin} hasTwoFactor={!!user.twoFactorEnabled} />,
     },
     { key: "network", label: t("Network"), show: can("settings"), body: () => <NetworkSettingsCard /> },
     { key: "email", label: t("Email"), show: can("settings"), body: () => <EmailSettingsCard /> },
@@ -445,29 +440,19 @@ function Roles() {
   );
 }
 
-// SecuritySettingsCard sets who must hold a second factor. Readable by any
-// settings-admin, writable only by a superadmin: the policy decides who gets in,
-// which is the same reason the email relay is superadmin-only.
-function SecuritySettingsCard({ isSuperadmin, hasTwoFactor }: { isSuperadmin: boolean; hasTwoFactor: boolean }) {
-  const fieldId = useId();
+// SecuritySection loads the security settings once, for the two cards that each
+// edit a part of them.
+function SecuritySection({ isSuperadmin, hasTwoFactor }: { isSuperadmin: boolean; hasTwoFactor: boolean }) {
   const { t } = useT();
-  const [mode, setMode] = useState("off");
-  const [saved, setSaved] = useState("off");
-  const [impact, setImpact] = useState<Record<string, PolicyImpact>>({});
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [settings, setSettings] = useState<SecuritySettings | null>(null);
+  const [failed, setFailed] = useState(false);
 
   async function load() {
-    setLoadState("loading");
+    setFailed(false);
     try {
-      const s = await api.securitySettings();
-      setMode(s.requireTwoFactor);
-      setSaved(s.requireTwoFactor);
-      setImpact(s.impact ?? {});
-      setLoadState("ready");
+      setSettings(await api.securitySettings());
     } catch {
-      setLoadState("error");
+      setFailed(true);
     }
   }
 
@@ -475,11 +460,11 @@ function SecuritySettingsCard({ isSuperadmin, hasTwoFactor }: { isSuperadmin: bo
     void load();
   }, []);
 
-  if (loadState !== "ready") {
+  if (!settings) {
     return (
       <div className="card">
-        <h3>{t("Two-factor policy")}</h3>
-        {loadState === "loading" ? <p role="status">{t("Loading…")}</p> : (
+        <h3>{t("Security")}</h3>
+        {!failed ? <p role="status">{t("Loading…")}</p> : (
           <>
             <p className="error" role="alert">{t("Could not load security settings. No policy is shown until they are available.")}</p>
             <button onClick={load}>{t("Retry")}</button>
@@ -488,6 +473,25 @@ function SecuritySettingsCard({ isSuperadmin, hasTwoFactor }: { isSuperadmin: bo
       </div>
     );
   }
+  return (
+    <>
+      <SecuritySettingsCard settings={settings} isSuperadmin={isSuperadmin} hasTwoFactor={hasTwoFactor} />
+      <InviteSettingsCard settings={settings} isSuperadmin={isSuperadmin} />
+    </>
+  );
+}
+
+// SecuritySettingsCard sets who must hold a second factor. Readable by any
+// settings-admin, writable only by a superadmin: the policy decides who gets in,
+// which is the same reason the email relay is superadmin-only.
+function SecuritySettingsCard({ settings, isSuperadmin, hasTwoFactor }: { settings: SecuritySettings; isSuperadmin: boolean; hasTwoFactor: boolean }) {
+  const fieldId = useId();
+  const { t } = useT();
+  const [mode, setMode] = useState(settings.requireTwoFactor);
+  const [saved, setSaved] = useState(settings.requireTwoFactor);
+  const impact = settings.impact ?? {};
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
   // A policy covers the superadmin who sets it, and the API refuses it until
   // they have a second factor of their own.
@@ -553,43 +557,12 @@ function SecuritySettingsCard({ isSuperadmin, hasTwoFactor }: { isSuperadmin: bo
 // InviteSettingsCard says whether an invitation may create the account it is
 // accepted from. Superadmin-only to change, like the two-factor policy: it
 // decides who can get in.
-function InviteSettingsCard({ isSuperadmin }: { isSuperadmin: boolean }) {
+function InviteSettingsCard({ settings, isSuperadmin }: { settings: SecuritySettings; isSuperadmin: boolean }) {
   const { t } = useT();
-  const [on, setOn] = useState(true);
-  const [saved, setSaved] = useState(true);
+  const [on, setOn] = useState(settings.inviteSignup);
+  const [saved, setSaved] = useState(settings.inviteSignup);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
-
-  async function load() {
-    setLoadState("loading");
-    try {
-      const s = await api.securitySettings();
-      setOn(s.inviteSignup);
-      setSaved(s.inviteSignup);
-      setLoadState("ready");
-    } catch {
-      setLoadState("error");
-    }
-  }
-
-  useEffect(() => {
-    void load();
-  }, []);
-
-  if (loadState !== "ready") {
-    return (
-      <div className="card">
-        <h3>{t("Invitations")}</h3>
-        {loadState === "loading" ? <p role="status">{t("Loading…")}</p> : (
-          <>
-            <p className="error" role="alert">{t("Could not load security settings. No policy is shown until they are available.")}</p>
-            <button onClick={load}>{t("Retry")}</button>
-          </>
-        )}
-      </div>
-    );
-  }
 
   async function save() {
     setError("");

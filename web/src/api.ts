@@ -735,6 +735,14 @@ export interface PolicyImpact {
   apiKeys: number;
 }
 
+export interface SecuritySettings {
+  requireTwoFactor: string;
+  options: string[];
+  // What each policy would hold back, by policy.
+  impact?: Record<string, PolicyImpact>;
+  inviteSignup: boolean;
+}
+
 // What an egg import does when its template's slug is taken.
 export type ImportIfExists = "replace" | "copy";
 
@@ -970,8 +978,7 @@ export const api = {
 
   // Two-factor authentication (opt-in TOTP).
   securitySettings: () =>
-    req<{ requireTwoFactor: string; options: string[]; impact?: Record<string, PolicyImpact>; inviteSignup: boolean }>(
-      "GET", "/api/security-settings"),
+    req<SecuritySettings>("GET", "/api/security-settings"),
   // Changes only the fields given.
   setSecuritySettings: (body: { requireTwoFactor?: string; inviteSignup?: boolean }) =>
     req<{ requireTwoFactor: string; inviteSignup: boolean }>("PUT", "/api/security-settings", body),
