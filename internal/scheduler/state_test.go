@@ -105,8 +105,8 @@ type cancelBackupExec struct {
 	afterCreate func() error
 }
 
-func (m *cancelBackupExec) Backup(ctx context.Context, srv *models.Server) (uint, error) {
-	id, err := m.mockExec.Backup(ctx, srv)
+func (m *cancelBackupExec) Backup(ctx context.Context, srv *models.Server, sc *models.Schedule) (uint, error) {
+	id, err := m.mockExec.Backup(ctx, srv, sc)
 	if err == nil && m.afterCreate != nil {
 		err = m.afterCreate()
 	}

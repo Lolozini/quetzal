@@ -496,6 +496,11 @@ export const fr: Record<string, string> = {
 
   // Schedules
   "Scheduled tasks": "Tâches planifiées",
+  "keeps its last {n} backups": "garde ses {n} dernières sauvegardes",
+  "Backups of this schedule to keep": "Sauvegardes de cette planification à garder",
+  "The panel's retention": "La rétention du panneau",
+  "They are then counted apart from the server's other backups, e.g. 12 for a monthly one. Those of a deleted schedule stay until you delete them.": "Elles sont alors comptées à part des autres sauvegardes du serveur, par exemple 12 pour une sauvegarde mensuelle. Celles d’une planification supprimée restent jusqu’à ce que vous les supprimiez.",
+  "only an administrator can give a schedule its own backup retention": "Seul un administrateur peut donner à une planification sa propre rétention de sauvegardes.",
   "No schedules yet.": "Aucune tâche planifiée pour l'instant.",
   Cron: "Cron",
   Tasks: "Tâches",

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"net/http/cookiejar"
 	"testing"
 
 	"github.com/lolozini/quetzal/internal/models"
@@ -284,5 +285,58 @@ func TestScheduleCarriesATimeZone(t *testing.T) {
 	json.NewDecoder(rr.Body).Decode(&after)
 	if after.Timezone != "Asia/Tokyo" || after.Name != "renamed" {
 		t.Errorf("after patches: zone=%q name=%q", after.Timezone, after.Name)
+	}
+}
+
+// A schedule's own backup retention is an administrator's to give: it holds
+// that much more of the bucket. The server's owner keeps it through an edit,
+// and may drop it.
+func TestScheduleRetentionIsAnAdminsToGive(t *testing.T) {
+	ts, admin := newTestServer(t)
+	post(t, admin, ts.URL+"/api/setup", map[string]string{"username": "admin", "password": "supersecret"}).Body.Close()
+	post(t, admin, ts.URL+"/api/users", map[string]any{"username": "alice", "password": "password123", "maxServers": 1}).Body.Close()
+	jar, _ := cookiejar.New(nil)
+	alice := &http.Client{Jar: jar}
+	post(t, alice, ts.URL+"/api/login", map[string]string{"username": "alice", "password": "password123"}).Body.Close()
+	var srv struct{ ID uint }
+	decodeBody(t, post(t, alice, ts.URL+"/api/servers", map[string]any{"name": "hers", "template": "generic-process", "memory": "1Gi"}), &srv)
+	base := ts.URL + "/api/servers/" + itoa(srv.ID) + "/schedules"
+
+	body := func(keep int) map[string]any {
+		return map[string]any{"name": "monthly", "cron": "0 0 1 * *", "enabled": true, "keepLast": keep,
+			"tasks": []map[string]any{{"action": "backup"}}}
+	}
+	status := func(r *http.Response) int { r.Body.Close(); return r.StatusCode }
+	if got := status(post(t, alice, base, body(12))); got != http.StatusForbidden {
+		t.Errorf("the owner gave a schedule a retention: %d, want 403", got)
+	}
+	for _, keep := range []int{-1, models.MaxScheduleKeepLast + 1} {
+		if got := status(post(t, admin, base, body(keep))); got != http.StatusBadRequest {
+			t.Errorf("keepLast %d = %d, want 400", keep, got)
+		}
+	}
+	var sc models.Schedule
+	decodeBody(t, post(t, admin, base, body(12)), &sc)
+	if sc.KeepLast != 12 {
+		t.Fatalf("keepLast = %d, want 12", sc.KeepLast)
+	}
+	one := base + "/" + itoa(sc.ID)
+	for _, c := range []struct {
+		patch  map[string]any
+		status int
+		keep   int
+	}{
+		{map[string]any{"name": "first of the month"}, http.StatusOK, 12},
+		{map[string]any{"keepLast": 13}, http.StatusForbidden, 12},
+		{map[string]any{"keepLast": 0}, http.StatusOK, 0},
+	} {
+		if got := status(doPatch(t, alice, one, c.patch)); got != c.status {
+			t.Errorf("PATCH %v = %d, want %d", c.patch, got, c.status)
+		}
+		var list []models.Schedule
+		getJSON(t, alice, base, &list)
+		if len(list) != 1 || list[0].KeepLast != c.keep {
+			t.Errorf("after PATCH %v: %+v, want keepLast %d", c.patch, list, c.keep)
+		}
 	}
 }

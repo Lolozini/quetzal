@@ -7,6 +7,14 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- A schedule can have a backup retention of its own ("Backups of this schedule
+  to keep", `keepLast` in the API): a monthly backup kept twelve times beside
+  nightly ones kept seven. Its backups are counted apart from the server's
+  others. An administrator sets it; without it nothing changes, and the panel's
+  retention applies as before.
+
 ## [0.21.5] - 2026-12-12
 
 A security release that closes the review's last findings. In proxy mode one

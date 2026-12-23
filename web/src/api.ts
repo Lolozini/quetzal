@@ -490,6 +490,9 @@ export interface Schedule {
   // IANA zone the cron is read in; absent means the control plane's own, which
   // in a container is UTC.
   timezone?: string;
+  // Backups of this schedule to keep, apart from the server's others; absent
+  // when they follow the panel's retention.
+  keepLast?: number;
   nextRun?: string;
   lastRun?: string;
   lastStatus?: string;
@@ -501,6 +504,7 @@ export interface ScheduleInput {
   tasks: ScheduleTask[];
   enabled: boolean;
   timezone?: string;
+  keepLast?: number;
 }
 
 // browserTimeZone is the reader's own IANA zone, used to prefill a new

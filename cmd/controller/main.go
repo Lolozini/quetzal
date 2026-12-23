@@ -289,11 +289,15 @@ func (e *executor) Command(ctx context.Context, srv *models.Server, cmd string) 
 }
 
 // Backup enqueues a backup operation; the backup Manager picks it up.
-func (e *executor) Backup(_ context.Context, srv *models.Server) (uint, error) {
+// One made by a schedule with a retention of its own carries it.
+func (e *executor) Backup(_ context.Context, srv *models.Server, sc *models.Schedule) (uint, error) {
 	b := &models.Backup{
 		ServerID:  srv.ID,
 		Direction: models.DirBackup,
 		Phase:     models.BackupPending,
+	}
+	if sc.KeepLast > 0 {
+		b.RetentionScheduleID, b.KeepLast = sc.ID, sc.KeepLast
 	}
 	if err := e.st.CreateBackup(b); err != nil {
 		return 0, err

@@ -394,6 +394,73 @@ func TestPruneBackupsKeepsNewest(t *testing.T) {
 	}
 }
 
+// A schedule's own retention counts its backups alone: neither pushes the
+// other's out, and deleting the schedule deletes nothing.
+func TestScheduleRetentionIsCountedApart(t *testing.T) {
+	s := newTestStore(t)
+	srv := &models.Server{Slug: "p", Namespace: "ns"}
+	_ = s.CreateServer(srv)
+	monthly := &models.Schedule{ServerID: srv.ID, Name: "monthly", Cron: "0 0 1 * *", KeepLast: 3}
+	if err := s.CreateSchedule(monthly); err != nil {
+		t.Fatal(err)
+	}
+	backup := func(scheduleID uint, keep int) {
+		t.Helper()
+		b := &models.Backup{ServerID: srv.ID, Direction: models.DirBackup, Phase: models.BackupRunning,
+			RetentionScheduleID: scheduleID, KeepLast: keep}
+		if err := s.CreateBackup(b); err != nil {
+			t.Fatal(err)
+		}
+		b.Phase = models.BackupSucceeded
+		if err := s.CompleteBackup(b, models.BackupRunning, max(keep, 2)); err != nil { // 2: the panel's
+			t.Fatal(err)
+		}
+	}
+	kept := func() (shared, own int) {
+		t.Helper()
+		bs, err := s.ListBackupsForServer(srv.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range bs {
+			switch {
+			case b.Phase != models.BackupSucceeded:
+			case b.RetentionScheduleID == 0:
+				shared++
+			default:
+				own++
+			}
+		}
+		return shared, own
+	}
+	for range 5 {
+		backup(monthly.ID, 3)
+	}
+	for range 5 {
+		backup(0, 0)
+	}
+	if shared, own := kept(); shared != 2 || own != 3 {
+		t.Fatalf("kept %d of the server's and %d of the schedule's, want 2 and 3", shared, own)
+	}
+
+	// A new schedule must not take over the backups of the deleted one.
+	if err := s.DeleteSchedule(monthly.ID); err != nil {
+		t.Fatal(err)
+	}
+	next := &models.Schedule{ServerID: srv.ID, Name: "weekly", Cron: "0 0 * * 0", KeepLast: 1}
+	if err := s.CreateSchedule(next); err != nil {
+		t.Fatal(err)
+	}
+	if next.ID == monthly.ID {
+		t.Fatalf("schedule ID %d was reused", next.ID)
+	}
+	backup(next.ID, 1)
+	backup(0, 0)
+	if shared, own := kept(); shared != 2 || own != 4 {
+		t.Errorf("kept %d and %d after the schedule was deleted, want 2 and 4", shared, own)
+	}
+}
+
 func TestSealOpenSecrets(t *testing.T) {
 	s := newTestStore(t)
 	m := map[string]string{"RCON_PASSWORD": "hunter2"}
