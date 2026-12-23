@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"gorm.io/gorm"
+
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/testdb"
 )
@@ -205,6 +207,46 @@ func TestADatabaseFromANewerReleaseIsNotTouched(t *testing.T) {
 	set("garbage")
 	if err := s.Migrate(); err == nil {
 		t.Error("an unreadable schema version was ignored")
+	}
+}
+
+// A pod of the old version that starts during an upgrade checks the database
+// before the new version has migrated it, and is done after: it put its own
+// number back over the new one, and the check meant nothing from then on.
+func TestAnOlderBinaryNeverLowersTheSchemaVersion(t *testing.T) {
+	for _, tc := range []struct {
+		newer  string
+		refuse bool
+	}{{"1000 1000", true}, {"1000 1", false}} {
+		t.Run(tc.newer, func(t *testing.T) {
+			s := newTestStore(t)
+			checked, upgraded := false, false
+			if err := s.db.Callback().Query().After("gorm:query").Register("test:upgrade", func(tx *gorm.DB) {
+				if tx.Statement.Table == "settings" {
+					checked = true
+					return
+				}
+				if !checked || upgraded {
+					return
+				}
+				upgraded = true
+				if err := s.db.Exec("UPDATE settings SET value = ? WHERE key = ?", tc.newer, "schema.version").Error; err != nil {
+					t.Errorf("the newer version's migration: %v", err)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			err := s.Migrate()
+			if !upgraded {
+				t.Fatal("nothing ran between the check and the end of the migration")
+			}
+			if tc.refuse != errors.Is(err, ErrSchemaTooNew) || (!tc.refuse && err != nil) {
+				t.Errorf("migrate = %v, want refused = %v", err, tc.refuse)
+			}
+			if got, err := s.GetSetting("schema.version"); err != nil || got != tc.newer {
+				t.Errorf("schema.version = %q (%v), want %q kept", got, err, tc.newer)
+			}
+		})
 	}
 }
 
