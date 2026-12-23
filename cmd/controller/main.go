@@ -130,8 +130,10 @@ func main() {
 	egressAllow := parseCIDRList(env("QUETZAL_EGRESS_ALLOW", ""))
 	// The resolver this pod was given is the one game servers are given too.
 	var dnsServers []string
+	var clusterDomain string
 	if b, err := os.ReadFile("/etc/resolv.conf"); err == nil {
 		dnsServers = reconciler.Nameservers(string(b))
+		clusterDomain = reconciler.ClusterDomain(string(b))
 	}
 	// The ClusterRole to bind to ourselves in each namespace we create, rather
 	// than holding that access across the whole cluster. Empty on an install
@@ -182,7 +184,7 @@ func main() {
 		}
 		reconcile := func() {
 			step("reconcile", func() error {
-				reconcileAll(ctx, reg, st, actCfg, egressAllow, dnsServers, namespacedRole, watcher, memos)
+				reconcileAll(ctx, reg, st, actCfg, egressAllow, dnsServers, clusterDomain, namespacedRole, watcher, memos)
 				return nil
 			})
 		}
@@ -379,7 +381,7 @@ func apiCallbackURL(base, kind string) string {
 	return base + "/api/internal/" + kind
 }
 
-func reconcileAll(ctx context.Context, reg *cluster.Registry, st *store.Store, actCfg activatorConfig, egressAllow, dnsServers []string, namespacedRole string, watcher *startup.Watcher, memos map[uint]*reconciler.Memo) {
+func reconcileAll(ctx context.Context, reg *cluster.Registry, st *store.Store, actCfg activatorConfig, egressAllow, dnsServers []string, clusterDomain, namespacedRole string, watcher *startup.Watcher, memos map[uint]*reconciler.Memo) {
 	servers, err := st.ListServers()
 	if err != nil {
 		log.Printf("list servers: %v", err)
@@ -431,6 +433,7 @@ func reconcileAll(ctx context.Context, reg *cluster.Registry, st *store.Store, a
 		rec.NodePortMax = actCfg.nodePortMax
 		rec.ExtraEgressCIDRs = egressAllow
 		rec.DNSServers = dnsServers
+		rec.ClusterDomain = clusterDomain
 		rec.NamespacedRole = cluster.NamespacedRole(c, namespacedRole)
 		// Read straight from the environment rather than reusing `namespace`,
 		// which carries a default: a managed database's ingress policy has to

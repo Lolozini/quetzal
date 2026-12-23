@@ -1,9 +1,13 @@
 package reconciler
 
 import (
+	"bytes"
 	"context"
+	"log"
 	"net"
+	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -265,5 +269,118 @@ func TestCallbackThroughAServiceReachesItsPodsAlone(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("no way to the panel: %+v", np.Spec.Egress)
+	}
+}
+
+// Where a node cache answers on the DNS Service's address, no pod is behind
+// it for the DNS rule to name. The game's policy had that address; the
+// activator's did not, and could not look up the panel it wakes servers through.
+func TestTheActivatorReachesTheControllersResolver(t *testing.T) {
+	st := reconStore(t)
+	srv := publishedServer(t, st)
+	cl := fakeCluster(interceptor.Funcs{})
+	r := newTestReconciler(cl, st)
+	r.WakeURL = "http://quetzal.quetzal.svc:8080/api/internal/wake"
+	r.DNSServers = []string{"10.96.0.10"}
+	if err := r.ReconcileServer(context.Background(), srv.ID); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	np := &networkingv1.NetworkPolicy{}
+	if !get(t, cl, srv.Namespace, ActivatorPolicyName, np) {
+		t.Fatal("no policy for the activator")
+	}
+	found := false
+	for _, rule := range np.Spec.Egress {
+		for _, to := range rule.To {
+			if to.IPBlock == nil || to.IPBlock.CIDR != "10.96.0.10/32" {
+				continue
+			}
+			found = true
+			for _, p := range rule.Ports {
+				if p.Port == nil || p.Port.IntVal != 53 {
+					t.Errorf("the resolver is open beyond DNS: %+v", rule.Ports)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Errorf("no way to the resolver: %+v", np.Spec.Egress)
+	}
+}
+
+// Anyone may own svc.example.com and name db.kube-system under it.
+func TestAServiceIsNamedUnderTheClustersDomain(t *testing.T) {
+	r := newTestReconciler(fakeCluster(interceptor.Funcs{}), reconStore(t))
+	r.ClusterDomain = "k8s.lan"
+	r.Resolve = func(context.Context, string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("203.0.113.7")}, nil
+	}
+	outside := []EgressPeer{{CIDR: "203.0.113.7/32", Port: 80}}
+	for host, want := range map[string][]EgressPeer{
+		"panel.infra.svc":                {{Namespace: "infra"}},
+		"panel.infra.svc.cluster.local":  {{Namespace: "infra"}},
+		"panel.infra.svc.cluster.local.": {{Namespace: "infra"}},
+		"Panel.Infra.SVC.K8s.lan":        {{Namespace: "infra"}},
+		"panel.infra.svc.example.com":    outside,
+		"panel.infra.svc.local":          outside,
+		"panel.infra.svc.x.k8s.lan":      outside,
+	} {
+		if got := r.callbackPeers(context.Background(), "http://"+host+"/"); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v, want %+v", host, got, want)
+		}
+	}
+
+	// A database host needs a superadmin's word for a Service, but not in a
+	// managed database's namespace: a name of the outside must not pass for one.
+	for host, want := range map[string]int{
+		"db.quetzal-db-main.svc.example.com": 0,
+		"db.quetzal-db-main.svc.k8s.lan":     1,
+	} {
+		if got := r.dbHostPeers(&models.DatabaseHost{Name: "h", Host: host, Port: 3306}); len(got) != want {
+			t.Errorf("%s: %+v, want %d peers", host, got, want)
+		}
+	}
+	// And kube-system stays out of reach however the cluster is called.
+	r.Resolve = func(context.Context, string) ([]net.IP, error) { return []net.IP{net.ParseIP("10.96.0.20")}, nil }
+	if got := r.dbHostPeers(&models.DatabaseHost{Name: "h", AddressTrusted: true, Host: "x.kube-system.svc.other.lan", Port: 1}); len(got) != 0 {
+		t.Errorf("a way into kube-system: %+v", got)
+	}
+}
+
+func TestClusterDomain(t *testing.T) {
+	for conf, want := range map[string]string{
+		"search quetzal.svc.cluster.local svc.cluster.local cluster.local lan\nnameserver 10.96.0.10\n": "cluster.local",
+		"nameserver 10.96.0.10\nsearch quetzal.svc.K8s.lan. svc.K8s.lan. K8s.lan.\n":                    "k8s.lan",
+		"search home.lan\nnameserver 192.168.1.1\n":                                                     "",
+		"": "",
+	} {
+		if got := ClusterDomain(conf); got != want {
+			t.Errorf("%q: %q, want %q", conf, got, want)
+		}
+	}
+}
+
+// The policy sees the pod an address is translated to, not the address: a
+// panel named by its load balancer's was out of the activators' reach, and
+// nothing said why no server woke.
+func TestAPrivateCallbackAddressIsSaid(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	r := newTestReconciler(fakeCluster(interceptor.Funcs{}), reconStore(t))
+	at := "203.0.113.7"
+	r.Resolve = func(context.Context, string) ([]net.IP, error) { return []net.IP{net.ParseIP(at)}, nil }
+	r.callbackPeers(context.Background(), "https://public.example.org/")
+	if strings.Contains(logged.String(), "QUETZAL_APISERVER_URL") {
+		t.Errorf("a public address is complained about: %s", logged.String())
+	}
+	at = "192.168.1.50"
+	for range 2 {
+		if got := r.callbackPeers(context.Background(), "https://panel.example.org/"); len(got) != 1 || got[0].CIDR != "192.168.1.50/32" {
+			t.Errorf("peers = %+v", got)
+		}
+	}
+	if n := strings.Count(logged.String(), "QUETZAL_APISERVER_URL"); n != 1 {
+		t.Errorf("said %d times, want once: %s", n, logged.String())
 	}
 }

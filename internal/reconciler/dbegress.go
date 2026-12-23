@@ -103,11 +103,13 @@ func (r *Reconciler) dbHostPeers(h *models.DatabaseHost) []EgressPeer {
 		return nil
 	}
 	p := int32(port)
-	if ns, ok := serviceNamespace(host); ok {
+	// Refused under any domain, a cluster's own being whatever it was given.
+	if ns, _, ok := splitService(host); ok && r.neverReachedNamespace(ns) {
+		r.warnOnce("dbhost-ns-"+ns, "database host %q names a Service in namespace %s, which servers are never given a way to", h.Name, ns)
+		return nil
+	}
+	if ns, ok := r.serviceNamespace(host); ok {
 		switch {
-		case r.neverReachedNamespace(ns):
-			r.warnOnce("dbhost-ns-"+ns, "database host %q names a Service in namespace %s, which servers are never given a way to", h.Name, ns)
-			return nil
 		case models.IsManagedDBNamespace(ns), h.AddressTrusted:
 			return []EgressPeer{{Namespace: ns, Port: p}}
 		}
@@ -143,13 +145,28 @@ func (r *Reconciler) warnUntrusted(h *models.DatabaseHost) {
 }
 
 // serviceNamespace returns the namespace of a Service named in full:
-// <service>.<namespace>.svc, possibly followed by the cluster's domain.
-func serviceNamespace(host string) (string, bool) {
-	labels := strings.Split(strings.TrimSuffix(strings.ToLower(host), "."), ".")
-	if len(labels) >= 3 && labels[2] == "svc" && labels[0] != "" && labels[1] != "" {
-		return labels[1], true
+// <service>.<namespace>.svc, possibly followed by the cluster's domain. Under
+// any other domain it is a name like another, looked up like one: whoever owns
+// svc.example.com chose what comes before it, and that opened the way to a
+// namespace of this cluster.
+func (r *Reconciler) serviceNamespace(host string) (string, bool) {
+	ns, domain, ok := splitService(host)
+	if !ok || (domain != "" && domain != "cluster.local" && domain != r.ClusterDomain) {
+		return "", false
 	}
-	return "", false
+	return ns, true
+}
+
+// splitService reads <service>.<namespace>.svc[.<domain>].
+func splitService(host string) (ns, domain string, ok bool) {
+	labels := strings.SplitN(strings.TrimSuffix(strings.ToLower(host), "."), ".", 4)
+	if len(labels) < 3 || labels[2] != "svc" || labels[0] == "" || labels[1] == "" {
+		return "", "", false
+	}
+	if len(labels) == 4 {
+		domain = labels[3]
+	}
+	return labels[1], domain, true
 }
 
 // hostLookupTTL is how long a database host's addresses are reused, so a
