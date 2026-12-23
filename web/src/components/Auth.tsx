@@ -1,7 +1,7 @@
 import { useId, FormEvent, useState } from "react";
 import { api, ApiError, User, errorMessage } from "../api";
 import { LangSwitcher, useT } from "../i18n";
-import { Lockup } from "./Brand";
+import { EntryPage } from "./EntryPage";
 
 export function Auth({
   setupNeeded,
@@ -59,8 +59,7 @@ export function Auth({
   }
 
   return (
-    <div className="center auth">
-      <Lockup stacked />
+    <EntryPage title={setupNeeded ? t("Create the admin account") : t("Sign in")}>
       <form className="card" style={{ width: 360 }} onSubmit={submit}>
         <p className="muted">
           {setupNeeded
@@ -141,7 +140,7 @@ export function Auth({
           <LangSwitcher />
         </div>
       </form>
-    </div>
+    </EntryPage>
   );
 }
 
@@ -168,8 +167,7 @@ function Forgot({ onBack }: { onBack: () => void }) {
   }
 
   return (
-    <div className="center auth">
-      <Lockup stacked />
+    <EntryPage title={t("Reset your password")}>
       <form className="card" style={{ width: 360 }} onSubmit={submit}>
         {sent ? (
           <p className="muted">
@@ -189,6 +187,6 @@ function Forgot({ onBack }: { onBack: () => void }) {
           {t("Back to sign in")}
         </button>
       </form>
-    </div>
+    </EntryPage>
   );
 }

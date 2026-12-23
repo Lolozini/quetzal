@@ -413,7 +413,7 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
       <div className="card">
         <button onClick={onBack}>← {t("Back")}</button>
         {!!error && <div className="error" role="alert">{errorMessage(error, t)}</div>}
-        <p className="muted">{t("Loading…")}</p>
+        {!error && <p className="muted">{t("Loading…")}</p>}
       </div>
     );
   }

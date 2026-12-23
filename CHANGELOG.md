@@ -7,6 +7,14 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Fixed
+
+- The pages seen before the panel (sign in, setup, a link from a mail) have a
+  main region and a heading, tables name their column of buttons, and the
+  language menu is named in the panel's language.
+- A server that does not exist no longer reads "Loading…" under the message that
+  says so.
+
 ## [0.21.5] - 2026-12-12
 
 A security release that closes the review's last findings. In proxy mode one

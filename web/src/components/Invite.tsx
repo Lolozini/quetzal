@@ -2,7 +2,7 @@ import { useId, FormEvent, useEffect, useState } from "react";
 import { ALL_PERMISSIONS, api, InviteInfo, User, errorMessage } from "../api";
 import { useT, formatWhen } from "../i18n";
 import { Auth } from "./Auth";
-import { Lockup } from "./Brand";
+import { EntryPage } from "./EntryPage";
 import { permissionHelp } from "./Access";
 
 // Invite is shown when the app loads with a #invite=<token> link from an
@@ -80,8 +80,7 @@ export function Invite({
   }
 
   return (
-    <div className="center auth">
-      <Lockup stacked />
+    <EntryPage title={t("Invitation")}>
       <div className="card" style={{ width: 440, maxWidth: "100%" }}>
         {invalid ? (
           <>
@@ -175,6 +174,6 @@ export function Invite({
           </>
         )}
       </div>
-    </div>
+    </EntryPage>
   );
 }

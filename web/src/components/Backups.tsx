@@ -116,7 +116,7 @@ export function Backups({ id, readOnly = false, canDatabases = false }: { id: nu
         <div className="table-scroll">
           <table>
             <thead>
-              <tr><th>#</th><th>{t("Type")}</th><th>{t("Status")}</th><th>{t("Size")}</th><th>{t("When")}</th><th></th></tr>
+              <tr><th>#</th><th>{t("Type")}</th><th>{t("Status")}</th><th>{t("Size")}</th><th>{t("When")}</th><th><span className="sr-only">{t("Actions")}</span></th></tr>
             </thead>
             <tbody>
               {list.map((b) => (

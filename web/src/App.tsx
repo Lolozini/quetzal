@@ -123,8 +123,9 @@ export function App() {
   // wall of 403s; show the one thing that can be done instead.
   if (user.twoFactorRequired) {
     return (
-      <div className="center">
+      <main className="center">
         <div className="card" style={{ maxWidth: 520 }}>
+          <h1 className="sr-only">{t("Account")}</h1>
           <h2>{t("Two-factor authentication required")}</h2>
           <p className="muted">
             {t("This panel requires a second factor. Set one up to carry on — nothing else is available until you do.")}
@@ -144,7 +145,7 @@ export function App() {
             {t("Logout")}
           </button>
         </div>
-      </div>
+      </main>
     );
   }
 

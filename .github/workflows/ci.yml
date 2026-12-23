@@ -195,6 +195,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm --prefix web ci
       - run: npm --prefix web run build
+      - run: npm --prefix web test
 
   # The unit tests, the database scripts against MariaDB and the 32-bit build
   # ran one after the other in one job, ten minutes before anything else could

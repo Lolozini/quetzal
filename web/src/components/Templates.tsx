@@ -126,7 +126,7 @@ export function Templates({ open = false }: { open?: boolean }) {
       {templates.length > 0 && (
         <table>
           <thead>
-            <tr><th>{tr("Name")}</th><th>{tr("Slug")}</th><th>{tr("Images")}</th><th>{tr("Vars")}</th><th>{tr("Ver")}</th><th></th></tr>
+            <tr><th>{tr("Name")}</th><th>{tr("Slug")}</th><th>{tr("Images")}</th><th>{tr("Vars")}</th><th>{tr("Ver")}</th><th><span className="sr-only">{tr("Actions")}</span></th></tr>
           </thead>
           <tbody>
             {templates.map((t) => (

@@ -127,7 +127,7 @@ export function Schedules({ id, readOnly = false, visible, onDirtyChange }: { id
                 <th>{t("Tasks")}</th>
                 <th>{t("Next run")}</th>
                 <th>{t("Last")}</th>
-                <th></th>
+                <th><span className="sr-only">{t("Actions")}</span></th>
               </tr>
             </thead>
             <tbody>

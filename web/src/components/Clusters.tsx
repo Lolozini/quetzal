@@ -148,7 +148,7 @@ export function Clusters() {
       <div className="table-scroll">
         <table>
           <thead>
-            <tr><th>{t("Name")}</th><th>{t("Type")}</th><th>{t("Status")}</th><th>{t("Nodes")}</th><th>{t("Storage class")}</th><th>{t("Hostname")}</th><th></th></tr>
+            <tr><th>{t("Name")}</th><th>{t("Type")}</th><th>{t("Status")}</th><th>{t("Nodes")}</th><th>{t("Storage class")}</th><th>{t("Hostname")}</th><th><span className="sr-only">{t("Actions")}</span></th></tr>
           </thead>
           <tbody>
             {clusters.map((c) => (

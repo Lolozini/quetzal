@@ -108,10 +108,10 @@ export function useT(): Ctx {
 // LangSwitcher is a compact locale picker (used in the top bar and on the login
 // screen).
 export function LangSwitcher() {
-  const { lang, setLang } = useT();
+  const { lang, setLang, t } = useT();
   return (
     <select
-      aria-label="Language"
+      aria-label={t("Language")}
       value={lang}
       onChange={(e) => setLang(e.target.value as Lang)}
       style={{ width: "auto" }}

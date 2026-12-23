@@ -176,7 +176,7 @@ export function Notifications({ serverId }: { serverId: number }) {
         <div className="table-scroll">
           <table>
             <thead>
-              <tr><th>{t("Name")}</th><th>{t("Type")}</th><th>{t("Events")}</th><th>{t("Status")}</th><th></th></tr>
+              <tr><th>{t("Name")}</th><th>{t("Type")}</th><th>{t("Events")}</th><th>{t("Status")}</th><th><span className="sr-only">{t("Actions")}</span></th></tr>
             </thead>
             <tbody>
               {channels.map((c) => (

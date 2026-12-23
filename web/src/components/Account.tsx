@@ -424,7 +424,7 @@ function SSHKeys() {
       ) : (
         <div className="table-scroll">
           <table>
-            <thead><tr><th>{t("Name")}</th><th>{t("Fingerprint")}</th><th></th></tr></thead>
+            <thead><tr><th>{t("Name")}</th><th>{t("Fingerprint")}</th><th><span className="sr-only">{t("Actions")}</span></th></tr></thead>
             <tbody>
               {keys.map((k) => (
                 <tr key={k.id}>
@@ -518,7 +518,7 @@ function APIKeys() {
       ) : (
         <div className="table-scroll">
           <table>
-            <thead><tr><th>{t("Name")}</th><th>{t("Prefix")}</th><th>{t("Last used")}</th><th></th></tr></thead>
+            <thead><tr><th>{t("Name")}</th><th>{t("Prefix")}</th><th>{t("Last used")}</th><th><span className="sr-only">{t("Actions")}</span></th></tr></thead>
             <tbody>
               {keys.map((k) => (
                 <tr key={k.id}>

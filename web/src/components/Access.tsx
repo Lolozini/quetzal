@@ -102,7 +102,7 @@ export function Access({ id }: { id: number }) {
       ) : (
         <div className="table-scroll">
           <table>
-            <thead><tr><th>{t("User")}</th><th>{t("Permissions")}</th><th></th></tr></thead>
+            <thead><tr><th>{t("User")}</th><th>{t("Permissions")}</th><th><span className="sr-only">{t("Actions")}</span></th></tr></thead>
             <tbody>
               {list.map((a) => (
                 <tr key={a.id}>
@@ -120,7 +120,7 @@ export function Access({ id }: { id: number }) {
           <h4 style={{ marginTop: 16 }}>{t("Invitations waiting")}</h4>
           <div className="table-scroll">
             <table>
-              <thead><tr><th>{t("Email")}</th><th>{t("Permissions")}</th><th>{t("Expires")}</th><th></th></tr></thead>
+              <thead><tr><th>{t("Email")}</th><th>{t("Permissions")}</th><th>{t("Expires")}</th><th><span className="sr-only">{t("Actions")}</span></th></tr></thead>
               <tbody>
                 {invites.map((inv) => (
                   <tr key={inv.id}>
