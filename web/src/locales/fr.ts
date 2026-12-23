@@ -2,6 +2,7 @@
 // English key, so partial coverage is safe. Keep keys in sync with the t("…")
 // calls in the components.
 export const fr: Record<string, string> = {
+  "{text}: {detail}": "{text} : {detail}",
   // Generic / chrome
   "Admin role for {name}": "Rôle administrateur de {name}",
   Command: "Commande",

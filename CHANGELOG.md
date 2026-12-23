@@ -80,6 +80,12 @@ releases may include breaking changes).
   backup target; it is looked up like any name now. On a remote cluster with a
   domain of its own, name a Service `<service>.<namespace>.svc`.
 
+### Fixed
+
+- A current password typed wrong, to change one's password or address or to set
+  up the second factor, is said on the page. The panel took it for an ended
+  session and went back to the login screen without a word.
+
 ## [0.21.5] - 2026-12-12
 
 A security release that closes the review's last findings. In proxy mode one
