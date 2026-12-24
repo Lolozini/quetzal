@@ -51,9 +51,10 @@ releases may include breaking changes).
 ### Fixed
 
 - Cancelling the transfer of a server to another cluster ends, also once the files
-  are being restored there. The controller made the server's namespace again on
-  that cluster as fast as the cancellation deleted it: the server could stay "being
-  transferred" for good, refusing every action.
+  are being restored there, and so does a transfer whose restore fails there. The
+  controller made the server's namespace again on that cluster as fast as the
+  cancellation deleted it: the server could stay "being transferred" for good,
+  refusing every action. Its files had not left the first cluster.
 
 ## [0.22.0] - 2026-12-24
 
