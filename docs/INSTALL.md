@@ -368,9 +368,8 @@ server's databases is dumped (`mariadb-dump --single-transaction`, with its
 routines, triggers and events) into the snapshot, next to the files; a restore
 can load them back, each emptied first. The dump and the load run in the
 backup Job, in the server's namespace, with the server's own database account,
-and use the MariaDB client tools of an image: a managed host's own image, and
-`mariadb:12.3` for an external host — mirror it for a cluster that cannot pull
-from Docker Hub, and run a managed host on the mirror. They reach the database
+and use the MariaDB client tools of an image: the one an administrator gave a
+managed host, and `mariadb:12.3` for the others and for an external host. They reach the database
 at the address handed to servers (the host's connect address), under the host's
 own TLS setting: with a certificate that is verified, and so has to name the
 connect address, unless the host is set to accept any or to go without TLS; a
@@ -378,6 +377,17 @@ managed host is inside the cluster and is not checked. A database that cannot be
 the message names it: a backup that skipped it would read as one that has it.
 Importing an SQL file into a database runs the same way, without needing a
 backup target.
+
+**The images of these Jobs are pinned.** Unless you name others, `restic` and
+MariaDB run at the digest the release was made with, listed in
+[`internal/images/Dockerfile`](../internal/images/Dockerfile), so a tag moved
+upstream changes nothing in your cluster; a release of Quetzal brings the newer
+ones. A cluster that cannot pull from Docker Hub needs a registry mirror that
+serves these digests, or your own images: the backup target's runner image, and
+the image of a managed host. An image loaded on the nodes by its tag alone is not
+found by its digest. A managed host keeps the digest it was created on, as
+upgrading Quetzal restarts no database; to move it to a newer patch, give it an
+image (`mariadb:12.3@sha256:…`) of your choice.
 
 **What a backup may use of its node.** The Jobs that back up, restore and import
 share their node with games, so each has a limit: 4 GiB of memory and 4 CPUs for

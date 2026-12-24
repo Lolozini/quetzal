@@ -18,6 +18,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/lolozini/quetzal/internal/images"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/reconciler"
 )
@@ -28,7 +29,6 @@ const (
 	// BackupLabel marks backup Jobs/Secrets (value = backup operation ID).
 	BackupLabel         = reconciler.BackupJobLabel
 	mountPath           = "/data"
-	defaultImage        = "restic/restic:0.20.0"
 	retentionAnnotation = "quetzal.dev/keep-last"
 )
 
@@ -136,7 +136,7 @@ func Image(cfg *models.BackupConfig) string {
 	if cfg.RunnerImage != "" {
 		return cfg.RunnerImage
 	}
-	return defaultImage
+	return images.Restic
 }
 
 // JobName is the deterministic Job name for an operation. A forget gets its own

@@ -13,6 +13,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/lolozini/quetzal/internal/cluster"
+	"github.com/lolozini/quetzal/internal/images"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/reconciler"
 	"github.com/lolozini/quetzal/internal/store"
@@ -127,7 +128,7 @@ func TestABackupTakesTheServersDatabases(t *testing.T) {
 	if env["DB_HOST"].Value != "db.lan" || env["DB_PORT"].Value != "3307" || env["DB_USER"].Value != dbs[0].Username {
 		t.Errorf("the dump reaches %s:%s as %s, want the servers' address and the server's account", env["DB_HOST"].Value, env["DB_PORT"].Value, env["DB_USER"].Value)
 	}
-	if spec.InitContainers[0].Image != reconciler.DefaultMariaDBImage {
+	if spec.InitContainers[0].Image != images.MariaDB {
 		t.Errorf("an external host is dumped with %s", spec.InitContainers[0].Image)
 	}
 	sec := secretOf(t, cs)
@@ -362,6 +363,39 @@ func TestAJobFollowsItsDatabaseHostsTLS(t *testing.T) {
 		env := envOf(BuildJob(Params{Direction: models.DirBackup, Databases: got}).Spec.Template.Spec.InitContainers[0])
 		if env["DB_TLS"].Value != c.wantMode || env["DB_TLS_CA"].Value != c.wantCA {
 			t.Errorf("%s host set to %q: the Job has %q, CA %q", c.kind, c.mode, env["DB_TLS"].Value, env["DB_TLS_CA"].Value)
+		}
+	}
+}
+
+// Tools the administrator did not choose are pinned; the ones they chose are
+// taken as they are.
+func TestAJobsImagesArePinned(t *testing.T) {
+	if got := Image(&models.BackupConfig{}); got != images.Restic {
+		t.Errorf("runner image = %q", got)
+	}
+	if got := Image(&models.BackupConfig{RunnerImage: "registry.local/restic:1"}); got != "registry.local/restic:1" {
+		t.Errorf("an administrator's runner image became %q", got)
+	}
+	m, st, srv, dbs, _ := dbFixture(t, true, "s1_a")
+	host, err := st.GetDatabaseHost(dbs[0].HostID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		kind        string
+		image, want string
+	}{
+		{models.DBHostExternal, "", images.MariaDB},
+		{models.DBHostManaged, "", images.MariaDB},
+		{models.DBHostManaged, reconciler.DefaultMariaDBImage, images.MariaDB},
+		{models.DBHostManaged, "registry.local/mariadb:11.4", "registry.local/mariadb:11.4"},
+	} {
+		if err := st.DB().Model(host).Updates(map[string]any{"kind": c.kind, "image": c.image}).Error; err != nil {
+			t.Fatal(err)
+		}
+		got, err := m.operationDatabases(srv, &models.Backup{ServerID: srv.ID, Direction: models.DirBackup})
+		if err != nil || len(got) != 1 || got[0].Image != c.want {
+			t.Errorf("%s host on %q: %+v, %v; want %s", c.kind, c.image, got, err, c.want)
 		}
 	}
 }

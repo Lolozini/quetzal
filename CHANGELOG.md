@@ -26,6 +26,15 @@ releases may include breaking changes).
   `networkPolicyCheck: false` in the chart turns it off. The prerequisite is now
   written in [INSTALL.md](docs/INSTALL.md#prerequisites).
 
+### Changed
+
+- The images Quetzal runs beside its own are pinned by digest, as its own bases
+  are: `restic` for backups, and MariaDB for the dumps of databases and for the
+  managed database hosts created from now on. The existing ones keep their image
+  and do not restart; an image you chose is used as it is. A cluster whose nodes
+  had these images loaded by tag, without a registry, needs them by digest or
+  images of its own: see [INSTALL.md](docs/INSTALL.md#backup-target-s3).
+
 ## [0.22.0] - 2026-12-24
 
 This release bounds what an account, a server or a request may take, and leaves to
