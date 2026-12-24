@@ -28,8 +28,10 @@ const (
 	maxFileJobsEach = 3
 	// writeBufferTotal bounds the memory of the small writes that are held to
 	// be tried again (see maxRetriableWrite). One that finds no room is sent
-	// on as it comes, with a single try.
+	// on as it comes, with a single try. writeBufferEach is one account's
+	// part of it.
 	writeBufferTotal = 64 << 20
+	writeBufferEach  = 2 * maxRetriableWrite
 	// maxConsoles bounds the consoles one account has open. Each looks for its
 	// server's container until there is one.
 	maxConsoles = 20
@@ -70,7 +72,7 @@ type serverJobs struct{ server, user uint }
 type workLimits struct {
 	files       inFlight[uint] // by account
 	jobs        inFlight[serverJobs]
-	writeBuffer inFlight[struct{}]
+	writeBuffer inFlight[uint] // by account, and 0 for everybody's
 	consoles    inFlight[uint] // by account
 }
 
@@ -103,6 +105,23 @@ func (s *Server) fileJob(w http.ResponseWriter, r *http.Request, srv *models.Ser
 	writeErr(w, http.StatusTooManyRequests, apierr.Newf("file_jobs_too_many", apierr.Params{"max": maxFileJobsEach, "total": maxFileJobs},
 		"too many copies, archives or extractions under way on this server: at most %d for an account and %d in all; wait for one to end", maxFileJobsEach, maxFileJobs))
 	return nil, false
+}
+
+// holdWrite reserves n bytes of memory for a write of r's, if there is room.
+// Call done when they are let go of.
+func (s *Server) holdWrite(r *http.Request, n int64) (done func(), ok bool) {
+	id, b := userFrom(r.Context()).ID, &s.work.writeBuffer
+	if n > maxRetriableWrite || !b.take(id, n, writeBufferEach) {
+		return nil, false
+	}
+	if !b.take(0, n, writeBufferTotal) {
+		b.give(id, n)
+		return nil, false
+	}
+	return func() {
+		b.give(0, n)
+		b.give(id, n)
+	}, true
 }
 
 // refuseConsole tells the page behind conn that its account has too many

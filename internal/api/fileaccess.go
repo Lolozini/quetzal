@@ -62,13 +62,32 @@ func unlessNotFound(err error) error {
 	return err
 }
 
+// nothingDone is the failure of an operation that has not touched the server's
+// files.
+type nothingDone struct{ error }
+
+func (e nothingDone) Unwrap() error { return e.error }
+
+// auditFiles records an operation on a server's files that ended with err. One
+// that failed is recorded too, unless it did nothing: it handles entries one by
+// one, and those it had dealt with before the one that stopped it stay so.
+func (s *Server) auditFiles(r *http.Request, srv *models.Server, action, detail string, err error) {
+	if errors.As(err, new(nothingDone)) {
+		return
+	}
+	if err != nil {
+		detail += " (failed, may be partly done)"
+	}
+	s.audit(r, srv.ID, action, detail)
+}
+
 // fileExec runs a command of r's in the data manager of srv, for as long as r
 // may touch its files. It returns errFileAccessChanged when that is over.
 func (s *Server) fileExec(ctx context.Context, r *http.Request, srv *models.Server, cs kubernetes.Interface, cfg *rest.Config, pod string, cmd []string, stdin io.Reader, stdout io.Writer) error {
 	if ok, err := s.fileAccessStands(r, srv); err != nil {
-		return err
+		return nothingDone{err}
 	} else if !ok {
-		return errFileAccessChanged
+		return nothingDone{errFileAccessChanged}
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -157,7 +176,7 @@ func (s *Server) spoolBody(ctx context.Context, r *http.Request, srv *models.Ser
 	if format != "" {
 		tmp = path.Join(dst, ".quetzal-upload-"+id)
 		if err := s.fileExec(ctx, r, srv, cs, cfg, pod, fileCommand(root, "upload-check", dst, models.UploadArchive), nil, io.Discard); err != nil {
-			return err
+			return nothingDone{err}
 		}
 	}
 	defer func() {
@@ -169,16 +188,19 @@ func (s *Server) spoolBody(ctx context.Context, r *http.Request, srv *models.Ser
 	}()
 	in := &bodyReader{r: body}
 	if err := s.fileExec(ctx, r, srv, cs, cfg, pod, fileCommand(root, "upload-append", tmp, "0"), in, io.Discard); err != nil {
-		return err
+		return nothingDone{err}
 	}
 	n, err := in.whole()
 	if err != nil {
-		return err
+		return nothingDone{err}
 	}
 	size := strconv.FormatInt(n, 10)
 	cmd := fileCommand(root, "upload-finish-file", tmp, dst, size)
 	if format != "" {
 		cmd = fileCommand(root, "upload-finish-archive", tmp, dst, size, format)
+		var cancel context.CancelFunc
+		ctx, cancel = jobContext(r)
+		defer cancel()
 	}
 	return s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, io.Discard)
 }

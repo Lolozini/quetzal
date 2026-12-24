@@ -299,19 +299,19 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 		}
 		defer done()
 	}
-	if !s.lockUpload(w, up, fileJobTimeout+time.Minute) {
+	if !s.lockUpload(w, up, fileStreamTimeout+time.Minute) {
 		return
 	}
 	tmp, dst, size := s.uploadTemp(root, up), jail(root, up.Path), strconv.FormatInt(up.Size, 10)
 	var cmd []string
-	timeout := fileOpTimeout
+	ctx, cancel := context.WithTimeout(r.Context(), fileOpTimeout)
 	if up.Kind == models.UploadArchive {
 		cmd = fileCommand(root, "upload-finish-archive", tmp, dst, size, up.Format)
-		timeout = fileJobTimeout
+		cancel()
+		ctx, cancel = jobContext(r)
 	} else {
 		cmd = fileCommand(root, "upload-finish-file", tmp, dst, size)
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, io.Discard)
 	var ex *console.ExitError
@@ -333,14 +333,14 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 	// Archive completion removes its temporary file whether or not it
 	// unpacked, so the upload is over either way.
 	_ = s.Store.DeleteUpload(up.ID)
+	if up.Kind == models.UploadArchive {
+		s.auditFiles(r, srv, "files.extract", up.Path+" ("+up.Format+")", err)
+	} else {
+		s.audit(r, srv.ID, "files.write", up.Path)
+	}
 	if err != nil {
 		writeFileOpError(w, "extract failed", err)
 		return
-	}
-	if up.Kind == models.UploadArchive {
-		s.audit(r, srv.ID, "files.extract", up.Path+" ("+up.Format+")")
-	} else {
-		s.audit(r, srv.ID, "files.write", up.Path)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

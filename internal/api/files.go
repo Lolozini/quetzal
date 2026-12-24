@@ -573,11 +573,12 @@ func (s *Server) handleExtractArchive(w http.ResponseWriter, r *http.Request) {
 	body := http.MaxBytesReader(w, r.Body, 2<<30) // 2 GiB cap
 	ctx, cancel := context.WithTimeout(r.Context(), extractTimeout)
 	defer cancel()
-	if err := s.spoolBody(ctx, r, srv, cs, cfg, pod, root, dir, format, body); err != nil {
+	err := s.spoolBody(ctx, r, srv, cs, cfg, pod, root, dir, format, body)
+	s.auditFiles(r, srv, "files.extract", relParam(r)+" ("+format+")", err)
+	if err != nil {
 		writeFileOpError(w, "extract failed", err)
 		return
 	}
-	s.audit(r, srv.ID, "files.extract", relParam(r)+" ("+format+")")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -603,9 +604,13 @@ func (s *Server) handleWriteFile(w http.ResponseWriter, r *http.Request) {
 	expected := ""
 	if r.ContentLength >= 0 {
 		expected = strconv.FormatInt(r.ContentLength, 10)
-		if n := r.ContentLength; n <= maxRetriableWrite && s.work.writeBuffer.take(struct{}{}, n, writeBufferTotal) {
-			defer s.work.writeBuffer.give(struct{}{}, n)
+		if done, ok := s.holdWrite(r, r.ContentLength); ok {
+			defer done()
+			// A client that stops sending does not keep the memory.
+			rc := http.NewResponseController(w)
+			_ = rc.SetReadDeadline(time.Now().Add(uploadChunkTimeout))
 			buf, err := io.ReadAll(body)
+			_ = rc.SetReadDeadline(time.Time{})
 			if err != nil {
 				writeCode(w, http.StatusBadRequest, "body_unreadable", "could not read body")
 				return
@@ -668,13 +673,14 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 	}
 	full := jail(root, rel)
 	// A world folder takes longer than a minute to delete on slow storage.
-	ctx, cancel := context.WithTimeout(r.Context(), fileJobTimeout)
+	ctx, cancel := jobContext(r)
 	defer cancel()
-	if err := s.fileExec(ctx, r, srv, cs, cfg, pod, fileCommand(root, "delete", full), nil, io.Discard); err != nil {
+	err := s.fileExec(ctx, r, srv, cs, cfg, pod, fileCommand(root, "delete", full), nil, io.Discard)
+	s.auditFiles(r, srv, "files.delete", rel, err)
+	if err != nil {
 		writeFileOpError(w, "delete failed", err)
 		return
 	}
-	s.audit(r, srv.ID, "files.delete", rel)
 	w.WriteHeader(http.StatusNoContent)
 }
 

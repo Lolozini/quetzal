@@ -16,13 +16,23 @@ import (
 // entries at once, and packing or unpacking archives that are already on the
 // server. They follow Pterodactyl's file manager, whose users expect them.
 
-// fileJobTimeout bounds the operations that walk or rewrite a lot of data in
-// place (copying a world, archiving a modpack, deleting a big folder). They
-// answer once done, so the bound has to cover a large server.
+// fileJobTimeout bounds a write that streams through the panel, which has to
+// cover a large file on a slow uplink.
 const fileJobTimeout = time.Hour
+
+// jobContext is the context of an operation that works in the pod without
+// exchanging anything with the client. Such a command goes on when its exec is
+// cut, so cutting it with the client would only lose sight of it: its place among
+// the account's operations would be free, and what it did would not be recorded.
+func jobContext(r *http.Request) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(r.Context()), fileStreamTimeout)
+}
 
 // maxBulkFiles bounds how many entries one request may name.
 const maxBulkFiles = 1000
+
+// maxNameBytes is the longest name a file can have on Linux.
+const maxNameBytes = 255
 
 // bulkRequest names entries of one directory.
 type bulkRequest struct {
@@ -41,6 +51,10 @@ func checkNames(names []string) error {
 	}
 	seen := map[string]bool{}
 	for _, n := range names {
+		if len(n) > maxNameBytes {
+			short := strings.ToValidUTF8(n[:64], "") + "…"
+			return apierr.Newf("file_name_invalid", apierr.Params{"name": short}, "invalid file name %q: longer than %d bytes", short, maxNameBytes)
+		}
 		if n == "" || n == "." || n == ".." || strings.ContainsAny(n, "/\x00") {
 			return apierr.Newf("file_name_invalid", apierr.Params{"name": n}, "invalid file name %q", n)
 		}
@@ -74,13 +88,14 @@ func (s *Server) handleBulkDelete(w http.ResponseWriter, r *http.Request) {
 	for _, f := range req.Files {
 		cmd = append(cmd, dir+"/"+f)
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), fileJobTimeout)
+	ctx, cancel := jobContext(r)
 	defer cancel()
-	if err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, io.Discard); err != nil {
+	err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, io.Discard)
+	s.auditFiles(r, srv, "files.delete", describeBulk(req.Root, req.Files), err)
+	if err != nil {
 		writeFileOpError(w, "delete failed", err)
 		return
 	}
-	s.audit(r, srv.ID, "files.delete", describeBulk(req.Root, req.Files))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -113,13 +128,14 @@ func (s *Server) handleBulkMove(w http.ResponseWriter, r *http.Request) {
 	for _, f := range req.Files {
 		cmd = append(cmd, dir+"/"+f)
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), fileJobTimeout)
+	ctx, cancel := jobContext(r)
 	defer cancel()
-	if err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, io.Discard); err != nil {
+	err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, io.Discard)
+	s.auditFiles(r, srv, "files.move", describeBulk(req.Root, req.Files)+" -> "+req.Destination, err)
+	if err != nil {
 		writeFileOpError(w, "move failed", err)
 		return
 	}
-	s.audit(r, srv.ID, "files.move", describeBulk(req.Root, req.Files)+" -> "+req.Destination)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -182,10 +198,11 @@ func (s *Server) handleCopyFile(w http.ResponseWriter, r *http.Request) {
 	for _, c := range copyCandidates(path.Base(rel)) {
 		cmd = append(cmd, path.Join(path.Dir(src), c))
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), fileJobTimeout)
+	ctx, cancel := jobContext(r)
 	defer cancel()
 	var out strings.Builder
 	if err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, &out); err != nil {
+		s.auditFiles(r, srv, "files.copy", strings.TrimPrefix(rel, "/"), err)
 		writeFileOpError(w, "copy failed", err)
 		return
 	}
@@ -218,7 +235,7 @@ func (s *Server) handleCompressFiles(w http.ResponseWriter, r *http.Request) {
 	defer done()
 	name := "archive-" + time.Now().UTC().Format("2006-01-02-150405") + ".tar.gz"
 	cmd := append(fileCommand(root, "compress", jail(root, req.Root), name), req.Files...)
-	ctx, cancel := context.WithTimeout(r.Context(), fileJobTimeout)
+	ctx, cancel := jobContext(r)
 	defer cancel()
 	if err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, io.Discard); err != nil {
 		writeFileOpError(w, "archive failed", err)
@@ -284,13 +301,14 @@ func (s *Server) handleDecompressFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer done()
 	cmd := fileCommand(root, "decompress", jail(root, req.Path), format)
-	ctx, cancel := context.WithTimeout(r.Context(), fileJobTimeout)
+	ctx, cancel := jobContext(r)
 	defer cancel()
-	if err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, io.Discard); err != nil {
+	err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, io.Discard)
+	s.auditFiles(r, srv, "files.decompress", req.Path, err)
+	if err != nil {
 		writeFileOpError(w, "extract failed", err)
 		return
 	}
-	s.audit(r, srv.ID, "files.decompress", req.Path)
 	w.WriteHeader(http.StatusNoContent)
 }
 

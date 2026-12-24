@@ -1,6 +1,8 @@
 package api
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -8,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -175,12 +178,131 @@ func TestHeldWritesStayWithinTheirBudget(t *testing.T) {
 	if tries != 2 {
 		t.Errorf("a held write ran %d times, want 2", tries)
 	}
-	if !h.s.work.writeBuffer.take(struct{}{}, writeBufferTotal-4, writeBufferTotal) {
-		t.Fatal("the write did not give its room back")
+	// Without room, for the account or for all, it gets a single try.
+	for name, of := range map[string]struct {
+		key  uint
+		most int64
+	}{"the account's": {h.srv.OwnerID, writeBufferEach}, "everybody's": {0, writeBufferTotal}} {
+		if !h.s.work.writeBuffer.take(of.key, of.most-4, of.most) {
+			t.Fatalf("%s: a write did not give its room back", name)
+		}
+		tries = 0
+		if code, _ := send(t, c, http.MethodPut, h.files("/content?path=f"), []byte("12345678"), ""); code != http.StatusBadGateway || tries != 1 {
+			t.Errorf("%s room taken = %d after %d tries, want one try", name, code, tries)
+		}
+		write()
+		h.s.work.writeBuffer.give(of.key, of.most-4)
 	}
-	tries = 0
-	if code, _ := send(t, c, http.MethodPut, h.files("/content?path=f"), []byte("12345678"), ""); code != http.StatusBadGateway || tries != 1 {
-		t.Errorf("without room = %d after %d tries, want one try", code, tries)
+}
+
+// A job goes on in the pod when its client leaves: it keeps its place, and is
+// recorded, until it ends.
+func TestAJobOutlivesItsClient(t *testing.T) {
+	h, c := newUploadHarness(t)
+	mkfile(t, filepath.Join(h.data, "f"), "x")
+	began, gate := make(chan struct{}, 8), make(chan struct{})
+	h.s.execHook = func(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, ns, pod string, cmd []string, in io.Reader, out io.Writer) error {
+		began <- struct{}{}
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		return h.run(ctx, cs, cfg, ns, pod, cmd, in, out)
 	}
-	write()
+	for range maxFileJobsEach {
+		ctx, leave := context.WithCancel(context.Background())
+		go func() { <-began; leave() }()
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, h.files("/compress"), strings.NewReader(`{"root":"","files":["f"]}`))
+		if r, err := c.Do(req); err == nil {
+			r.Body.Close()
+			t.Fatal("answered before the job ended")
+		}
+	}
+	time.Sleep(100 * time.Millisecond) // the panel has seen them leave
+	if code, out := send(t, c, http.MethodPost, h.files("/copy"), []byte(`{"path":"f"}`), ""); code != http.StatusTooManyRequests {
+		t.Errorf("a job beside those still running = %d %v, want 429", code, out)
+	}
+	close(gate)
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		// All three carry the same name when they start within a second, so
+		// one at least is recorded, and all give their places back.
+		if len(h.audited(t, "files.compress")) > 0 && h.s.work.jobs.take(serverJobs{server: h.srv.ID}, maxFileJobs, maxFileJobs) {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("recorded %v once they ended", h.audited(t, "files.compress"))
+		}
+	}
+}
+
+// audited is what the server's activity says of an action.
+func (h *uploadHarness) audited(t *testing.T, action string) []string {
+	t.Helper()
+	entries, err := h.st.ListAuditForServer(h.srv.ID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		if e.Action == action {
+			out = append(out, e.Username+": "+e.Detail)
+		}
+	}
+	return out
+}
+
+// An operation that stops halfway is recorded: what it did before stays done.
+func TestAnOperationThatStopsHalfwayIsRecorded(t *testing.T) {
+	h, c := newUploadHarness(t)
+	var pack bytes.Buffer
+	tw := tar.NewWriter(&pack)
+	for _, e := range []*tar.Header{
+		{Name: "plugins/a.jar", Typeflag: tar.TypeReg, Mode: 0o644, Size: 3},
+		{Name: "pipe", Typeflag: tar.TypeFifo, Mode: 0o644},
+	} {
+		if err := tw.WriteHeader(e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Size > 0 {
+			_, _ = tw.Write([]byte("new"))
+		}
+	}
+	_ = tw.Close()
+	mkfile(t, filepath.Join(h.data, "p.tar"), pack.String())
+	mkfile(t, filepath.Join(h.data, "dir", "f"), "x")
+	mkfile(t, filepath.Join(h.data, "g"), "x")
+	const partly = " (failed, may be partly done)"
+	for _, op := range []struct {
+		method, path, action, detail string
+		body                         []byte
+	}{
+		{http.MethodPost, "/extract?path=&format=tar", "files.extract", " (tar)", pack.Bytes()},
+		{http.MethodPost, "/decompress", "files.decompress", "p.tar", []byte(`{"path":"p.tar"}`)},
+		// A folder does not go into itself, which the second rename finds out.
+		{http.MethodPost, "/move", "files.move", "g, dir -> dir", []byte(`{"root":"","files":["g","dir"],"destination":"dir"}`)},
+	} {
+		code, out := send(t, c, op.method, h.files(op.path), op.body, "")
+		if code < 400 {
+			t.Errorf("%s = %d %v, want a failure", op.path, code, out)
+		}
+		if got := h.audited(t, op.action); len(got) != 1 || got[0] != "alice: "+op.detail+partly {
+			t.Errorf("%s recorded %q, want %q", op.path, got, "alice: "+op.detail+partly)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(h.data, "plugins", "a.jar")); string(b) != "new" {
+		t.Errorf("a.jar = %q: the archive was to be unpacked up to its last entry", b)
+	}
+	if !exists(filepath.Join(h.data, "dir", "g")) {
+		t.Error("g was to be moved before the move failed")
+	}
+	// Names no file can have are refused before anything is done.
+	mkfile(t, filepath.Join(h.data, "kept"), "x")
+	code, out := send(t, c, http.MethodPost, h.files("/delete"), []byte(`{"root":"","files":["kept","`+strings.Repeat("a", 300)+`"]}`), "")
+	if code != http.StatusBadRequest || out["code"] != "file_name_invalid" || !exists(filepath.Join(h.data, "kept")) {
+		t.Errorf("a name of 300 bytes = %d %v", code, out)
+	}
+	if got := h.audited(t, "files.delete"); len(got) != 0 {
+		t.Errorf("recorded %q for a refused delete", got)
+	}
 }

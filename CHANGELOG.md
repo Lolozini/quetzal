@@ -107,6 +107,10 @@ releases may include breaking changes).
 - An SFTP session ends when the account it signed in as loses its access, even if
   the same key is another account's too.
 - What a failed file operation says is kept up to 8 KiB.
+- A deletion, a move, a copy or an extraction that fails part way is in the
+  server's activity ("failed, may be partly done"), as is one whose client left
+  before the end: what it had done showed nowhere. Copies, archives and
+  extractions now run to their end when the page that asked for them is closed.
 
 ### Security
 
