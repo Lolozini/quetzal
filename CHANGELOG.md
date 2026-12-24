@@ -110,6 +110,9 @@ releases may include breaking changes).
   is not tried again.
 - The notification channel routes answer 404 for a server or a channel that the
   account may not see, as the others do, in place of 403.
+- `GET /api/notifications/channels` lists the global channels, as documented,
+  for an administrator who has the `notifications` permission without
+  `servers`; it added the servers' own.
 
 ### Security
 

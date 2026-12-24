@@ -99,3 +99,33 @@ func TestChannelRoutesAnswerForAServerOneMaySee(t *testing.T) {
 		}
 	}
 }
+
+// Managing the global channels lists those; the servers' own come with them for
+// whoever may read them one by one.
+func TestTheChannelListIsWhatOneMayRead(t *testing.T) {
+	ts, admin, st := newTestServerStore(t)
+	rig := newChannelRig(t, ts.URL, admin)
+	rig.create(t, rig.alice, map[string]any{"serverId": rig.server.ID, "name": "alice's"})
+	rig.create(t, rig.admin, map[string]any{"name": "global"})
+	for name, tc := range map[string]struct {
+		perms []string
+		want  int
+	}{
+		"nora": {[]string{models.AdminPermNotifications}, 1},
+		"sam":  {[]string{models.AdminPermNotifications, models.AdminPermServers}, 2},
+	} {
+		role := &models.AdminRole{Name: name, Permissions: tc.perms}
+		if err := st.CreateAdminRole(role); err != nil {
+			t.Fatal(err)
+		}
+		createUser(t, admin, ts.URL, map[string]any{"username": name, "password": name + "pw123456"})
+		if err := st.DB().Model(&models.User{}).Where("username = ?", name).Update("admin_role_id", role.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		var got []struct{ Name string }
+		getJSON(t, loginAs(t, ts.URL, name, name+"pw123456"), rig.url, &got)
+		if len(got) != tc.want {
+			t.Errorf("%v lists %v, want %d channels", tc.perms, got, tc.want)
+		}
+	}
+}

@@ -2215,6 +2215,9 @@ paths:
     get:
       tags: [Notifications]
       summary: List global notification channels (admin)
+      description: >
+        An administrator with the `servers` permission is also given the servers'
+        own channels.
       responses:
         "200":
           description: OK

@@ -328,6 +328,9 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, s.maskChannel(c))
 }
 
+// handleListChannels lists the global channels. The servers' own come with them
+// for an administrator of the servers, who may read each one by its id; managing
+// the global channels does not give that.
 func (s *Server) handleListChannels(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdminPerm(w, r, models.AdminPermNotifications) {
 		return
@@ -337,8 +340,12 @@ func (s *Server) handleListChannels(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not list channels")
 		return
 	}
+	servers := userFrom(r.Context()).HasAdminPerm(models.AdminPermServers)
 	out := make([]channelDTO, 0, len(cs))
 	for i := range cs {
+		if cs[i].ServerID != 0 && !servers {
+			continue
+		}
 		out = append(out, s.maskChannel(&cs[i]))
 	}
 	writeJSON(w, http.StatusOK, out)
