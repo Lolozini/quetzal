@@ -167,9 +167,11 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	// Turning a schedule off, or renaming it, causes nothing to run: a subuser
 	// watching a task misbehave can stop it whether or not they could have
-	// written it. Anything that changes what runs — or that arms it again — is
-	// authorized like a fresh chain.
-	if req.Enabled || !sameChain(sc.TaskChain(), tasks) {
+	// written it. Anything that changes what runs, when it runs or how many of
+	// its backups are kept — or that arms it again — is authorized like a fresh
+	// chain: on a disabled schedule it would wait for the owner to enable it.
+	if req.Enabled || !sameChain(sc.TaskChain(), tasks) || req.Cron != sc.Cron ||
+		strings.TrimSpace(req.Timezone) != sc.Timezone || req.KeepLast != sc.KeepLast {
 		if err := s.authorizeTasks(r, srv, tasks); err != nil {
 			writeErr(w, http.StatusForbidden, err)
 			return
