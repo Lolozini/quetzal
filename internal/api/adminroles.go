@@ -13,7 +13,8 @@ import (
 // Admin roles bundle scoped admin permissions for delegation. Managing them and
 // assigning them to users is strictly superadmin territory (requireAdmin): it
 // governs the admin-privilege system itself, so a scoped admin must not be able
-// to widen their own access.
+// to widen their own access. Changing them takes a signed-in session: what a
+// role allows is what every account that holds it may do.
 
 // adminPermInfo describes a single admin permission for the UI catalog.
 type adminPermInfo struct {
@@ -84,7 +85,7 @@ func sanitizeAdminPerms(in []string) ([]string, error) {
 }
 
 func (s *Server) handleCreateAdminRole(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
+	if !s.requireAdmin(w, r) || !adminStandingNeedsSession(w, r) {
 		return
 	}
 	var req adminRoleRequest
@@ -116,7 +117,7 @@ func (s *Server) handleCreateAdminRole(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateAdminRole(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
+	if !s.requireAdmin(w, r) || !adminStandingNeedsSession(w, r) {
 		return
 	}
 	role, ok := s.lookupAdminRole(w, r)
@@ -152,7 +153,7 @@ func (s *Server) handleUpdateAdminRole(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteAdminRole(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
+	if !s.requireAdmin(w, r) || !adminStandingNeedsSession(w, r) {
 		return
 	}
 	role, ok := s.lookupAdminRole(w, r)

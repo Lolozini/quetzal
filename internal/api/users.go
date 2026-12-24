@@ -355,6 +355,9 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		if hasStanding(now) && !caller.IsAdmin {
 			return &httpErr{http.StatusForbidden, apierr.New("admin_delete_superadmin_only", "only a superadmin can delete an admin account")}
 		}
+		if hasStanding(now) && viaAPIKey(r) {
+			return errSessionRequiredAdmin
+		}
 		if now.IsAdmin {
 			if n, err := tx.CountAdmins(); err != nil {
 				return err

@@ -2438,6 +2438,7 @@ paths:
     post:
       tags: [AdminRoles]
       summary: Create an admin role (superadmin)
+      description: Needs a signed-in session; an API key gets 403.
       requestBody:
         required: true
         content:
@@ -2460,6 +2461,7 @@ paths:
     put:
       tags: [AdminRoles]
       summary: Update an admin role (superadmin)
+      description: Needs a signed-in session; an API key gets 403.
       requestBody:
         required: true
         content:

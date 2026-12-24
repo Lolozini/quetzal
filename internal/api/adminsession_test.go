@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/store"
 )
 
@@ -104,5 +105,51 @@ func TestTheMailPasswordIsKeptForItsServer(t *testing.T) {
 	}
 	if cfg, _ := st.GetSMTPConfig(); cfg["password"] != "" {
 		t.Error("the password went along to a relay without an account")
+	}
+}
+
+// What a role allows, and who administers the panel, change from a session.
+func TestAnAPIKeyDoesNotChangeRolesOrAdministrators(t *testing.T) {
+	ts, admin, st := newTestServerStore(t)
+	setupAdmin(t, ts.URL, admin)
+	role := &models.AdminRole{Name: "log", Permissions: []string{models.AdminPermAudit}}
+	if err := st.CreateAdminRole(role); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"helper", "alice"} {
+		createUser(t, admin, ts.URL, map[string]any{"username": name, "password": "password123"})
+	}
+	helper, alice := userID(t, admin, ts.URL, "helper"), userID(t, admin, ts.URL, "alice")
+	if err := st.SetUserAdminRole(helper, &role.ID); err != nil {
+		t.Fatal(err)
+	}
+	key := keyClient(t, admin, ts.URL)
+	wide := map[string]any{"name": "log", "permissions": models.AllAdminPermissions}
+	for _, c := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodPost, "/api/admin-roles", map[string]any{"name": "more", "permissions": models.AllAdminPermissions}},
+		{http.MethodPut, "/api/admin-roles/" + itoa(role.ID), wide},
+		{http.MethodDelete, "/api/admin-roles/" + itoa(role.ID), nil},
+		{http.MethodDelete, "/api/users/" + itoa(helper), nil},
+	} {
+		r := doMethod(t, key, c.method, ts.URL+c.path, c.body)
+		if r.StatusCode != http.StatusForbidden {
+			t.Errorf("%s %s with an API key = %d, want 403", c.method, c.path, r.StatusCode)
+		}
+	}
+	if u, err := st.GetUser(helper); err != nil || len(u.AdminPerms) != 1 {
+		t.Errorf("the role's holder: %v, %v", u, err)
+	}
+	if roles, _ := st.ListAdminRoles(); len(roles) != 1 {
+		t.Errorf("%d roles, want 1", len(roles))
+	}
+	// Scripts still manage ordinary accounts, and a session the roles.
+	if r := doMethod(t, key, http.MethodDelete, ts.URL+"/api/users/"+itoa(alice), nil); r.StatusCode != http.StatusNoContent {
+		t.Errorf("deleting an ordinary account with a key = %d, want 204", r.StatusCode)
+	}
+	if r := doPut(t, admin, ts.URL+"/api/admin-roles/"+itoa(role.ID), wide); r.StatusCode != http.StatusOK {
+		t.Errorf("a role changed from a session = %d, want 200", r.StatusCode)
 	}
 }

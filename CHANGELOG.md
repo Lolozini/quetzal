@@ -188,6 +188,8 @@ releases may include breaking changes).
   key is. An account holds at most 50 (`api_key_limit`); those already there
   stay and work. The name of an API key or an SSH key is one line of 190
   characters at most.
+- Admin roles are created, changed and deleted, and accounts with administrator
+  standing deleted, from a signed-in session: an API key gets 403.
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)
