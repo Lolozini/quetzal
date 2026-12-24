@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -23,6 +24,7 @@ import (
 	_ "time/tzdata"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -221,11 +223,27 @@ func (e *executor) Command(ctx context.Context, srv *models.Server, cmd string) 
 	}
 	pod, err := console.FindRunningPod(ctx, clients.Clientset, srv.Namespace, srv.Slug)
 	if err != nil {
-		return err
+		return commandNotice(srv.Slug, err)
 	}
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	return console.SendStdin(cctx, clients.Clientset, clients.Config, srv.Namespace, pod, cmd+"\n")
+	return commandNotice(srv.Slug, console.SendStdin(cctx, clients.Clientset, clients.Config, srv.Namespace, pod, cmd+"\n"))
+}
+
+// commandNotice is what a schedule's status says of a command that was not
+// sent. As in the reconciler's notices, what the API server answered is shown,
+// and any other error is left to the log: a connection error names the
+// cluster's address, which anyone allowed to see the server would read.
+func commandNotice(slug string, err error) error {
+	if err == nil || errors.Is(err, console.ErrNoPod) {
+		return err
+	}
+	var status apierrors.APIStatus
+	if errors.As(err, &status) && status.Status().Message != "" {
+		return errors.New(status.Status().Message)
+	}
+	log.Printf("scheduled command for %s: %v", slug, err)
+	return errors.New("the command could not be sent to the server's cluster; the controller's log says why")
 }
 
 // Backup enqueues a backup operation; the backup Manager picks it up.

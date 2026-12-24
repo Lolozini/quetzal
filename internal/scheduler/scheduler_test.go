@@ -2,11 +2,13 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/store"
@@ -806,5 +808,16 @@ func TestAServersCommandsGoOneAtATime(t *testing.T) {
 	}
 	if len(s.turns) != 0 {
 		t.Errorf("%d turns left behind", len(s.turns))
+	}
+}
+
+// A step's error is cut in the status, which holds one for each step.
+func TestALongStepErrorIsCut(t *testing.T) {
+	ok, msg := result(errors.New(strings.Repeat("é", 10000)))
+	if n := utf8.RuneCountInString(msg); ok || n > maxStepError+20 {
+		t.Errorf("ok %v, %d characters kept", ok, n)
+	}
+	if _, msg := result(errors.New("short")); msg != "error: short" {
+		t.Errorf("a short error reads %q", msg)
 	}
 }

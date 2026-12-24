@@ -454,10 +454,18 @@ func (s *Scheduler) active(id uint, generation uint64) bool {
 
 func result(err error) (bool, string) {
 	if err != nil {
-		return false, "error: " + err.Error()
+		msg := []rune(err.Error())
+		if len(msg) > maxStepError {
+			msg = append(msg[:maxStepError:maxStepError], '…')
+		}
+		return false, "error: " + string(msg)
 	}
 	return true, "ok"
 }
+
+// maxStepError is how much of a step's error a chain's status keeps: the status
+// holds up to every step's, and is written to the audit log and the activity.
+const maxStepError = 300
 
 // runTask performs a single task and reports whether it succeeded plus a short
 // message. Nothing runs on a suspended server, which its owner's schedules must
