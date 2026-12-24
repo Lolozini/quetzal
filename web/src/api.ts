@@ -1,5 +1,6 @@
 // Typed client for the Quetzal API. Cookies carry the session, so every
 // request uses credentials: "include".
+import { forgetConsoleHistory } from "./consoleHistory";
 import { ERROR_TEXTS, type ErrorParams } from "./errors";
 import type { TFunc } from "./i18n";
 
@@ -795,6 +796,7 @@ async function refused(res: Response): Promise<ApiError> {
   // Session expired/invalid: let the app return to the login screen. A current
   // password typed wrong is a 401 too, from a session that is fine.
   if (res.status === 401 && err.code !== "current_password_incorrect") {
+    forgetConsoleHistory();
     window.dispatchEvent(new Event("quetzal:unauthorized"));
   }
   return err;
@@ -850,7 +852,10 @@ export const api = {
     req<User>("POST", "/api/setup", { username, password, email, setupCode }),
   login: (username: string, password: string, code?: string) =>
     req<LoginResult>("POST", "/api/login", { username, password, code }),
-  logout: () => req<void>("POST", "/api/logout"),
+  logout: () => {
+    forgetConsoleHistory();
+    return req<void>("POST", "/api/logout");
+  },
   me: () => req<User>("GET", "/api/me"),
   version: () => req<VersionInfo>("GET", "/api/version"),
 
