@@ -196,6 +196,9 @@ releases may include breaking changes).
   they say, its start and its end. One about a file whose name is not UTF-8 is no longer lost on
   PostgreSQL, and one that cannot be recorded is said in the apiserver's log. An
   account's address is at most 190 characters.
+- A request has two minutes to arrive, and a file being sent may stop for as
+  long; past that the connection is closed. One left idle between two requests is
+  closed after two minutes.
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)

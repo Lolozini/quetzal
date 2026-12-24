@@ -142,8 +142,9 @@ func main() {
 		Addr: addr,
 		// Wrap everything, not just /api: the SPA and the file bytes it links to
 		// share this origin with the session cookie.
-		Handler:           apiSrv.SecurityHeaders(root),
+		Handler:           api.ReceiveInTime(apiSrv.SecurityHeaders(root)),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       api.IdleTimeout,
 	}
 
 	// Metrics listen on their own port, like the controller's. The panel's port
@@ -201,7 +202,7 @@ func serveOps(addr string, st *store.Store) *http.Server {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: api.ReceiveInTime(mux), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: api.IdleTimeout}
 	go func() {
 		log.Printf("metrics listening on %s", addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
