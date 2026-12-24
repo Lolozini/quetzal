@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,11 +51,6 @@ func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 	if id == "" {
 		return
 	}
-	// Per-identifier throttle (separate from the per-IP cap above) to avoid
-	// email-bombing a victim.
-	if !s.ForgotLimiter.Allow(strings.ToLower(id)) {
-		return
-	}
 	// Past this point the work differs between a hit and a miss (a committed
 	// write transaction on a hit), so none of it may delay the reply.
 	go s.startPasswordReset(id)
@@ -66,6 +62,13 @@ func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 func (s *Server) startPasswordReset(id string) {
 	u := s.lookupResetUser(id)
 	if u == nil || strings.TrimSpace(u.Email) == "" {
+		return
+	}
+	// So many mails an hour to one account, whichever way it was named. Counted
+	// by account and not by what was typed: that may read as the name of one
+	// without naming it, and used up what its owner had for no mail at all.
+	if !s.ForgotLimiter.Allow(strconv.FormatUint(uint64(u.ID), 10)) {
+		log.Printf("password reset for %q: no other mail this hour", u.Username)
 		return
 	}
 	cfg, _ := s.Store.GetSMTPConfig()

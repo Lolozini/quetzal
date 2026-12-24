@@ -216,6 +216,8 @@ releases may include breaking changes).
   password that was checked: a setup started again, or a password changed, while
   it is being confirmed gets 409 (`two_factor_changed`). Starting a setup never
   takes two-factor off.
+- The mails of a password reset are counted by account, three an hour whichever
+  way it is named; a name that is no account's uses none of them up.
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)

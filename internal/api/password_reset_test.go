@@ -229,3 +229,39 @@ func TestPasswordResetInvalidToken(t *testing.T) {
 		t.Errorf("expired token = %d, want 400", r.StatusCode)
 	}
 }
+
+// An account's reset mails are counted by account: naming nobody uses none of
+// them up, and naming it another way gives no more.
+func TestResetMailsAreCountedByAccount(t *testing.T) {
+	ts, c, st, cap := newResetHarness(t)
+	mailReady(t, st)
+	makeUser(t, st, "kim", "password12", "kim@example.com")
+	forgot := func(id string) {
+		t.Helper()
+		if r := post(t, c, ts.URL+"/api/forgot-password", map[string]string{"identifier": id}); r.StatusCode != http.StatusOK {
+			t.Fatalf("forgot = %d", r.StatusCode)
+		}
+	}
+	// The Kelvin sign: a "k" once lowercased, and no account's name.
+	for range 4 {
+		forgot("\u212Aim")
+	}
+	time.Sleep(100 * time.Millisecond)
+	before := cap.count() // PostgreSQL may fold it to the account's name
+	if before > 3 {
+		t.Fatalf("%d mails, want 3 at most", before)
+	}
+	if before == 0 {
+		for i, id := range []string{"kim", "KIM", "kim@example.com"} {
+			forgot(id)
+			if n := len(cap.waitFor(i + 1)); n != i+1 {
+				t.Fatalf("%d mails after asking for %q, want %d", n, id, i+1)
+			}
+		}
+	}
+	forgot("kim@example.com")
+	time.Sleep(100 * time.Millisecond)
+	if n := cap.count(); n != 3 {
+		t.Errorf("%d mails in the hour, want 3", n)
+	}
+}

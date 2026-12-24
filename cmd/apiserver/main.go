@@ -95,7 +95,7 @@ func main() {
 	apiSrv.LoginLimiter.Share(st, "login:")
 	apiSrv.DeviceLimiter.Share(st, "device:")
 	apiSrv.AuthIPLimiter.Share(st, "ip:")
-	apiSrv.ForgotLimiter.Share(st, "forgot:")
+	apiSrv.ForgotLimiter.Share(st, "forgot-user:")
 	apiSrv.InviteLimiter.Share(st, "invite:")
 	apiSrv.ChannelRecipientLimiter.Share(st, "channel-to:")
 	apiSrv.SensitiveAuthLimiter.Share(st, "sensitive-auth:")
