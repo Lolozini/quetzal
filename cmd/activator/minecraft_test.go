@@ -77,7 +77,7 @@ func TestReadMCHandshake(t *testing.T) {
 // countingWaker counts wakes.
 func countingWaker() (*waker, *atomic.Int32) {
 	var n atomic.Int32
-	return &waker{post: func() error { n.Add(1); return nil }}, &n
+	return &waker{post: func(string) error { n.Add(1); return nil }}, &n
 }
 
 func listen(t *testing.T) (net.Listener, string) {

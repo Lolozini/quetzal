@@ -7,6 +7,14 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- A server can limit how many times an hour one address may wake it (`wakesPerAddress`
+  in `hibernation`, *Settings → Sleep* in the panel): a scanner that keeps coming
+  back otherwise keeps it up. TCP only, as the source of a UDP packet can be
+  forged. Off by default, since players behind one
+  proxy, NAT or node share an address. See [LIMITS.md](docs/LIMITS.md#wake-on-connect-and-the-proxy).
+
 ## [0.22.0] - 2026-12-24
 
 This release bounds what an account, a server or a request may take, and leaves to

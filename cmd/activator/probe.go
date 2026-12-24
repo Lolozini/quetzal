@@ -50,7 +50,7 @@ func dropAny(conn net.Conn, w *waker) {
 	client, _ := firstMove(conn)
 	_ = conn.Close()
 	if client {
-		w.trigger()
+		w.trigger(sourceIP(conn.RemoteAddr()))
 	}
 }
 

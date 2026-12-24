@@ -143,7 +143,7 @@ func TestOneSourceCannotFillTheUDPFlows(t *testing.T) {
 		}
 	}()
 	p := &proxy{
-		waker:         &waker{cooldown: time.Hour, post: func() error { return nil }},
+		waker:         &waker{cooldown: time.Hour, post: func(string) error { return nil }},
 		activity:      &activity{},
 		udpPerIPLimit: 2,
 	}

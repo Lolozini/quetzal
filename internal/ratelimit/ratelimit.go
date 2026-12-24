@@ -83,13 +83,21 @@ func New(limit int, window time.Duration) *Limiter {
 
 // Allow records an attempt for key and reports whether it is within the limit.
 func (l *Limiter) Allow(key string) bool {
-	if l == nil || l.limit <= 0 {
+	if l == nil {
+		return true
+	}
+	return l.AllowUpTo(key, l.limit)
+}
+
+// AllowUpTo is Allow with a limit of the key's own.
+func (l *Limiter) AllowUpTo(key string, limit int) bool {
+	if l == nil || l.limit <= 0 || limit <= 0 {
 		return true
 	}
 	key = boundKey(key)
 	now := time.Now()
 	if b, prefix := l.sharing(); b != nil {
-		ok, reset, err := b.RateAllow(prefix+key, l.limit, l.window, now)
+		ok, reset, err := b.RateAllow(prefix+key, limit, l.window, now)
 		if err == nil {
 			// Keep the window locally so RetryAfter answers without a query.
 			l.mu.Lock()
@@ -106,7 +114,7 @@ func (l *Limiter) Allow(key string) bool {
 		l.hits[key] = &counter{n: 1, reset: now.Add(l.window)}
 		return true
 	}
-	if c.n >= l.limit {
+	if c.n >= limit {
 		return false
 	}
 	c.n++

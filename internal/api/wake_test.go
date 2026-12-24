@@ -112,3 +112,63 @@ func TestJunkCallbacksDoNotHoldBackAWake(t *testing.T) {
 		t.Errorf("one server's calls = %d, another's = %d; want 429 and 204", last, other)
 	}
 }
+
+// One address may wake a server so many times an hour, when the server says so;
+// what wakes nothing is not counted, and the others are not held back.
+func TestWakesAreLimitedByAddress(t *testing.T) {
+	srv, _, st := newTestServerStore(t)
+	made := func(slug string, limit int) *models.Server {
+		s := &models.Server{Slug: slug, Namespace: reconciler.NamespaceFor(slug), DesiredState: models.StateRunning,
+			Hibernation: models.Hibernation{Enabled: true, WakeOnConnect: true, WakesPerAddress: limit}}
+		if err := st.CreateServer(s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	limited, free := made("limited", 2), made("free", 0)
+	// wake puts the server to sleep and has source connect to it.
+	wake := func(s *models.Server, source string) (code int, woken bool, retry string) {
+		t.Helper()
+		if err := st.DB().Model(s).Update("hibernated", true).Error; err != nil {
+			t.Fatal(err)
+		}
+		body := map[string]string{"slug": s.Slug, "token": crypto.WakeToken(nil, s.Slug)}
+		if source != "" {
+			body["source"] = source
+		}
+		r := post(t, &http.Client{}, srv.URL+"/api/internal/wake", body)
+		r.Body.Close()
+		got, err := st.GetServer(s.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.StatusCode, !got.Hibernated, r.Header.Get("Retry-After")
+	}
+	for i, c := range []struct {
+		s      *models.Server
+		source string
+		woken  bool
+	}{
+		{limited, "203.0.113.7", true},
+		{limited, "203.0.113.7", true},
+		{limited, "203.0.113.7", false},
+		{limited, "203.0.113.8", true},
+		{limited, "", true}, // an activator from before the source was sent
+		{free, "203.0.113.7", true},
+		{free, "203.0.113.7", true},
+		{free, "203.0.113.7", true},
+	} {
+		code, woken, retry := wake(c.s, c.source)
+		if woken != c.woken || (code == http.StatusTooManyRequests) == c.woken || (retry == "") != c.woken {
+			t.Errorf("call %d, %s from %q: %d, woken %v, Retry-After %q", i, c.s.Slug, c.source, code, woken, retry)
+		}
+	}
+	// Awake: not a wake, so not counted against 203.0.113.9.
+	for range 5 {
+		r := post(t, &http.Client{}, srv.URL+"/api/internal/wake", map[string]string{"slug": "limited", "token": crypto.WakeToken(nil, "limited"), "source": "203.0.113.9"})
+		r.Body.Close()
+	}
+	if _, woken, _ := wake(limited, "203.0.113.9"); !woken {
+		t.Error("calls that woke nothing were counted")
+	}
+}

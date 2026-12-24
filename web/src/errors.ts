@@ -117,6 +117,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   files_too_many: (t, p) => t("At most {max} files at once.", p),
   files_unavailable: (t, p) => withDetail(t, t("file management is unavailable"), p),
   files_unreachable: (t) => t("this server's files could not be reached; try again, and tell an administrator if it goes on"),
+  hibernation_wake_limit_invalid: (t, p) => t("Wakes an hour per address must be between 0 (no limit) and {max}.", p),
   hibernation_address_limit_invalid: (t, p) => t("The limit per address must be between 0 (the default) and {max}.", p),
   if_exists_invalid: (t) => t("ifExists must be \"replace\" or \"copy\""),
   image_not_offered: (t) => t("image is not one of the template's"),
@@ -311,6 +312,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   variable_unknown: (t, p) => t("Unknown variable: {variable}.", p),
   variables_too_large: (t, p) => t("The server's variables are too long together: {size} KiB, at most {max}.", p),
   volume_too_large: (t, p) => t("A server's volume may be at most {max}. An administrator can create a bigger one.", p),
+  wake_limit_reached: (t) => t("this address has woken the server as often as it may in an hour"),
   wake_protocol_invalid: (t) => t("The wake protocol of the template is not one Quetzal knows."),
 };
 

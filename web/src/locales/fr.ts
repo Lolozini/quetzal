@@ -365,6 +365,10 @@ export const fr: Record<string, string> = {
   unreachable: "injoignable",
   "not checked yet": "pas encore vérifié",
   Main: "Principal",
+  "wakes an hour per address (0: no limit)": "réveils par heure et par adresse (0 : aucune limite)",
+  "Wakes an hour per address (0: no limit)": "Réveils par heure et par adresse (0 : aucune limite)",
+  "Stops one address from waking the server over and over. Leave 0 if players reach it through a Velocity or BungeeCord proxy, a NAT, or a cluster that hides their address: they would all share the count. TCP only: the address of a UDP packet can be forged.":
+    "Empêche une même adresse de réveiller le serveur sans arrêt. Laissez 0 si les joueurs passent par un proxy Velocity ou BungeeCord, un NAT, ou un cluster qui masque leur adresse : ils se partageraient tous le compte. TCP seulement : l'adresse d'un paquet UDP peut être falsifiée.",
   "pass the player's address to the game (PROXY protocol)": "transmettre l'adresse du joueur au jeu (PROXY protocol)",
   "The game must be set to expect it, or it refuses every player: Paper's proxies.proxy-protocol, Velocity's haproxy-protocol, BungeeCord's proxy_protocol. It is sent on a Minecraft server's game port, and on every TCP port of other games, which only the proxy reaches then. Turn the game's setting off before the proxy or sleeping: players would reach the game themselves, and it would take any address they claim.":
     "Le jeu doit être réglé pour l'attendre, sinon il refuse tous les joueurs : proxies.proxy-protocol de Paper, haproxy-protocol de Velocity, proxy_protocol de BungeeCord. Il est envoyé sur le port de jeu d'un serveur Minecraft, et sur chaque port TCP des autres jeux, que seul le proxy atteint alors. Coupez le réglage du jeu avant le proxy ou la mise en veille : les joueurs atteindraient le jeu eux-mêmes, et il prendrait l'adresse qu'ils annoncent.",
@@ -1118,6 +1122,8 @@ export const fr: Record<string, string> = {
   "no files given": "Aucun fichier n’est indiqué.",
   "At most {max} files at once.": "Au plus {max} fichiers à la fois.",
   "file management is unavailable": "Les fichiers sont indisponibles",
+  "Wakes an hour per address must be between 0 (no limit) and {max}.": "Les réveils par heure et par adresse doivent être compris entre 0 (aucune limite) et {max}.",
+  "this address has woken the server as often as it may in an hour": "cette adresse a réveillé le serveur autant de fois qu'elle le peut en une heure",
   "The limit per address must be between 0 (the default) and {max}.": "La limite par adresse doit être comprise entre 0 (la valeur par défaut) et {max}.",
   "ifExists must be \"replace\" or \"copy\"": "ifExists doit valoir « replace » ou « copy ».",
   "image is empty": "L’image est obligatoire.",

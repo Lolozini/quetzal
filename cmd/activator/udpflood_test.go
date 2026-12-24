@@ -69,7 +69,7 @@ func carried(c *net.UDPConn, msg string, timeout time.Duration) bool {
 
 func floodProxy(limit int32) *proxy {
 	return &proxy{
-		waker:        &waker{cooldown: time.Hour, post: func() error { return nil }},
+		waker:        &waker{cooldown: time.Hour, post: func(string) error { return nil }},
 		activity:     &activity{},
 		udpFlowLimit: limit,
 	}
@@ -499,7 +499,7 @@ func TestASlowWakeCallbackDoesNotStopTheTraffic(t *testing.T) {
 	p := floodProxy(100)
 	answer := make(chan struct{})
 	var calls atomic.Int32
-	p.waker = &waker{cooldown: 15 * time.Second, post: func() error {
+	p.waker = &waker{cooldown: 15 * time.Second, post: func(string) error {
 		calls.Add(1)
 		<-answer
 		return nil
@@ -513,5 +513,34 @@ func TestASlowWakeCallbackDoesNotStopTheTraffic(t *testing.T) {
 	}
 	if n := calls.Load(); n != 1 {
 		t.Errorf("%d callbacks at once, want 1", n)
+	}
+}
+
+// The source of a datagram is what its sender wrote: it is not named to the
+// panel, which would count a player's wakes on the word of whoever forged it.
+func TestAUDPWakeNamesNobody(t *testing.T) {
+	var wakes, beats int32
+	p := newTestProxy(&wakes, &beats)
+	asked := make(chan string, 1)
+	p.waker = &waker{cooldown: time.Hour, post: func(source string) error { asked <- source; return nil }}
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	go p.serveUDP(conn.(*net.UDPConn), "127.0.0.1:9")
+	c, err := net.Dial("udp", conn.LocalAddr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_, _ = c.Write([]byte("hello, game"))
+	select {
+	case got := <-asked:
+		if got != "" {
+			t.Errorf("woke for %q, want no source named", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the packet woke nothing")
 	}
 }

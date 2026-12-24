@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -68,8 +69,8 @@ func TestTurningHibernationOnStartsTheCountdown(t *testing.T) {
 	}
 }
 
-// The per-address limit of the proxy is a number a client sends: it has to be
-// between 0 (the default) and what the proxy can hold.
+// The per-address limits are numbers a client sends: they have to be between 0
+// (the default) and what the proxy can hold, or the most wakes an hour.
 func TestHibernationPerAddressLimitIsBounded(t *testing.T) {
 	ts, c, st := newTestServerStore(t)
 	setupAdmin(t, ts.URL, c)
@@ -81,9 +82,10 @@ func TestHibernationPerAddressLimitIsBounded(t *testing.T) {
 	if err := st.CreateServer(srv); err != nil {
 		t.Fatal(err)
 	}
+	field := "maxPerAddress"
 	patch := func(n int) int {
 		t.Helper()
-		body := `{"hibernation":{"enabled":true,"idleMinutes":15,"proxy":true,"maxPerAddress":` + itoa(uint(n)) + `}}`
+		body := `{"hibernation":{"enabled":true,"idleMinutes":15,"proxy":true,"` + field + `":` + strconv.Itoa(n) + `}}`
 		req, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/servers/"+itoa(srv.ID), strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		r, err := c.Do(req)
@@ -102,6 +104,12 @@ func TestHibernationPerAddressLimitIsBounded(t *testing.T) {
 	}
 	if got := patch(models.MaxProxyPerAddress + 1); got != http.StatusBadRequest {
 		t.Errorf("maxPerAddress above the proxy's capacity answered %d, want 400", got)
+	}
+	field = "wakesPerAddress"
+	for n, want := range map[int]int{-1: http.StatusBadRequest, 0: http.StatusOK, models.MaxWakesPerAddress: http.StatusOK, models.MaxWakesPerAddress + 1: http.StatusBadRequest} {
+		if got := patch(n); got != want {
+			t.Errorf("wakesPerAddress %d answered %d, want %d", n, got, want)
+		}
 	}
 }
 

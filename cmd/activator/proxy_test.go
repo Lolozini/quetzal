@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"net"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,7 +14,7 @@ func newTestProxy(wakes, beats *int32) *proxy {
 	act := &activity{interval: 20 * time.Millisecond, beat: func() { atomic.AddInt32(beats, 1) }}
 	go act.run()
 	return &proxy{
-		waker:      &waker{cooldown: time.Hour, post: func() error { atomic.AddInt32(wakes, 1); return nil }},
+		waker:      &waker{cooldown: time.Hour, post: func(string) error { atomic.AddInt32(wakes, 1); return nil }},
 		activity:   act,
 		dialBudget: 3 * time.Second,
 	}
@@ -159,7 +161,7 @@ func TestProxyUDPFlowLimit(t *testing.T) {
 	}()
 	const limit = 4
 	p := &proxy{
-		waker:        &waker{cooldown: time.Hour, post: func() error { return nil }},
+		waker:        &waker{cooldown: time.Hour, post: func(string) error { return nil }},
 		activity:     &activity{},
 		udpFlowLimit: limit,
 	}
@@ -226,7 +228,7 @@ func TestProxyUDPBudgetSharedAndReleased(t *testing.T) {
 		}
 	}()
 	p := &proxy{
-		waker:    &waker{cooldown: time.Hour, post: func() error { return nil }},
+		waker:    &waker{cooldown: time.Hour, post: func(string) error { return nil }},
 		activity: &activity{}, udpFlowLimit: 1,
 	}
 	listen := func() (*net.UDPConn, *net.UDPConn) {
@@ -335,5 +337,44 @@ func TestUDPFlowConcurrentCloseReleasesOnce(t *testing.T) {
 	p.dropFlow(replacement)
 	if !waitFor(func() bool { return p.udpFlows.Load() == 0 && p.activity.count() == 0 }, time.Second) {
 		t.Fatal("replacement did not release its slot")
+	}
+}
+
+// The server stays asleep for an address the panel refuses: its connection is
+// closed rather than held until the server is given up on.
+func TestProxyClosesARefusedAddressAtOnce(t *testing.T) {
+	asked := make(chan string, 1)
+	p := &proxy{
+		dialBudget: time.Minute,
+		waker: &waker{cooldown: time.Hour, post: func(source string) error {
+			asked <- source
+			return wakeLimited{time.Hour}
+		}},
+		activity: &activity{},
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	free, err := net.Listen("tcp", "127.0.0.1:0") // a backend that is not there
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := free.Addr().String()
+	free.Close()
+	go p.serveTCP(ln, backend, "7777")
+	c, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_, _ = c.Write([]byte("hello, game"))
+	_ = c.SetReadDeadline(time.Now().Add(15 * time.Second))
+	if _, err := c.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("read: %v, want the connection closed", err)
+	}
+	if got := <-asked; got != "127.0.0.1" {
+		t.Errorf("asked for %q, want the client's address", got)
 	}
 }

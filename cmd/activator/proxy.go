@@ -130,11 +130,11 @@ func runProxy() {
 	}
 	act := &activity{interval: 30 * time.Second}
 	if activeURL != "" {
-		act.beat = func() { _ = postCallback(activeURL, slug, token) }
+		act.beat = func() { _ = postCallback(activeURL, slug, token, "") }
 	}
 	go act.run()
 	p := &proxy{
-		waker:      &waker{cooldown: 15 * time.Second, post: func() error { return postCallback(wakeURL, slug, token) }},
+		waker:      &waker{cooldown: 15 * time.Second, post: func(source string) error { return postCallback(wakeURL, slug, token, source) }},
 		activity:   act,
 		dialBudget: 90 * time.Second,
 		gate:       gateFromEnv(),
@@ -224,7 +224,7 @@ func (p *proxy) handleMinecraft(tc *tcpConn, backendAddr string) {
 		// table is full -- the server woke, and the player was cut off instead
 		// of being told to come back. The waker's cooldown lets one through at
 		// a time.
-		go p.waker.trigger()
+		go p.waker.trigger(tc.ip)
 	}
 	be, err := dialBackend(tc.ctx, backendAddr, backendDial)
 	if err != nil {
@@ -276,14 +276,16 @@ func (p *proxy) handleTCP(tc *tcpConn, backendAddr string) {
 	if err == nil {
 		// Awake: straight through, as it always went. The nudge does nothing
 		// unless the server is on its way to sleep, which it then stops.
-		p.waker.trigger()
+		p.waker.trigger(tc.ip)
 	} else {
 		// Asleep: a port scan wakes nothing (firstMove).
 		var ok bool
 		if ok, first = firstMove(client); !ok {
 			return
 		}
-		p.waker.trigger()
+		if !p.waker.trigger(tc.ip) {
+			return // it wakes nothing for now: no wait for a server that stays asleep
+		}
 		if be = p.dialTCP(tc.ctx, backendAddr); be == nil {
 			return // server never came up within the budget; client retries
 		}
@@ -930,7 +932,10 @@ func (p *proxy) serveUDP(pc *net.UDPConn, backendAddr string) {
 			f.player = true
 			// Aside: the callback may take seconds to answer, and the table is
 			// locked. The waker's cooldown lets one through at a time.
-			go p.waker.trigger()
+			//
+			// For no source: a datagram's is whatever its sender wrote there. Counted,
+			// forged ones would use up the wakes of a player, and lock them out.
+			go p.waker.trigger("")
 			p.udp.queries.Remove(f.elem)
 			f.elem, f.in = p.udp.pending.PushBack(f), &p.udp.pending
 		}
