@@ -684,6 +684,12 @@ func (r *Reconciler) checkNamespaceOwner(ns *corev1.Namespace, labels map[string
 	if host := ns.Labels[dbHostLabel]; host != "" && labels[dbHostLabel] != "" && host != labels[dbHostLabel] {
 		return fmt.Errorf("namespace %q belongs to another database host %q", ns.Name, host)
 	}
+	// A server's namespace has a name drawn for it. A managed database's may be
+	// chosen, and what is there already, if Quetzal did not make it, is someone
+	// else's: it would be fitted out as a database, and deleted with the host.
+	if labels[dbHostLabel] != "" && ns.UID != "" && ns.Labels[managedByLabel] != managedByValue {
+		return fmt.Errorf("namespace %q exists and Quetzal did not make it: choose another for this database host", ns.Name)
+	}
 	return nil
 }
 
