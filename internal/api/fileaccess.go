@@ -29,12 +29,15 @@ import (
 // cadence of the console and of SFTP. A variable for the tests.
 var fileWatchInterval = 5 * time.Second
 
-// fileWatchFailures is how many checks in a row may fail to get an answer from
-// the database before the operation is stopped: one hiccup does not cut a
-// download that has been running for an hour.
-const fileWatchFailures = 3
+// fileWatchPatience is how long the database may leave the checks unanswered
+// before the operation is stopped: its restart does not cut a download that has
+// been running for an hour. Access is not taken back meanwhile either, since
+// that is written there. A variable for the tests.
+var fileWatchPatience = 2 * time.Minute
 
 var errFileAccessChanged = apierr.New("file_access_changed", "stopped: you no longer have access to this server's files, or the server was suspended, restored or moved meanwhile")
+
+var errFileAccessUnchecked = apierr.New("file_access_unchecked", "stopped: the panel's database has not answered for a while, so your access to this server's files could not be checked; try again later")
 
 // fileAccessStands asks again what fileContext asked. The error is a database
 // that did not answer.
@@ -110,7 +113,8 @@ func (s *Server) fileJobExec(r *http.Request, srv *models.Server, cs kubernetes.
 }
 
 // fileExec runs a command of r's in the data manager of srv, for as long as r
-// may touch its files. It returns errFileAccessChanged when that is over.
+// may touch its files. It returns errFileAccessChanged when that is over, and
+// errFileAccessUnchecked when nothing could tell for fileWatchPatience.
 func (s *Server) fileExec(ctx context.Context, r *http.Request, srv *models.Server, cs kubernetes.Interface, cfg *rest.Config, pod string, cmd []string, stdin io.Reader, stdout io.Writer) error {
 	if err := s.checkFileAccess(r, srv); err != nil {
 		return err
@@ -125,7 +129,7 @@ func (s *Server) fileExec(ctx context.Context, r *http.Request, srv *models.Serv
 	go func() {
 		t := time.NewTicker(fileWatchInterval)
 		defer t.Stop()
-		failures := 0
+		answered := time.Now()
 		for {
 			select {
 			case <-ctx.Done():
@@ -133,20 +137,21 @@ func (s *Server) fileExec(ctx context.Context, r *http.Request, srv *models.Serv
 			case <-t.C:
 			}
 			ok, err := s.fileAccessStands(r, srv)
-			if err != nil {
-				failures++
-			} else {
-				failures = 0
-			}
-			if err == nil && !ok || failures >= fileWatchFailures {
+			switch {
+			case err == nil && !ok:
 				cancel(errFileAccessChanged)
+				return
+			case err == nil:
+				answered = time.Now()
+			case time.Since(answered) >= fileWatchPatience:
+				cancel(errFileAccessUnchecked)
 				return
 			}
 		}
 	}()
 	err := s.podExec(ctx, cs, cfg, srv.Namespace, pod, cmd, stdin, stdout)
-	if err != nil && errors.Is(context.Cause(ctx), errFileAccessChanged) {
-		return errFileAccessChanged
+	if cause := context.Cause(ctx); err != nil && (errors.Is(cause, errFileAccessChanged) || errors.Is(cause, errFileAccessUnchecked)) {
+		return cause
 	}
 	return err
 }

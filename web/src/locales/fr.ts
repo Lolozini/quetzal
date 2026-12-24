@@ -1081,6 +1081,7 @@ export const fr: Record<string, string> = {
   "Invalid exposure type: {type}.": "Type d’exposition invalide : {type}.",
   "cannot publish a server that declares no ports": "Un serveur sans port ne peut pas être publié.",
   "stopped: you no longer have access to this server's files, or the server was suspended, restored or moved meanwhile": "Interrompu : vous n’avez plus accès aux fichiers de ce serveur, ou il a été suspendu, restauré ou déplacé entre-temps.",
+  "stopped: the panel's database has not answered for a while, so your access to this server's files could not be checked; try again later": "Interrompu : la base de données du panel ne répond plus depuis un moment, votre accès aux fichiers de ce serveur n’a donc pas pu être vérifié. Réessayez plus tard.",
   "you already have {max} file operations under way; wait for one to end": "Vous avez déjà {max} opérations sur des fichiers en cours ; attendez que l’une se termine.",
   "too many copies, archives or extractions under way on this server: at most {max} for an account and {total} in all; wait for one to end": "Trop de copies, d’archives ou d’extractions en cours sur ce serveur : {max} au plus par compte et {total} en tout ; attendez que l’une se termine.",
   "you already have {max} consoles open; close some, then reload this page": "Vous avez déjà {max} consoles ouvertes ; fermez-en, puis rechargez cette page.",

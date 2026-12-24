@@ -95,6 +95,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   expose_type_invalid: (t, p) => t("Invalid exposure type: {type}.", p),
   expose_without_ports: (t) => t("cannot publish a server that declares no ports"),
   file_access_changed: (t) => t("stopped: you no longer have access to this server's files, or the server was suspended, restored or moved meanwhile"),
+  file_access_unchecked: (t) => t("stopped: the panel's database has not answered for a while, so your access to this server's files could not be checked; try again later"),
   file_jobs_too_many: (t, p) => t("too many copies, archives or extractions under way on this server: at most {max} for an account and {total} in all; wait for one to end", p),
   file_name_duplicate: (t, p) => t("{name} is given twice.", p),
   file_name_invalid: (t, p) => t("Invalid file name: {name}.", p),

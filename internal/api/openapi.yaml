@@ -2862,6 +2862,7 @@ components:
         - expose_type_invalid
         - expose_without_ports
         - file_access_changed
+        - file_access_unchecked
         - file_jobs_too_many
         - file_name_duplicate
         - file_name_invalid
