@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -285,6 +286,9 @@ func postCallback(url, slug, token string) error {
 		return err
 	}
 	_ = resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("the panel answered %s", resp.Status)
+	}
 	return nil
 }
 

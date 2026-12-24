@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -79,5 +81,20 @@ func TestSplitPorts(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("port[%d] = %q, want %q", i, got[i], want[i])
 		}
+	}
+}
+
+// A panel that turns a callback away has not woken anything: it counts as a
+// failure, which the next connection tries again.
+func TestARefusedCallbackIsAFailure(t *testing.T) {
+	status := http.StatusTooManyRequests
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+	defer srv.Close()
+	if err := postCallback(srv.URL, "s", "t"); err == nil {
+		t.Error("a refused callback passed for a wake")
+	}
+	status = http.StatusNoContent
+	if err := postCallback(srv.URL, "s", "t"); err != nil {
+		t.Errorf("an accepted callback failed: %v", err)
 	}
 }
