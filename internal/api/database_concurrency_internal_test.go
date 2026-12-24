@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -357,5 +358,56 @@ func TestARotationSaysWhichConnectionsItLeft(t *testing.T) {
 	s.handleRotateServerDatabase(rr, databaseOperationRequest(u, srv.ID, d.ID, ""))
 	if rr.Code != http.StatusOK || calls != 1 || !strings.Contains(rr.Body.String(), `"connectionsKept":true`) {
 		t.Errorf("rotate = %d %s after %d calls", rr.Code, rr.Body, calls)
+	}
+}
+
+// readHook runs once, when the body is first read.
+type readHook struct {
+	io.Reader
+	hook func()
+}
+
+func (r *readHook) Read(p []byte) (int, error) {
+	if r.hook != nil {
+		r.hook()
+		r.hook = nil
+	}
+	return r.Reader.Read(p)
+}
+
+// An update whose body is slow to come does not put back the address, nor the
+// trust in it, that someone else changed meanwhile.
+func TestASlowHostUpdateKeepsWhatChangedMeanwhile(t *testing.T) {
+	s, _, _, h := databaseOperationFixture(t)
+	s.CheckDatabaseHost = func(context.Context, *models.DatabaseHost) {}
+	h.AddressTrusted, h.Host, h.TLSMode = true, "10.0.0.1", models.DBTLSDisabled
+	if err := s.Store.UpdateDatabaseHost(h, nil); err != nil {
+		t.Fatal(err)
+	}
+	admin := &models.User{Username: "root", IsAdmin: true}
+	if err := s.Store.CreateUser(admin); err != nil {
+		t.Fatal(err)
+	}
+	body := &readHook{Reader: strings.NewReader(`{"name":"renamed"}`), hook: func() {
+		now, err := s.Store.GetDatabaseHost(h.ID)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		now.Host, now.AddressTrusted, now.TLSMode = "db.example.com", false, models.DBTLSVerify
+		if err := s.Store.UpdateDatabaseHost(now, nil); err != nil {
+			t.Error(err)
+		}
+	}}
+	req := asUser(httptest.NewRequest(http.MethodPatch, "/", body), admin)
+	req.SetPathValue("hid", fmt.Sprint(h.ID))
+	rr := httptest.NewRecorder()
+	s.handleUpdateDatabaseHost(rr, req)
+	got, err := s.Store.GetDatabaseHost(h.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rr.Code != http.StatusOK || got.Name != "renamed" || got.Host != "db.example.com" || got.AddressTrusted || got.TLSMode != models.DBTLSVerify {
+		t.Errorf("update = %d, host %+v", rr.Code, got)
 	}
 }
