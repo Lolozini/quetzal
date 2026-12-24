@@ -25,9 +25,13 @@ func execServer(t *testing.T, run func(streams map[string]httpstream.Stream)) cl
 		if _, err := httpstream.Handshake(r, w, []string{"v4.channel.k8s.io"}); err != nil {
 			return
 		}
-		got := make(chan httpstream.Stream, 3)
-		conn := spdy.NewResponseUpgrader().UpgradeResponse(w, r, func(s httpstream.Stream, _ <-chan struct{}) error {
-			got <- s
+		type opened struct {
+			httpstream.Stream
+			replied <-chan struct{}
+		}
+		got := make(chan opened, 3)
+		conn := spdy.NewResponseUpgrader().UpgradeResponse(w, r, func(s httpstream.Stream, replied <-chan struct{}) error {
+			got <- opened{s, replied}
 			return nil
 		})
 		if conn == nil {
@@ -37,7 +41,12 @@ func execServer(t *testing.T, run func(streams map[string]httpstream.Stream)) cl
 		streams := map[string]httpstream.Stream{}
 		for range 3 { // error, stdout and stderr
 			s := <-got
-			streams[s.Headers().Get("streamType")] = s
+			streams[s.Headers().Get("streamType")] = s.Stream
+			// As a kubelet does. The client reads no stream until all of them
+			// are answered: what a command says before that fills its queue, the
+			// answer to the last stream waits behind it, and both sides hang
+			// until the deadline.
+			<-s.replied
 		}
 		run(streams)
 		for _, s := range streams {
