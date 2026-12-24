@@ -89,13 +89,28 @@ func (s *Server) auditFiles(r *http.Request, srv *models.Server, action, detail 
 	s.audit(r, srv.ID, action, detail)
 }
 
-func (s *Server) checkFileAccess(r *http.Request, srv *models.Server) error {
-	if ok, err := s.fileAccessStands(r, srv); err != nil {
-		return nothingDone{err}
-	} else if !ok {
-		return nothingDone{errFileAccessChanged}
+// checkFileAccess asks, before a command runs, whether r may still touch srv's
+// files. A database that does not answer is waited for as fileExec waits for it
+// while a command runs: an upload whose last byte comes during its restart is
+// neither lost nor put in place unchecked.
+func (s *Server) checkFileAccess(ctx context.Context, r *http.Request, srv *models.Server) error {
+	asked := time.Now()
+	for {
+		ok, err := s.fileAccessStands(r, srv)
+		switch {
+		case err == nil && !ok:
+			return nothingDone{errFileAccessChanged}
+		case err == nil:
+			return nil
+		case time.Since(asked) >= fileWatchPatience:
+			return nothingDone{errFileAccessUnchecked}
+		}
+		select {
+		case <-ctx.Done():
+			return nothingDone{err}
+		case <-time.After(fileWatchInterval):
+		}
 	}
-	return nil
 }
 
 // fileJobExec is fileExec for a command that works in the pod without exchanging
@@ -105,7 +120,7 @@ func (s *Server) checkFileAccess(r *http.Request, srv *models.Server) error {
 // among the account's operations would be free, and what it did would not be
 // recorded.
 func (s *Server) fileJobExec(r *http.Request, srv *models.Server, cs kubernetes.Interface, cfg *rest.Config, pod string, timeout time.Duration, cmd []string, stdout io.Writer) error {
-	if err := s.checkFileAccess(r, srv); err != nil {
+	if err := s.checkFileAccess(r.Context(), r, srv); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), timeout)
@@ -117,7 +132,7 @@ func (s *Server) fileJobExec(r *http.Request, srv *models.Server, cs kubernetes.
 // may touch its files. It returns errFileAccessChanged when that is over, and
 // errFileAccessUnchecked when nothing could tell for fileWatchPatience.
 func (s *Server) fileExec(ctx context.Context, r *http.Request, srv *models.Server, cs kubernetes.Interface, cfg *rest.Config, pod string, cmd []string, stdin io.Reader, stdout io.Writer) error {
-	if err := s.checkFileAccess(r, srv); err != nil {
+	if err := s.checkFileAccess(ctx, r, srv); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
