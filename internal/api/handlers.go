@@ -502,6 +502,8 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Stored as checked: a blank limit is none.
+	req.Memory, req.CPU = strings.TrimSpace(req.Memory), strings.TrimSpace(req.CPU)
 	if err := validateResources(models.Resources{Memory: req.Memory, CPU: req.CPU}); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -1111,6 +1113,8 @@ func (s *Server) updateServerStartup(r *http.Request, srv *models.Server, startu
 // updateServerResources validates and persists new CPU/memory limits, enforcing
 // the owner's quota (admins bypass).
 func (s *Server) updateServerResources(r *http.Request, srv *models.Server, rsc models.Resources) *httpErr {
+	// Stored as checked: a blank limit is none.
+	rsc.Memory, rsc.CPU = strings.TrimSpace(rsc.Memory), strings.TrimSpace(rsc.CPU)
 	if err := validateResources(rsc); err != nil {
 		return &httpErr{http.StatusBadRequest, err}
 	}

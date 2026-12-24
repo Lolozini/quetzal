@@ -1120,6 +1120,7 @@ func buildContainerPorts(ports []models.PortSpec) []corev1.ContainerPort {
 // eggs are written for that. SERVER_MEMORY stays the memory set, and so does
 // the request: what the node is asked to hold for the server does not change.
 func buildResources(r models.Resources) corev1.ResourceRequirements {
+	r = withoutBlanks(r)
 	limits := corev1.ResourceList{}
 	var req corev1.ResourceList
 	if r.Memory != "" {
@@ -1139,6 +1140,13 @@ func buildResources(r models.Resources) corev1.ResourceRequirements {
 		return corev1.ResourceRequirements{}
 	}
 	return corev1.ResourceRequirements{Limits: limits, Requests: req}
+}
+
+// withoutBlanks reads a limit stored as spaces alone, which the API once let
+// through, as the absent one it was checked as.
+func withoutBlanks(r models.Resources) models.Resources {
+	r.Memory, r.CPU = strings.TrimSpace(r.Memory), strings.TrimSpace(r.CPU)
+	return r
 }
 
 // cpuRequest is the CPU a server holds on its node: a quarter of its limit, at
@@ -1179,6 +1187,7 @@ func withHeadroom(mem resource.Quantity) resource.Quantity {
 // a dimension the server leaves unlimited stays so. It requests what the game
 // does, so a server needs no more room on a node to install than to run.
 func installResources(r models.Resources) corev1.ResourceRequirements {
+	r = withoutBlanks(r)
 	out := corev1.ResourceRequirements{}
 	floor := map[corev1.ResourceName]resource.Quantity{
 		corev1.ResourceMemory: resource.MustParse("1Gi"),

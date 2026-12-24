@@ -101,6 +101,8 @@ releases may include breaking changes).
   (`variable_too_large`, `variables_too_large`): beyond, its pod no longer fits
   in what Kubernetes stores. A server already over keeps running; its variables
   are to be shortened the next time they are edited.
+- A memory or CPU limit made of spaces is stored as no limit, and one stored so
+  earlier is read as none.
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)
