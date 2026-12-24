@@ -71,7 +71,11 @@ func (s *Server) handleAddSSHKey(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if err := s.Store.AddSSHKey(key); err != nil {
+	if err := s.Store.AddSSHKeyFrom(sessionHash(r), key); err != nil {
+		if errors.Is(err, store.ErrCredentialsChanged) {
+			writeCredentialError(w, err)
+			return
+		}
 		if errors.Is(err, store.ErrDuplicate) {
 			writeCode(w, http.StatusConflict, "ssh_key_taken", "this key is already on your account")
 			return

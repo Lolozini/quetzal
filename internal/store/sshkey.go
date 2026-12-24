@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -20,10 +21,35 @@ var ErrTooManySSHKeys = errors.New("too many SSH keys on this account")
 // AddSSHKey stores a user's SSH public key: ErrDuplicate when they already hold
 // it, ErrTooManySSHKeys when they have no room for another. The account is
 // locked, so that keys sent together are counted one after the other.
-func (s *Store) AddSSHKey(k *models.SSHKey) error {
+func (s *Store) AddSSHKey(k *models.SSHKey) error { return s.addSSHKey(k, nil) }
+
+// AddSSHKeyFrom is AddSSHKey for the holder of a session, by its stored token:
+// ErrCredentialsChanged once that session has ended. A password reset ends them
+// all and deletes the account's keys, under the same lock, so none is added
+// after it on the strength of a session from before.
+func (s *Store) AddSSHKeyFrom(session string, k *models.SSHKey) error {
+	return s.addSSHKey(k, func(tx *gorm.DB) error {
+		var live int64
+		if err := tx.Model(&models.Session{}).
+			Where("token = ? AND user_id = ? AND expires_at > ?", session, k.UserID, time.Now()).Count(&live).Error; err != nil {
+			return err
+		}
+		if live == 0 {
+			return ErrCredentialsChanged
+		}
+		return nil
+	})
+}
+
+func (s *Store) addSSHKey(k *models.SSHKey, allowed func(*gorm.DB) error) error {
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if _, err := lockUser(tx, k.UserID); err != nil {
 			return err
+		}
+		if allowed != nil {
+			if err := allowed(tx); err != nil {
+				return err
+			}
 		}
 		var held int64
 		if err := tx.Model(&models.SSHKey{}).Where("user_id = ?", k.UserID).Count(&held).Error; err != nil {
