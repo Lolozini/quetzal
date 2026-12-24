@@ -287,7 +287,7 @@ func connFrom(ip string) *fakeConn {
 func TestPendingMakesRoomFromTheBusiestSource(t *testing.T) {
 	// Players behind one proxy or NAT keep the whole pool while nobody else
 	// competes for it.
-	var p mcPending
+	var p pending
 	var proxied []*pendingConn
 	for i := 0; i < maxPending; i++ {
 		proxied = append(proxied, p.admit(connFrom("192.0.2.1")))
@@ -325,7 +325,7 @@ func TestPendingMakesRoomFromTheBusiestSource(t *testing.T) {
 
 	// When everyone shares one address, the oldest connection makes room for
 	// the newcomer.
-	var q mcPending
+	var q pending
 	var shared []*fakeConn
 	for i := 0; i <= maxPending; i++ {
 		c := connFrom("203.0.113.5")

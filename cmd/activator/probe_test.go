@@ -348,3 +348,18 @@ func TestAnOverlongPongLineIsNotKept(t *testing.T) {
 		t.Errorf("the answer is %d bytes long", len(got))
 	}
 }
+
+// Connections that say nothing and hang up like a scan wake nothing, and must
+// not keep out the player whose connection would wake the server.
+func TestDropScansCannotKeepAPlayerOut(t *testing.T) {
+	w, wakes := countingWaker()
+	ln, _ := listen(t)
+	go dropListen(ln, "7777", w, wakeGate{})
+	silent(t, "127.0.0.1", ln.Addr().String(), maxPending)
+	time.Sleep(100 * time.Millisecond) // well inside scanWindow
+	c := dialFrom(t, "127.0.0.2", ln.Addr().String())
+	_, _ = c.Write([]byte("hello"))
+	if !waitFor(func() bool { return wakes.Load() == 1 }, time.Second) {
+		t.Fatal("silent connections kept a player from waking the server")
+	}
+}
