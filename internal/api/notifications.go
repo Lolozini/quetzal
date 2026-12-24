@@ -310,6 +310,7 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 	c := &models.NotificationChannel{
 		Name: strings.TrimSpace(req.Name), Type: req.Type, Enabled: req.Enabled,
 		ServerID: req.ServerID, Events: cleanEvents(req.Events),
+		SetByID: userFrom(r.Context()).ID,
 	}
 	if err := s.Store.CreateChannel(c, req.Config); err != nil {
 		if errors.Is(err, store.ErrTooManyChannels) {
@@ -397,13 +398,15 @@ func (s *Server) handleGetChannel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.lookupChannel(w, r)
-	if !ok {
-		return
-	}
+	// The body first: the channel, and the caller's rights on it, are as they are
+	// once it is all there.
 	var patch channelPatch
 	if err := decodeJSON(r, &patch); err != nil {
 		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
+		return
+	}
+	c, ok := s.lookupChannel(w, r)
+	if !ok {
 		return
 	}
 	// Scope (serverId) and type are immutable; recreate to change them. Only the
@@ -438,6 +441,7 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 	// Merge config: keep stored secrets unless a new non-empty value is supplied;
 	// non-secret keys are taken from the request when provided.
 	var merged map[string]string
+	moved := false // the channel sends elsewhere
 	if req.Config != nil {
 		existing, err := s.Store.ChannelConfig(c)
 		if err != nil {
@@ -486,8 +490,26 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 		if panelRelayServerChannel(c.ServerID, c.Type, merged) {
 			delete(merged, "from") // set before the rule above, and unused since
 		}
+		for _, k := range models.ChannelDestinationKeys[c.Type] {
+			moved = moved || strings.TrimSpace(merged[k]) != strings.TrimSpace(existing[k])
+		}
+		if maps.Equal(merged, existing) {
+			merged = nil // nothing to write over what another request may be saving
+		}
+	}
+	// Whoever changes where the channel sends answers for it, not who saves it as
+	// it is: the address may be masked. So does whoever saves as enabled one that
+	// nobody answers for any longer, which is how it is taken over.
+	vouched, err := s.Store.ChannelStillVouchedFor(c)
+	c.SetByID = 0 // left as it is
+	if moved || (err == nil && !vouched && patch.Enabled != nil && *patch.Enabled) {
+		c.SetByID = userFrom(r.Context()).ID
 	}
 	if err := s.Store.UpdateChannel(c, merged); err != nil {
+		if errors.Is(err, store.ErrChannelChanged) {
+			writeCode(w, http.StatusConflict, "channel_changed", "the channel was changed meanwhile: look at it again before saving")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "could not update channel")
 		return
 	}

@@ -202,6 +202,11 @@ type NotificationChannel struct {
 	// its channels.
 	ServerID uint `gorm:"index" json:"serverId"`
 
+	// SetByID is the account that last chose where a server's channel sends. The
+	// channel is served as long as that account may change the server's
+	// settings; 0, on one from before this was recorded, is not checked.
+	SetByID uint `gorm:"not null;default:0" json:"-"`
+
 	// Events is the allow-list of event types this channel receives. Empty is
 	// all of them but notification.*, which a channel gets when it lists them.
 	Events EventList `json:"events"`
@@ -283,6 +288,15 @@ func (e *EventList) Scan(v any) error {
 var ChannelConfigKeys = map[ChannelType][]string{
 	ChannelDiscord: {"url"},
 	ChannelWebhook: {"url", "secret"},
+	ChannelEmail:   {"host", "port", "username", "password", "from", "replyTo", "to", "tls"},
+}
+
+// ChannelDestinationKeys lists, per type, the settings that say where a channel
+// sends. An email channel's all count: but for the password, whoever saves it
+// sees them.
+var ChannelDestinationKeys = map[ChannelType][]string{
+	ChannelDiscord: {"url"},
+	ChannelWebhook: {"url"},
 	ChannelEmail:   {"host", "port", "username", "password", "from", "replyTo", "to", "tls"},
 }
 

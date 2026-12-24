@@ -60,6 +60,13 @@ releases may include breaking changes).
 - Setting up a server's channel on the panel's mail server, an account may have
   60 addresses an hour checked against those of the server's members, its own
   aside; past that the API answers 429.
+- A server's notification channel is served as long as the account that chose
+  where it sends may change the server's settings. Once it no longer may (access
+  withdrawn, account deleted, server handed over), the channel says so in the
+  panel, and works again when someone who may saves it as enabled. Channels made
+  before the upgrade are not concerned until their settings next change. Two
+  changes to a channel's settings at once no longer mix: the second gets a 409
+  (`channel_changed`).
 
 ### Fixed
 

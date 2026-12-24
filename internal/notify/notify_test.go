@@ -33,6 +33,7 @@ type fakeStore struct {
 	smtp     map[string]string // the panel's email settings
 	members  map[uint][]string // server id -> its owner's and subusers' addresses
 	owners   map[uint]uint     // server id -> its owner's account
+	disowned map[uint]bool     // channels whose author lost the server's settings
 	lease    struct {
 		holder string
 		until  time.Time
@@ -115,6 +116,9 @@ func (f *fakeStore) GetChannel(id uint) (*models.NotificationChannel, error) {
 }
 func (f *fakeStore) ChannelConfig(c *models.NotificationChannel) (map[string]string, error) {
 	return map[string]string{"url": c.ConfigEnc, "secret": "s3cr3t"}, nil
+}
+func (f *fakeStore) ChannelStillVouchedFor(c *models.NotificationChannel) (bool, error) {
+	return !f.disowned[c.ID], nil
 }
 func (f *fakeStore) EventsAfter(after uint, limit int) ([]models.Event, error) {
 	f.mu.Lock()

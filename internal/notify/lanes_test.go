@@ -219,3 +219,34 @@ func TestAServersLaneMayNotStayBehind(t *testing.T) {
 		})
 	}
 }
+
+// A server's channel stops with the rights of whoever chose where it sends, and
+// says why, so that the owner can take it over.
+func TestAChannelNobodyVouchesForIsNotServed(t *testing.T) {
+	gone, kept := &inbox{}, &inbox{}
+	st, d := laneRig(
+		models.NotificationChannel{ID: 1, ServerID: 7, ConfigEnc: gone.serve(t)},
+		models.NotificationChannel{ID: 2, ServerID: 7, ConfigEnc: kept.serve(t)},
+	)
+	st.disowned = map[uint]bool{1: true}
+	st.add(powerOn(1, 7), powerOn(2, 7))
+	d.drain(context.Background())
+	if gone.got() != "" || kept.got() != "1 2" {
+		t.Errorf("delivered %q and %q, want nothing and both events", gone.got(), kept.got())
+	}
+	said := 0
+	for _, r := range st.results {
+		if r.channel == 1 && strings.Contains(r.errMsg, "save it again") {
+			said++
+		}
+	}
+	if said != 2 {
+		t.Errorf("said %d times on the channel, want once an event: %+v", said, st.results)
+	}
+	st.disowned = nil
+	st.add(powerOn(3, 7))
+	d.drain(context.Background())
+	if gone.got() != "3" {
+		t.Errorf("taken over, the channel got %q, want what comes next", gone.got())
+	}
+}

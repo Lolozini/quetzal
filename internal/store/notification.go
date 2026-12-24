@@ -55,8 +55,14 @@ func (s *Store) CreateChannel(c *models.NotificationChannel, config map[string]s
 	})
 }
 
+// ErrChannelChanged means a channel's settings are no longer the ones an update
+// started from.
+var ErrChannelChanged = errors.New("the channel was changed meanwhile")
+
 // UpdateChannel persists a channel's metadata and, when config is non-nil,
-// re-encrypts and replaces its settings. A nil config leaves credentials intact.
+// re-encrypts and replaces its settings. A nil config leaves credentials intact,
+// and a SetByID of 0 who set the channel up. Either is written only over the
+// settings c was read with (ErrChannelChanged otherwise).
 func (s *Store) UpdateChannel(c *models.NotificationChannel, config map[string]string) error {
 	// The update is struct-shaped, with the columns named explicitly so zero
 	// values (Enabled=false, an emptied event list) are still written. A
@@ -68,7 +74,15 @@ func (s *Store) UpdateChannel(c *models.NotificationChannel, config map[string]s
 		Type:     c.Type,
 		Enabled:  c.Enabled,
 		ServerID: c.ServerID,
+		SetByID:  c.SetByID,
 		Events:   c.Events,
+	}
+	q := s.db.Model(&models.NotificationChannel{}).Where("id = ?", c.ID)
+	if c.SetByID != 0 || config != nil {
+		q = q.Where("config_enc = ?", c.ConfigEnc)
+	}
+	if c.SetByID != 0 {
+		cols = append(cols, "set_by_id")
 	}
 	if config != nil {
 		enc, err := s.SealSecrets(config)
@@ -78,8 +92,11 @@ func (s *Store) UpdateChannel(c *models.NotificationChannel, config map[string]s
 		upd.ConfigEnc = enc
 		cols = append(cols, "config_enc")
 	}
-	return s.db.Model(&models.NotificationChannel{}).Where("id = ?", c.ID).
-		Select(cols).Updates(upd).Error
+	res := q.Select(cols).Updates(upd)
+	if res.Error == nil && res.RowsAffected == 0 && (c.SetByID != 0 || config != nil) {
+		return ErrChannelChanged
+	}
+	return res.Error
 }
 
 // GetChannel returns a channel by ID.
@@ -92,6 +109,37 @@ func (s *Store) GetChannel(id uint) (*models.NotificationChannel, error) {
 		return nil, err
 	}
 	return &c, nil
+}
+
+// ChannelStillVouchedFor reports whether the account that chose where a server's
+// channel sends may still change the server's settings: it owns the server, has
+// that permission on it, or administers the servers.
+func (s *Store) ChannelStillVouchedFor(c *models.NotificationChannel) (bool, error) {
+	if c.ServerID == 0 || c.SetByID == 0 {
+		return true, nil
+	}
+	owner, err := s.ServerOwner(c.ServerID)
+	if err != nil {
+		return false, err
+	}
+	if owner == c.SetByID {
+		return true, nil
+	}
+	u, err := s.GetUser(c.SetByID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if u.HasAdminPerm(models.AdminPermServers) {
+		return true, nil
+	}
+	a, err := s.GetServerAccess(c.ServerID, u.ID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && a.Has(models.PermSettings), err
 }
 
 // ChannelConfig returns the decrypted settings map for a channel.

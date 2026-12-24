@@ -2801,6 +2801,7 @@ components:
         - backup_target_refused
         - backups_not_configured
         - body_unreadable
+        - channel_changed
         - channel_limit_reached
         - channel_not_found
         - channel_recipient_not_member

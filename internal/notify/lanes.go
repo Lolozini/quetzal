@@ -234,20 +234,28 @@ func (d *Dispatcher) serve(ctx context.Context, term uint64, c *models.Notificat
 		return false
 	}
 	var cfg map[string]string
+	refused := "could not read the channel's settings"
 	fresh, err := d.Store.GetChannel(c.ID)
 	if err == nil {
 		if !fresh.Enabled {
 			return true
 		}
-		cfg, err = d.Store.ChannelConfig(fresh)
+		var vouched bool
+		if vouched, err = d.Store.ChannelStillVouchedFor(fresh); err == nil && !vouched {
+			refused = "not sent: the account that set this channel up may no longer change this server's settings; check where it sends, and save it again to keep it"
+			err = errors.New("set up by an account that lost the server's settings")
+		}
+		if err == nil {
+			cfg, err = d.Store.ChannelConfig(fresh)
+		}
 	}
 	if err != nil {
-		// Deleted since the pass began, or not readable; recording says nothing
-		// in the first case.
+		// Deleted since the pass began, not readable, or not to be served;
+		// recording says nothing in the first case.
 		d.Logger.Printf("notify: channel %d config: %v", c.ID, err)
 		for _, e := range events {
 			if e.ID > c.LastEventID && c.Matches(e.Type, e.ServerID) {
-				d.record(c.ID, e.ID, "could not read the channel's settings")
+				d.record(c.ID, e.ID, refused)
 			}
 		}
 		return true

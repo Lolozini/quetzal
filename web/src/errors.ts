@@ -36,6 +36,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   backup_target_refused: (t, p) => withDetail(t, t("the backup target was refused"), p),
   backups_not_configured: (t) => t("backups are not configured"),
   body_unreadable: (t) => t("could not read body"),
+  channel_changed: (t) => t("The channel was changed meanwhile. Look at it again before saving."),
   channel_limit_reached: (t, p) => t("There are already {max} notification channels here, the most there can be. Delete one first.", p),
   channel_not_found: (t) => t("channel not found"),
   channel_recipient_not_member: (t, p) => t("Through the panel's mail server, a server's channel writes only to its owner and subusers, and {address} is not one. Give the channel an SMTP server of its own to write to it.", p),

@@ -58,6 +58,9 @@ type Store interface {
 	// GetChannel reads one channel again as its lane comes to it: it may have
 	// been changed, disabled or deleted since the pass began.
 	GetChannel(id uint) (*models.NotificationChannel, error)
+	// ChannelStillVouchedFor reports whether whoever chose where a server's
+	// channel sends may still change that server's settings.
+	ChannelStillVouchedFor(*models.NotificationChannel) (bool, error)
 	ChannelConfig(*models.NotificationChannel) (map[string]string, error)
 	EventsAfter(after uint, limit int) ([]models.Event, error)
 	LatestEventID() (uint, error)
