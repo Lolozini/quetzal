@@ -110,6 +110,13 @@ maxVolumeSize: ""
 # running servers.
 scratchLimit: ""
 
+# Whether the controller finds out, each time it starts, if each cluster applies
+# NetworkPolicies: two pods of the Quetzal image, one of them denied everything,
+# try to reach the API server for about a minute, in the namespace
+# quetzal-srv--network-check, removed afterwards. A cluster that lets it through is shown in the panel, under
+# Clusters, and in the controller's log.
+networkPolicyCheck: true
+
 ingress:
   enabled: false
   className: ""

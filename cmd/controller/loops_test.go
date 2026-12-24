@@ -2,16 +2,30 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
 	"github.com/lolozini/quetzal/internal/cluster"
+	"github.com/lolozini/quetzal/internal/clusterloop"
+	"github.com/lolozini/quetzal/internal/metrics"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/reconciler"
 	"github.com/lolozini/quetzal/internal/store"
 	"github.com/lolozini/quetzal/internal/testdb"
 )
@@ -100,4 +114,114 @@ func TestAMuteClusterDoesNotStopTheOthers(t *testing.T) {
 		}
 	}
 	t.Errorf("the cluster that answers: reachable=%v, %d calls; the mute one held it back", c.Reachable, reconciled.Load())
+}
+
+// What the check finds is what the panel shows of the cluster; one that could
+// not tell leaves a warning up, and takes an assurance away.
+func TestThePolicyCheckIsRecorded(t *testing.T) {
+	st, err := store.Open(store.Config{Driver: store.Driver(testdb.Driver()), DSN: testdb.DSN(t, "check.db"), Silent: true, SecretKey: []byte("0123456789abcdef0123456789abcdef")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	c, err := st.EnsureLocalCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &deps{st: st, activator: activatorConfig{image: "quetzal:test"}}
+	said := ""
+	clients := cluster.Clients{Client: fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).WithInterceptorFuncs(interceptor.Funcs{
+		Create: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if _, ok := obj.(*batchv1.Job); !ok {
+				return cl.Create(ctx, obj, opts...)
+			}
+			message := said
+			if strings.HasSuffix(obj.GetName(), "-control") {
+				message = reconciler.PolicyCheckOpen
+			}
+			return cl.Create(ctx, &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: obj.GetName(), Namespace: obj.GetNamespace(), Labels: obj.(*batchv1.Job).Spec.Template.Labels},
+				Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
+					State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Message: message}},
+				}}},
+			})
+		},
+	}).Build()}
+	for _, step := range []struct {
+		said string
+		want models.PolicyEnforcement
+	}{
+		{reconciler.PolicyCheckOpen, models.PoliciesIgnored},
+		{"", models.PoliciesIgnored},
+		{reconciler.PolicyCheckBlocked, models.PoliciesEnforced},
+		{"", ""},
+	} {
+		said = step.said
+		now, err := st.GetCluster(c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.checkPolicies(context.Background(), *now, clients)
+		// The fake keeps the objects of a namespace that is deleted.
+		if err := clients.Client.DeleteAllOf(context.Background(), &corev1.Pod{}, client.InNamespace(reconciler.PolicyCheckNamespace)); err != nil {
+			t.Fatal(err)
+		}
+		if err := clients.Client.DeleteAllOf(context.Background(), &networkingv1.NetworkPolicy{}, client.InNamespace(reconciler.PolicyCheckNamespace)); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := st.GetCluster(c.ID); got.NetworkPolicies != step.want {
+			t.Errorf("after %q: %q, want %q", step.said, got.NetworkPolicies, step.want)
+		}
+	}
+}
+
+// The check runs once for as long as this replica leads, again on the cluster new
+// credentials lead to, and only when asked to.
+func TestThePolicyCheckRunsOnce(t *testing.T) {
+	for _, asked := range []bool{true, false} {
+		st, err := store.Open(store.Config{Driver: store.Driver(testdb.Driver()), DSN: testdb.DSN(t, "once.db"), Silent: true, SecretKey: []byte("0123456789abcdef0123456789abcdef")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Migrate(); err != nil {
+			t.Fatal(err)
+		}
+		c, err := st.EnsureLocalCluster()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var looks atomic.Int32
+		clients := cluster.Clients{Client: fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if key.Name == reconciler.PolicyCheckNamespace {
+					looks.Add(1)
+					return errors.New("no")
+				}
+				return cl.Get(ctx, key, obj, opts...)
+			},
+		}).Build()}
+		d := &deps{st: st, reg: cluster.New(st, clients), activator: activatorConfig{image: "quetzal:test"}, policyCheck: asked}
+		ctx, cancel := context.WithCancel(context.Background())
+		pass := d.clusterPass(ctx, *c, metrics.NewLoop().NewLine(c.Slug), func() {})
+		for range 5 {
+			pass(ctx, &clusterloop.Turn{Kicked: true})
+		}
+		time.Sleep(200 * time.Millisecond) // it runs beside the loop
+		if got, want := looks.Load(), map[bool]int32{true: 1}[asked]; got != want {
+			t.Errorf("asked %v: %d checks in five passes, want %d", asked, got, want)
+		}
+		if err := st.UpdateCluster(c.ID, c.Name, "another", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		for range 5 {
+			pass(ctx, &clusterloop.Turn{Kicked: true})
+		}
+		time.Sleep(200 * time.Millisecond)
+		cancel()
+		if got, want := looks.Load(), map[bool]int32{true: 2}[asked]; got != want {
+			t.Errorf("asked %v: %d checks once the credentials changed, want %d", asked, got, want)
+		}
+	}
 }

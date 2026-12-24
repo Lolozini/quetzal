@@ -147,6 +147,7 @@ func main() {
 	d := &deps{
 		st: st, reg: reg, resync: resync, activator: actCfg,
 		egressAllow: egressAllow, dnsServers: dnsServers, clusterDomain: clusterDomain, namespacedRole: namespacedRole,
+		policyCheck: env("QUETZAL_NETWORK_POLICY_CHECK", "true") != "false",
 	}
 
 	go serveOps(metricsAddr, st)

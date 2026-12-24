@@ -1,4 +1,4 @@
-schema 1
+schema 2
 admin_roles.created_at datetime
 admin_roles.description text
 admin_roles.id integer
@@ -63,6 +63,7 @@ clusters.in_cluster numeric
 clusters.kubeconfig_enc text
 clusters.last_checked_at datetime
 clusters.name text
+clusters.network_policies text
 clusters.node_count integer
 clusters.reachable numeric
 clusters.slug text

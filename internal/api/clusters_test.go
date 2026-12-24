@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
+
+	"github.com/lolozini/quetzal/internal/models"
 )
 
 // a syntactically valid kubeconfig pointing at a closed port: it parses (so the
@@ -82,7 +85,7 @@ func TestClusterDefaultStorageClass(t *testing.T) {
 }
 
 func TestClusters(t *testing.T) {
-	srv, admin := newTestServer(t)
+	srv, admin, st := newTestServerStore(t)
 	post(t, admin, srv.URL+"/api/setup", map[string]string{"username": "admin", "password": "supersecret"})
 	createUser(t, admin, srv.URL, map[string]any{"username": "alice", "password": "alicepw12"})
 	alice := loginAs(t, srv.URL, "alice", "alicepw12")
@@ -114,7 +117,20 @@ func TestClusters(t *testing.T) {
 		t.Errorf("duplicate cluster = %d, want 409", r.StatusCode)
 	}
 	// Any authenticated user can list clusters (to pick a deploy target), but a
-	// non-admin must not see probe details (which can leak internal addresses).
+	// non-admin must not see probe details (which can leak internal addresses),
+	// nor that nothing fences the servers of one.
+	stored, err := st.GetCluster(edge.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetClusterPolicies(stored, models.PoliciesIgnored); err != nil {
+		t.Fatal(err)
+	}
+	var mine []models.Cluster
+	getJSON(t, admin, srv.URL+"/api/clusters", &mine)
+	if i := slices.IndexFunc(mine, func(c models.Cluster) bool { return c.ID == edge.ID }); i < 0 || mine[i].NetworkPolicies != models.PoliciesIgnored {
+		t.Errorf("the admin sees %+v", mine)
+	}
 	var list []map[string]any
 	getJSON(t, alice, srv.URL+"/api/clusters", &list)
 	if len(list) == 0 {
@@ -127,6 +143,9 @@ func TestClusters(t *testing.T) {
 			}
 			if _, ok := c["version"]; ok {
 				t.Errorf("non-admin should not see cluster version")
+			}
+			if _, ok := c["networkPolicies"]; ok {
+				t.Errorf("non-admin should not see that the cluster ignores policies")
 			}
 		}
 	}

@@ -17,7 +17,7 @@ const (
 	// SchemaVersion numbers the schema this code writes. Raise it by one, once
 	// per release, when a model's columns change or Migrate rewrites data
 	// (TestTheSchemaIsNumbered notices the columns).
-	SchemaVersion = 1
+	SchemaVersion = 2
 
 	// schemaOldestReader is the oldest SchemaVersion whose code still works on
 	// this schema, so that a rollback to it starts. A column or a table that

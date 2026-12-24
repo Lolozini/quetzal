@@ -34,6 +34,7 @@ func (s *Server) handleListClusters(w http.ResponseWriter, r *http.Request) {
 			cs[i].NodeCount = 0
 			cs[i].StatusMessage = ""
 			cs[i].LastCheckedAt = nil
+			cs[i].NetworkPolicies = ""
 		}
 	}
 	writeJSON(w, http.StatusOK, cs)

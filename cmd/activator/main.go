@@ -36,6 +36,8 @@ func main() {
 	switch os.Getenv("QUETZAL_MODE") {
 	case "proxy":
 		runProxy()
+	case policyCheckMode:
+		runPolicyCheck()
 	default:
 		runDrop()
 	}

@@ -608,6 +608,46 @@ func TestClusterKubeconfigEncrypted(t *testing.T) {
 	}
 }
 
+// What was found of a cluster says nothing of the one new credentials lead to.
+func TestClusterPoliciesGoWithTheCredentials(t *testing.T) {
+	s := newTestStore(t)
+	c := &models.Cluster{Slug: "edge", Name: "edge"}
+	if err := s.CreateCluster(c, "one"); err != nil {
+		t.Fatal(err)
+	}
+	get := func() *models.Cluster {
+		t.Helper()
+		got, err := s.GetCluster(c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	before := get()
+	if err := s.SetClusterPolicies(before, models.PoliciesEnforced); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateCluster(c.ID, "renamed", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := get().NetworkPolicies; got != models.PoliciesEnforced {
+		t.Errorf("after a rename: %q", got)
+	}
+	if err := s.UpdateCluster(c.ID, "edge", "two", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := get().NetworkPolicies; got != "" {
+		t.Errorf("after another kubeconfig: %q", got)
+	}
+	// A check that was under way with the old ones.
+	if err := s.SetClusterPolicies(before, models.PoliciesEnforced); err != nil {
+		t.Fatal(err)
+	}
+	if got := get().NetworkPolicies; got != "" {
+		t.Errorf("the old credentials' result was recorded: %q", got)
+	}
+}
+
 func TestNodePortSharedByNumberAndRenameable(t *testing.T) {
 	s := newTestStore(t)
 	// A port number exposed on TCP and UDP resolves to one pool entry, so both

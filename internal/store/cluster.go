@@ -92,6 +92,7 @@ func (s *Store) UpdateCluster(id uint, name, kubeconfig string, defaultStorageCl
 			return err
 		}
 		fields["kubeconfig_enc"] = enc
+		fields["network_policies"] = "" // it may be another cluster
 	}
 	if defaultStorageClass != nil {
 		fields["default_storage_class"] = strings.TrimSpace(*defaultStorageClass)
@@ -110,6 +111,15 @@ func (s *Store) SetClusterStatus(id uint, reachable bool, version string, nodes 
 			"reachable": reachable, "version": version, "node_count": nodes,
 			"status_message": msg, "last_checked_at": now,
 		}).Error
+}
+
+// SetClusterPolicies records whether a cluster applies NetworkPolicies, as found
+// with the credentials c holds: nothing is written when they were replaced
+// since, for they may lead to another cluster.
+func (s *Store) SetClusterPolicies(c *models.Cluster, p models.PolicyEnforcement) error {
+	return s.db.Model(&models.Cluster{}).
+		Where("id = ? AND COALESCE(kubeconfig_enc, '') = ?", c.ID, c.KubeconfigEnc).
+		Update("network_policies", p).Error
 }
 
 // ClusterKubeconfig returns the decrypted kubeconfig for a cluster ("" for an

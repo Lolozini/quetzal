@@ -7,6 +7,18 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- The controller finds out, each time it starts, whether each cluster applies
+  NetworkPolicies, which is all that separates the servers from each other and
+  from the cluster: a network plugin that ignores them accepts them all the
+  same. One that does is shown under *Admin → Clusters* (`networkPolicies` in the
+  API) and in the controller's log; nothing is stopped. The check is two pods of
+  the Quetzal image, one denied everything and one not, that live for about a
+  minute in a namespace of their own;
+  `networkPolicyCheck: false` in the chart turns it off. The prerequisite is now
+  written in [INSTALL.md](docs/INSTALL.md#prerequisites).
+
 ## [0.22.0] - 2026-12-24
 
 This release bounds what an account, a server or a request may take, and leaves to
