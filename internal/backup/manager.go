@@ -872,9 +872,9 @@ func podLogs(ctx context.Context, cs kubernetes.Interface, ns, jobName string) s
 		return order[j].CreationTimestamp.Before(&order[i].CreationTimestamp)
 	})
 	for _, p := range order {
-		data, err := cs.CoreV1().Pods(ns).GetLogs(p.Name, &corev1.PodLogOptions{}).DoRaw(ctx)
-		if err == nil && strings.TrimSpace(string(data)) != "" {
-			return string(data)
+		data, err := containerLog(ctx, cs, ns, p.Name, "")
+		if err == nil && strings.TrimSpace(data) != "" {
+			return data
 		}
 	}
 	// No attempt produced output. The reason a container never started is held
@@ -902,12 +902,16 @@ func failedStep(ctx context.Context, cs kubernetes.Interface, ns, jobName string
 		})
 		for _, p := range order {
 			name := failedContainer(p)
+			// Its log stops where the limit stopped it, and does not say so.
+			if reason := overLimit(p); reason != "" {
+				return name, "Fatal: " + reason
+			}
 			if name == "" {
 				continue
 			}
-			data, err := cs.CoreV1().Pods(ns).GetLogs(p.Name, &corev1.PodLogOptions{Container: name}).DoRaw(ctx)
-			if err == nil && strings.TrimSpace(string(data)) != "" {
-				return name, string(data)
+			data, err := containerLog(ctx, cs, ns, p.Name, name)
+			if err == nil && strings.TrimSpace(data) != "" {
+				return name, data
 			}
 			if reason := containerFailure(p); reason != "" {
 				return name, reason
@@ -945,13 +949,6 @@ func containerFailure(pod *corev1.Pod) string {
 		}
 	}
 	return strings.TrimSpace(pod.Status.Reason + " " + pod.Status.Message)
-}
-
-// plainText is a message as PostgreSQL stores one. A message quotes what a Job
-// printed, a database client's words on the bytes of a file included, and one
-// the database refused would leave its operation running for good.
-func plainText(msg string) string {
-	return strings.ReplaceAll(strings.ToValidUTF8(msg, "\uFFFD"), "\x00", "")
 }
 
 func (m *Manager) finish(b *models.Backup, phase models.BackupPhase, size int64, msg string) error {

@@ -445,10 +445,12 @@ func podSpec(p Params, script string) corev1.PodSpec {
 				LocalObjectReference: corev1.LocalObjectReference{Name: SecretName(p)},
 			},
 		}},
+		Env:          resticEnv(),
 		VolumeMounts: mounts,
+		Resources:    jobResources(resticMemory, resticCPUs),
 	}
 	if p.Excludes != "" {
-		restic.Env = []corev1.EnvVar{literalEnv(excludesEnv, p.Excludes)}
+		restic.Env = append(restic.Env, literalEnv(excludesEnv, p.Excludes))
 	}
 
 	switch {
@@ -471,9 +473,10 @@ func podSpec(p Params, script string) corev1.PodSpec {
 		restic.VolumeMounts = append(restic.VolumeMounts, corev1.VolumeMount{Name: dumpsVolume, MountPath: restorePath})
 		spec.InitContainers = append([]corev1.Container{restic}, loadContainers(p)...)
 		spec.Containers = []corev1.Container{{
-			Name:    "done",
-			Image:   p.Image,
-			Command: []string{"/bin/sh", "-c", "echo restored"},
+			Name:      "done",
+			Image:     p.Image,
+			Command:   []string{"/bin/sh", "-c", "echo restored"},
+			Resources: jobResources(databaseMemory, databaseCPUs),
 		}}
 	}
 	return spec

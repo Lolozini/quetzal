@@ -365,6 +365,12 @@ the message names it: a backup that skipped it would read as one that has it.
 Importing an SQL file into a database runs the same way, without needing a
 backup target.
 
+**What a backup may use of its node.** The Jobs that back up, restore and import
+share their node with games, so each has a limit: 4 GiB of memory and 4 CPUs for
+`restic`, 2 GiB and 2 CPUs for each step on a database, and 50 GiB of the node's
+disk for the dumps of a server's databases together. An operation that needs
+more fails, and its message says which limit it met.
+
 **A server can leave files out of its backups.** A `.quetzalignore` at the root
 of its files lists them, one pattern per line, as a `.gitignore` does: `#` for
 a comment, `/` in front to anchor a path at the root (`/Engine/`), none to

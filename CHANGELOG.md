@@ -98,6 +98,14 @@ releases may include breaking changes).
 
 ### Security
 
+- The Jobs that back up, restore and import have memory, CPU and disk
+  [limits](docs/INSTALL.md#backup-target-s3): 4 GiB for `restic`, 2 GiB for a
+  step on a database, 50 GiB for the dumps of a server's databases. An operation
+  that meets one fails and names it. Read
+  [Backups after 0.21.5](docs/UPGRADE.md#backups-after-0215) if you have very
+  large databases or volumes.
+- The controller reads the end of a Job's log, at most 1 MiB, and what the
+  queries of an imported SQL file answer is not logged.
 - At most 20 backups of a server may wait to run; one more is refused with
   `backups_pending_limit_reached`. The controller looks at the first of each
   server's queue, not at all of it, on every pass.

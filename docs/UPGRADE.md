@@ -101,6 +101,15 @@ what its holders set: the clusters (the audit log's `cluster.create` and
 `cluster.update` say who), the backup target (a server's Backups tab), and the
 `image` and addresses of each database host (`GET /api/database-hosts`).
 
+## Backups after 0.21.5
+
+- The Jobs that back up, restore and import have
+  [limits](INSTALL.md#backup-target-s3): 4 GiB of memory for `restic`, 2 GiB for
+  a step on a database, 50 GiB for the dumps of a server's databases together.
+  They had none. A server past one of them is no longer backed up, and the
+  backup's message says why: look at the first backups after the upgrade if you
+  have databases of tens of gigabytes or volumes of many millions of files.
+
 ## Upgrade with Helm
 
 ```sh

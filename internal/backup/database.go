@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/lolozini/quetzal/internal/models"
 )
@@ -130,14 +131,14 @@ f="` + restorePath + dumpsPath + `/$DB_NAME.sql"
 [ -f "$f" ] || fatal "the backup holds no dump of database $DB_NAME"
 connect
 wipe
-mariadb --binary-mode --local-infile=0 "${conn[@]}" "$DB_NAME" <"$f" 2>"$err" ||
+mariadb --binary-mode --local-infile=0 "${conn[@]}" "$DB_NAME" <"$f" 2>"$err" >/dev/null ||
   fatal "database $DB_NAME could not be loaded, and holds part of the backup: $(lasterr)"
 `
 
 // importScript loads an SQL file of the server's into one of its databases.
 // The file is resolved inside the volume first, and refused if it leads out of
 // it: the path is the user's, and a symlink in the volume is the game's.
-// A .gz file is read through gzip.
+// A .gz file is read through gzip. What the file's queries answer is not kept.
 //
 // A dump made elsewhere is made to fit: one taken with --databases switches to
 // its own database (CREATE DATABASE, USE), and one taken as root names root as
@@ -162,7 +163,7 @@ sql | sed -E \
   -e 's/^CREATE DATABASE .*$//' \
   -e 's/^USE §([^§]|§§)*§;[[:space:]]*$//' \
   -e 's/DEFINER=§([^§]|§§)*§@§([^§]|§§)*§//g' |
-  mariadb --binary-mode --local-infile=0 "${conn[@]}" "$DB_NAME" 2>"$err" ||
+  mariadb --binary-mode --local-infile=0 "${conn[@]}" "$DB_NAME" 2>"$err" >/dev/null ||
   fatal "the import stopped, and database $DB_NAME holds part of the file: $(lasterr)"
 `, "§", "`")
 
@@ -173,6 +174,7 @@ func bashContainer(name, image, script string, env []corev1.EnvVar, mounts []cor
 		Command:      []string{"/bin/bash", "-c", script},
 		Env:          env,
 		VolumeMounts: mounts,
+		Resources:    jobResources(databaseMemory, databaseCPUs),
 	}
 }
 
@@ -198,7 +200,8 @@ func loadContainers(p Params) []corev1.Container {
 }
 
 func dumpsVolumeSource() corev1.Volume {
-	return corev1.Volume{Name: dumpsVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}
+	size := resource.MustParse(dumpsSize)
+	return corev1.Volume{Name: dumpsVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &size}}}
 }
 
 // importContainer loads an SQL file into a database. It reads the server's
