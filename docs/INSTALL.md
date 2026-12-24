@@ -21,7 +21,14 @@ Ingress.
   applies them: with Flannel alone, for one, they do nothing and nothing fails.
   The controller finds out each time it starts and warns, in the panel under
   *Admin → Clusters* and in its log; it does not stop the servers. The chart's
-  `networkPolicyCheck: false` turns that off.
+  `networkPolicyCheck: false` turns that off. The check looks at one node, and
+  at a pod's way out to the API server: it says nothing of a plugin that
+  applies policies on some nodes only, or one way only. When it cannot tell --
+  a cluster where no new pod reaches the API server, for one -- it says so in
+  the controller's log once and tries again at the next start. A controller
+  stopped in the middle leaves the namespace `quetzal-srv--network-check`, two
+  finished pods in it, which the next check removes; with the check turned off
+  since, delete it yourself.
 - [Helm](https://helm.sh/) v3.
 - A storage class for persistent volumes. Single-node setups can use a
   local provisioner such as [local-path](https://github.com/rancher/local-path-provisioner).
