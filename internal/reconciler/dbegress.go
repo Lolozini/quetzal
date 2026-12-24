@@ -5,9 +5,13 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/lolozini/quetzal/internal/models"
 )
@@ -27,7 +31,7 @@ import (
 // says: link-local, which holds the cloud metadata endpoint, and loopback.
 // fd00:ec2::254 is the instance metadata endpoint over IPv6 on EC2, inside the
 // unique-local range a private network otherwise uses.
-var neverReached = mustCIDRs("169.254.0.0/16", "127.0.0.0/8", "fe80::/10", "::1/128", "fd00:ec2::254/128")
+var neverReached = mustCIDRs("169.254.0.0/16", "127.0.0.0/8", "fe80::/10", "::1/128", "fd00:ec2::254/128", azureHost)
 
 // neverReachedNamespace reports namespaces whose Services no database host
 // leads to, whoever set its address: the cluster's own, the control plane's,
@@ -68,9 +72,61 @@ func inAny(ip net.IP, nets []*net.IPNet) bool {
 	return false
 }
 
+// outsideInternetRule reports whether an IPv4 address is one the internet rule
+// leaves out: a private one, or a node's own.
+func (r *Reconciler) outsideInternetRule(ip net.IP) bool {
+	r.nodesMu.Lock()
+	defer r.nodesMu.Unlock()
+	return inAny(ip, needsPeer) || inAny(ip, r.nodes)
+}
+
+// readNodes reads the public IPv4 addresses of the cluster's nodes, once a pass.
+// A machine rented with a public address has it for its node's: the kubelet, the
+// API server and whatever else listens there would be part of the internet.
+func (r *Reconciler) readNodes(ctx context.Context) error {
+	r.nodesMu.Lock()
+	defer r.nodesMu.Unlock()
+	if r.nodesRead {
+		return nil
+	}
+	var list corev1.NodeList
+	if err := r.Client.List(ctx, &list); err != nil {
+		if !apierrors.IsForbidden(err) {
+			return fmt.Errorf("list nodes: %w", err)
+		}
+		r.warnOnce("nodes-forbidden", "cannot list the cluster's nodes (%v): if they have public addresses, game servers can reach them", err)
+	}
+	seen := map[string]bool{}
+	var found []string
+	for i := range list.Items {
+		for _, a := range list.Items[i].Status.Addresses {
+			ip := net.ParseIP(a.Address).To4()
+			if ip == nil || inAny(ip, needsPeer) || seen[ip.String()] {
+				continue
+			}
+			seen[ip.String()] = true
+			found = append(found, ip.String()+"/32")
+		}
+	}
+	sort.Strings(found) // the same policy whatever the order they are listed in
+	r.nodes, r.nodesRead = mustCIDRs(found...), true
+	return nil
+}
+
+// nodePeers takes the nodes readNodes found out of the internet rule.
+func (r *Reconciler) nodePeers() []EgressPeer {
+	r.nodesMu.Lock()
+	defer r.nodesMu.Unlock()
+	var peers []EgressPeer
+	for _, n := range r.nodes {
+		peers = append(peers, EgressPeer{CIDR: n.String(), Deny: true})
+	}
+	return peers
+}
+
 // dbHostPeer is the way to one address of a database host, if it needs one.
-func dbHostPeer(ip net.IP, port int32) (EgressPeer, bool) {
-	if inAny(ip, neverReached) || (ip.To4() != nil && !inAny(ip, needsPeer)) {
+func (r *Reconciler) dbHostPeer(ip net.IP, port int32) (EgressPeer, bool) {
+	if inAny(ip, neverReached) || (ip.To4() != nil && !r.outsideInternetRule(ip)) {
 		return EgressPeer{}, false
 	}
 	bits := 128
@@ -118,20 +174,20 @@ func (r *Reconciler) dbHostPeers(h *models.DatabaseHost) []EgressPeer {
 	}
 	if !h.AddressTrusted {
 		// A public address needs no rule; a private one is not opened.
-		if ip := net.ParseIP(host); ip == nil || inAny(ip, needsPeer) {
+		if ip := net.ParseIP(host); ip == nil || r.outsideInternetRule(ip) {
 			r.warnUntrusted(h)
 		}
 		return nil
 	}
 	if ip := net.ParseIP(host); ip != nil {
-		if peer, ok := dbHostPeer(ip, p); ok {
+		if peer, ok := r.dbHostPeer(ip, p); ok {
 			return []EgressPeer{peer}
 		}
 		return nil
 	}
 	var peers []EgressPeer
 	for _, ip := range r.lookup(host) {
-		if peer, ok := dbHostPeer(ip, p); ok {
+		if peer, ok := r.dbHostPeer(ip, p); ok {
 			peers = append(peers, peer)
 		}
 	}

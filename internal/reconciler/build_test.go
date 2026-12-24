@@ -371,6 +371,8 @@ func TestBuildNetworkPolicyBlocksMetadata(t *testing.T) {
 		"172.20.4.4",      // pod CIDR on other distributions
 		"100.64.1.1",      // CGNAT range some distributions use
 		"127.0.0.1",
+		"198.18.3.4", "240.0.0.9", "192.0.0.8", // pod CIDRs that are not RFC 1918
+		"168.63.129.16", // Azure's host agent
 	} {
 		if !blocked(addr) {
 			t.Errorf("egress reaches %s; except = %v", addr, internet.Except)

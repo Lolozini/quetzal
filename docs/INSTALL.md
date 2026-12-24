@@ -488,7 +488,9 @@ stay as they were for whoever looks into why it was suspended.
 token, and the game itself runs with every capability dropped and no privilege
 escalation (an egg's install step is the one exception, covered further down), and their
 NetworkPolicy allows DNS and the public internet only — not the cluster network,
-not the node, not your LAN. DNS means the cluster's resolver: its CoreDNS or
+not the node, public address included, not your LAN. (An IPv4 address of your
+cluster that is neither private nor a node's, such as a public pod range or a
+managed API server's, is part of the internet to them.) DNS means the cluster's resolver: its CoreDNS or
 kube-dns pods, a cache on the node at a link-local address (NodeLocal
 DNSCache and the like), and the resolver address the controller was given.
 If your pods are pointed at a resolver elsewhere, on the LAN say, add its

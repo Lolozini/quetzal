@@ -91,7 +91,11 @@ func (r *Reconciler) ensureAuxPolicies(ctx context.Context, s *models.Server, t 
 	if err := r.apply(ctx, BuildActivatorNetworkPolicy(s, t, r.proxyActive(s, t), out)); err != nil {
 		return err
 	}
-	return r.apply(ctx, BuildJobsNetworkPolicy(s, append(r.peersFor(s, false), r.backupTargetPeers()...)))
+	if err := r.readNodes(ctx); err != nil {
+		return err
+	}
+	peers := append(r.peersFor(s, false), r.backupTargetPeers()...)
+	return r.apply(ctx, BuildJobsNetworkPolicy(s, append(peers, r.nodePeers()...)))
 }
 
 // callbackPeers are the ways to the panel at rawURL: when the URL names its
@@ -213,7 +217,7 @@ func (r *Reconciler) backupTargetPeers() []EgressPeer {
 	}
 	var peers []EgressPeer
 	for _, ip := range r.addresses(host) {
-		if peer, ok := dbHostPeer(ip, port); ok {
+		if peer, ok := r.dbHostPeer(ip, port); ok {
 			peers = append(peers, peer)
 		}
 	}

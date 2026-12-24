@@ -30,6 +30,9 @@ var specialV4 = func() []*net.IPNet {
 		"192.0.0.0/24",  // IETF protocol assignments
 		"198.18.0.0/15", // benchmarking
 		"240.0.0.0/4",   // reserved, and the limited broadcast address
+		// A public number, answered by the host of the virtual machine it is
+		// asked from: Azure's platform agent.
+		"168.63.129.16/32",
 	} {
 		_, n, _ := net.ParseCIDR(c)
 		out = append(out, n)

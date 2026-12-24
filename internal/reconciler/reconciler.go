@@ -88,6 +88,12 @@ type Reconciler struct {
 	servicePeersMu sync.Mutex
 	servicePeers   map[string]EgressPeer
 
+	// nodes are the public addresses of the cluster's nodes, read once a pass
+	// (readNodes).
+	nodesMu   sync.Mutex
+	nodesRead bool
+	nodes     []*net.IPNet
+
 	// LogTail, if set, returns the last lines of a container's log, its previous
 	// run's when previous is true. A crash's message quotes the error it ends
 	// with, and an install's output is kept (keepInstallLog). At most
@@ -1081,7 +1087,10 @@ func (r *Reconciler) ensureInternalService(ctx context.Context, s *models.Server
 }
 
 func (r *Reconciler) ensureNetworkPolicy(ctx context.Context, s *models.Server, t *models.Template) error {
-	return r.apply(ctx, BuildNetworkPolicy(s, t, r.egressPeersFor(s)))
+	if err := r.readNodes(ctx); err != nil {
+		return err
+	}
+	return r.apply(ctx, BuildNetworkPolicy(s, t, append(r.egressPeersFor(s), r.nodePeers()...)))
 }
 
 // egressPeersFor lists what this server may reach inside the private address

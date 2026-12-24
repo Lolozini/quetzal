@@ -726,6 +726,9 @@ type EgressPeer struct {
 	// Pods narrows a Namespace peer to the pods with these labels: those behind
 	// a Service, rather than everything in its namespace.
 	Pods map[string]string
+	// Deny takes CIDR out of the internet rule instead: an address of the
+	// cluster's that is a public one.
+	Deny bool
 	// PortName narrows the peer to a named container port, as a Service's
 	// targetPort may name one. Port, when both are set.
 	PortName string
@@ -781,7 +784,15 @@ var privateRanges = []string{
 	"100.64.0.0/10", // CGNAT, used as a pod CIDR by some distributions
 	"169.254.0.0/16",
 	"127.0.0.0/8",
+	"192.0.0.0/24", // these three are nobody's on the internet, and a pod CIDR on some clusters
+	"198.18.0.0/15",
+	"240.0.0.0/4",
+	azureHost,
 }
+
+// azureHost is Azure's platform agent: a public number that every virtual
+// machine there reaches its own host at, provisioning data included.
+const azureHost = "168.63.129.16/32"
 
 // BuildNetworkPolicy returns a secure-by-default policy: ingress only to the
 // declared game ports; egress to DNS and the public internet only — no cluster
@@ -844,13 +855,19 @@ func BuildNetworkPolicy(s *models.Server, t *models.Template, extra []EgressPeer
 // egressRules builds the egress side: DNS, the public internet, and whatever
 // else this server was explicitly given.
 func egressRules(dnsUDP, dnsTCP corev1.Protocol, dnsPort intstr.IntOrString, extra []EgressPeer) []networkingv1.NetworkPolicyEgressRule {
+	except := append([]string(nil), privateRanges...)
+	for _, p := range extra {
+		if p.Deny {
+			except = append(except, p.CIDR)
+		}
+	}
 	rules := []networkingv1.NetworkPolicyEgressRule{
 		dnsRule(dnsUDP, dnsTCP, dnsPort, extra),
 		{ // The public internet, and nothing that is not.
 			To: []networkingv1.NetworkPolicyPeer{{
 				IPBlock: &networkingv1.IPBlock{
 					CIDR:   "0.0.0.0/0",
-					Except: append([]string(nil), privateRanges...),
+					Except: except,
 				},
 			}},
 		},
@@ -864,7 +881,7 @@ func egressRules(dnsUDP, dnsTCP corev1.Protocol, dnsPort intstr.IntOrString, ext
 func dnsRule(dnsUDP, dnsTCP corev1.Protocol, dnsPort intstr.IntOrString, extra []EgressPeer) networkingv1.NetworkPolicyEgressRule {
 	dnsPeers := clusterDNSPeers()
 	for _, p := range extra {
-		if p.DNS && p.CIDR != "" {
+		if p.DNS && !p.Deny && p.CIDR != "" {
 			dnsPeers = append(dnsPeers, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: p.CIDR}})
 		}
 	}
@@ -881,8 +898,8 @@ func dnsRule(dnsUDP, dnsTCP corev1.Protocol, dnsPort intstr.IntOrString, extra [
 func peerRules(extra []EgressPeer) []networkingv1.NetworkPolicyEgressRule {
 	var rules []networkingv1.NetworkPolicyEgressRule
 	for _, p := range extra {
-		if p.DNS {
-			continue // in the DNS rule
+		if p.DNS || p.Deny {
+			continue // in the DNS and the internet rule
 		}
 		var ports []networkingv1.NetworkPolicyPort
 		if p.Port != 0 || p.PortName != "" {
