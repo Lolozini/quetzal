@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -32,6 +33,7 @@ type fakeStore struct {
 	smtp     map[string]string // the panel's email settings
 	members  map[uint][]string // server id -> its owner's and subusers' addresses
 	owners   map[uint]uint     // server id -> its owner's account
+	disowned map[uint]bool     // channels whose author lost the server's settings
 	lease    struct {
 		holder string
 		until  time.Time
@@ -72,9 +74,14 @@ type deliveryResult struct {
 	errMsg  string
 }
 
-func (f *fakeStore) RecordChannelResult(id uint, _ time.Time, errMsg string) error {
+func (f *fakeStore) RecordChannelResult(id, eventID uint, _ time.Time, errMsg string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	for i := range f.channels {
+		if f.channels[i].ID == id && eventID != 0 {
+			f.channels[i].LastEventID = eventID
+		}
+	}
 	f.results = append(f.results, deliveryResult{id, errMsg})
 	return nil
 }
@@ -87,6 +94,8 @@ func (f *fakeStore) ServerIdentity(id uint) (string, string, error) {
 }
 
 func (f *fakeStore) EnabledChannels() ([]models.NotificationChannel, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var out []models.NotificationChannel
 	for _, c := range f.channels {
 		if c.Enabled {
@@ -95,10 +104,25 @@ func (f *fakeStore) EnabledChannels() ([]models.NotificationChannel, error) {
 	}
 	return out, nil
 }
+func (f *fakeStore) GetChannel(id uint) (*models.NotificationChannel, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.channels {
+		if c.ID == id {
+			return &c, nil
+		}
+	}
+	return nil, errors.New("not found")
+}
 func (f *fakeStore) ChannelConfig(c *models.NotificationChannel) (map[string]string, error) {
 	return map[string]string{"url": c.ConfigEnc, "secret": "s3cr3t"}, nil
 }
+func (f *fakeStore) ChannelStillVouchedFor(c *models.NotificationChannel) (bool, error) {
+	return !f.disowned[c.ID], nil
+}
 func (f *fakeStore) EventsAfter(after uint, limit int) ([]models.Event, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var out []models.Event
 	for _, e := range f.events {
 		if e.ID > after {
@@ -108,6 +132,8 @@ func (f *fakeStore) EventsAfter(after uint, limit int) ([]models.Event, error) {
 	return out, nil
 }
 func (f *fakeStore) LatestEventID() (uint, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var max uint
 	for _, e := range f.events {
 		if e.ID > max {
@@ -129,6 +155,23 @@ func (f *fakeStore) SetSetting(k, v string) error {
 	}
 	f.settings[k] = v
 	return nil
+}
+
+// drain delivers what is in the outbox and waits until it is done, as Run's
+// passes do over time.
+func (d *Dispatcher) drain(ctx context.Context) {
+	for {
+		d.pass(ctx)
+		d.running.Wait()
+		select {
+		case <-d.nudge: // a lane, or the pass, has more to do
+			if ctx.Err() == nil && d.holds() {
+				continue
+			}
+		default:
+		}
+		return
+	}
 }
 
 func TestDispatcherMatchesAndAdvances(t *testing.T) {
@@ -670,8 +713,8 @@ func TestLostLeaseStopsTheEventAndLeavesTheCursor(t *testing.T) {
 	defer other.Close()
 	st.events = []models.Event{{ID: 1, Type: models.EventServerCrashed, ServerID: 7, Message: "boom"}}
 	st.channels = []models.NotificationChannel{
-		{ID: 1, Type: models.ChannelWebhook, Enabled: true, ConfigEnc: first.URL},
-		{ID: 2, Type: models.ChannelWebhook, Enabled: true, ConfigEnc: other.URL},
+		{ID: 1, Type: models.ChannelWebhook, Enabled: true, ServerID: 7, ConfigEnc: first.URL},
+		{ID: 2, Type: models.ChannelWebhook, Enabled: true, ServerID: 7, ConfigEnc: other.URL},
 	}
 	d.Client = first.Client()
 

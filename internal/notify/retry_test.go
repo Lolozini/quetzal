@@ -140,7 +140,7 @@ func TestExhaustedDeliveryIsRecordedAndTheCursorMovesOn(t *testing.T) {
 // Once a channel has exhausted its attempts in a pass, its later events in the
 // same pass are recorded as missed without trying: a channel that hangs until
 // the timeout would otherwise cost every event in the batch its full retry
-// sequence, with every other channel waiting behind it. A healthy channel
+// sequence, with its lane's other channels waiting behind it. A healthy channel
 // beside it still gets everything.
 func TestAFailingChannelIsNotRetriedForTheRestOfThePass(t *testing.T) {
 	bad := &scripted{script: []int{503}}
@@ -167,7 +167,7 @@ func TestAFailingChannelIsNotRetriedForTheRestOfThePass(t *testing.T) {
 	for _, r := range st.results {
 		if r.channel == 1 && r.errMsg != "" {
 			missed++
-			if r != st.results[0] && !strings.Contains(r.errMsg, "not attempted") {
+			if missed > 1 && !strings.Contains(r.errMsg, "not attempted") {
 				t.Errorf("skipped event recorded as %q", r.errMsg)
 			}
 		}
@@ -178,7 +178,7 @@ func TestAFailingChannelIsNotRetriedForTheRestOfThePass(t *testing.T) {
 }
 
 // A server that says when to come back is listened to, within reason: while
-// the dispatcher waits, every other channel waits with it.
+// the channel waits, the others of its lane wait with it.
 func TestDeliveryHonoursRetryAfterWithinACap(t *testing.T) {
 	for _, tc := range []struct {
 		header string
@@ -251,7 +251,7 @@ func TestShutdownDuringBackoffIsNotAChannelFailure(t *testing.T) {
 }
 
 // A URL the SSRF guard refuses is refused identically every time; retrying it
-// only holds every other channel up for the length of the backoff.
+// only holds its lane up for the length of the backoff.
 func TestDeliveryDoesNotRetryAnAddressTheGuardRefuses(t *testing.T) {
 	st := webhookStore("http://127.0.0.1:1/api/webhooks/9/TOKEN", 1)
 	d := New(st) // the production client, SSRF guard included

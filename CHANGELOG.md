@@ -62,6 +62,24 @@ releases may include breaking changes).
 - An account can have 20 consoles open; the next one says so and closes
   (`consoles_too_many`). A console waiting for its server to come up looks for it
   every five seconds after the first minute, rather than every second and a half.
+- A server has at most 20 notification channels and the panel 100 global ones, a
+  channel's name at most 190 characters on one line, and each of its settings at
+  most 4096. The API refuses a setting that the channel's type does not have;
+  it stored it and never used it. Channels beyond the limits keep working, and
+  one whose settings are longer can still be saved as long as those stay as
+  they are. The
+  refusals have codes: `channel_limit_reached`, `channel_setting_unknown`,
+  `channel_setting_too_long`.
+- Setting up a server's channel on the panel's mail server, an account may have
+  60 addresses an hour checked against those of the server's members, its own
+  aside; past that the API answers 429.
+- A server's notification channel is served as long as the account that chose
+  where it sends may change the server's settings. Once it no longer may (access
+  withdrawn, account deleted, server handed over), the channel says so in the
+  panel, and works again when someone who may saves it as enabled. Channels made
+  before the upgrade are not concerned until their settings next change. Two
+  changes to a channel's settings at once no longer mix: the second gets a 409
+  (`channel_changed`).
 
 ### Fixed
 
@@ -118,6 +136,30 @@ releases may include breaking changes).
   refused: each took a pass over all of them.
 - The collection of abandoned uploads no longer waits for a server that is down
   once for each of its uploads, with the other servers' behind it.
+- Notifications no longer wait for one another: each global channel, and the
+  channels of each server together, are delivered to apart from the rest. One
+  receiver slow to answer delayed the notifications of the whole panel. A
+  server's channels that stay more than half an hour behind skip to the present,
+  and say so in the panel. A restart no longer sends a channel again
+  what it had already received.
+- The panel hangs up on a mail server whose replies go on past 256 KiB, and on a
+  webhook whose response headers go past 64 KiB.
+- An event whose text is longer than Discord takes is cut, and says so, instead
+  of being refused; one that a Discord channel or a webhook does refuse for
+  what it says (400, 413, 422) no longer costs that channel the events after
+  it. A mail's lines longer than SMTP allows are encoded.
+- The text of an event is shown as it is in Discord and in mails: on one line,
+  and with no Markdown read in it. A file named `my_big_map` lost its
+  underscores in Discord.
+- A failed delivery of a server's channel says what the server's owner can mend;
+  the whole reason, with the addresses, is in the apiserver's log. A global
+  channel shows it as before. A webhook or mail server whose name does not exist
+  is not tried again.
+- The notification channel routes answer 404 for a server or a channel that the
+  account may not see, as the others do, in place of 403.
+- `GET /api/notifications/channels` lists the global channels, as documented,
+  for an administrator who has the `notifications` permission without
+  `servers`; it added the servers' own.
 
 ### Security
 

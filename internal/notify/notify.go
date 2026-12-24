@@ -2,14 +2,15 @@
 // channels (Discord, generic webhooks, email). It drains a durable event outbox
 // in the database: the apiserver runs one Dispatcher that, on a ticker or an
 // explicit nudge, delivers every event past a persisted cursor to the channels
-// that match it.
+// that match it. The channels are served in lanes that do not wait for one
+// another (lanes.go).
 //
 // Each delivery gets a few attempts with backoff, for the failures that pass on
 // their own (a 5xx, a rate limit, a dropped connection); a refusal that will
 // not change (a 404 from a deleted webhook, a bad address) is not retried. The
 // cursor then moves on regardless: one dead channel must not hold up the rest.
-// So a channel that stays down past its attempts misses the event -- delivery
-// is at-least-once only for the event in flight across a restart -- and that
+// So a channel that stays down past its attempts misses the event -- a channel
+// gets twice only the event in flight across a restart -- and that
 // is recorded on the channel (FailureStreak, LastError) where the panel shows
 // it, rather than in a log line nobody reads.
 package notify
@@ -22,9 +23,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/textproto"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -54,6 +55,12 @@ const defaultLeaseTTL = 60 * time.Second
 // Store is the subset of the data store the dispatcher needs.
 type Store interface {
 	EnabledChannels() ([]models.NotificationChannel, error)
+	// GetChannel reads one channel again as its lane comes to it: it may have
+	// been changed, disabled or deleted since the pass began.
+	GetChannel(id uint) (*models.NotificationChannel, error)
+	// ChannelStillVouchedFor reports whether whoever chose where a server's
+	// channel sends may still change that server's settings.
+	ChannelStillVouchedFor(*models.NotificationChannel) (bool, error)
 	ChannelConfig(*models.NotificationChannel) (map[string]string, error)
 	EventsAfter(after uint, limit int) ([]models.Event, error)
 	LatestEventID() (uint, error)
@@ -66,8 +73,9 @@ type Store interface {
 	// ServerIdentity resolves a server's display name and slug for labelling
 	// notifications (both empty when the server is gone or id is 0).
 	ServerIdentity(id uint) (name, slug string, err error)
-	// RecordChannelResult notes how a delivery ended: errMsg empty for success.
-	RecordChannelResult(id uint, at time.Time, errMsg string) error
+	// RecordChannelResult notes how the delivery of an event ended: errMsg empty
+	// for success. eventID is 0 for what is not an event of the outbox.
+	RecordChannelResult(id, eventID uint, at time.Time, errMsg string) error
 	// GetSMTPConfig returns the panel's own SMTP settings, which an email
 	// channel naming no server of its own sends through.
 	GetSMTPConfig() (map[string]string, error)
@@ -103,7 +111,19 @@ type Dispatcher struct {
 	// written again only once less than half of it is left.
 	leaseMu    sync.Mutex
 	leaseUntil time.Time
-	nudge      chan struct{}
+	// term counts the times the lease was taken, rather than renewed. Another
+	// replica may have delivered in between, so what was known of the outbox in
+	// one term says nothing in the next.
+	term  uint64
+	nudge chan struct{}
+
+	// Where the lanes are (lanes.go).
+	laneMu   sync.Mutex
+	lanes    map[string]*lane // those with events still to deliver
+	read     uint             // the last event read from the outbox
+	readTerm uint64           // the term read and lanes belong to
+	saved    uint             // the cursor as last written
+	running  sync.WaitGroup
 	// flood bounds what one account sends a channel people read (flood.go);
 	// nil, as in a Dispatcher built without New, bounds nothing.
 	flood *floodGuard
@@ -112,12 +132,14 @@ type Dispatcher struct {
 	now   func() time.Time
 }
 
-// maxRetryAfter caps how long a server's Retry-After can hold the dispatcher.
-// Every other channel waits behind this one while it sleeps.
+// maxRetryAfter caps how long a server's Retry-After can hold a lane: its other
+// channels wait behind this one while it sleeps.
 const maxRetryAfter = 10 * time.Second
 
 // New returns a dispatcher with homelab-sane defaults.
 func New(st Store) *Dispatcher {
+	transport := safefetch.SafeTransport()
+	transport.MaxResponseHeaderBytes = 64 << 10 // the body is bounded in doExpect2xx
 	return &Dispatcher{
 		Store:    st,
 		Interval: 15 * time.Second,
@@ -129,7 +151,7 @@ func New(st Store) *Dispatcher {
 		// re-checks every redirect hop. External endpoints are unaffected.
 		Client: &http.Client{
 			Timeout:       10 * time.Second,
-			Transport:     safefetch.SafeTransport(),
+			Transport:     transport,
 			CheckRedirect: safefetch.CheckRedirect,
 		},
 		Logger:   log.Default(),
@@ -173,6 +195,7 @@ func (d *Dispatcher) holds() bool {
 	if d.leaseUntil.After(now.Add(ttl / 2)) {
 		return true
 	}
+	renewing := d.leaseUntil.After(now)
 	ok, err := d.Store.AcquireLease(LeaseSetting, d.holder, ttl)
 	if err != nil {
 		d.Logger.Printf("notify: lease: %v", err)
@@ -180,11 +203,26 @@ func (d *Dispatcher) holds() bool {
 		return false
 	}
 	if ok {
+		if !renewing {
+			d.term++
+		}
 		d.leaseUntil = now.Add(ttl)
 	} else {
 		d.leaseUntil = time.Time{}
 	}
 	return ok
+}
+
+// holdsTerm is holds for work begun in an earlier check: it also reports false
+// when the lease was lost and taken again since.
+func (d *Dispatcher) holdsTerm(term uint64) bool {
+	return d.holds() && d.currentTerm() == term
+}
+
+func (d *Dispatcher) currentTerm() uint64 {
+	d.leaseMu.Lock()
+	defer d.leaseMu.Unlock()
+	return d.term
 }
 
 // releaseLease gives the lease back as Run stops, if it was ever taken.
@@ -214,6 +252,7 @@ func (d *Dispatcher) Notify() {
 // historical events are not replayed.
 func (d *Dispatcher) Run(ctx context.Context) {
 	defer d.releaseLease()
+	defer d.running.Wait() // the lanes stop with ctx, and need the lease until then
 	t := time.NewTicker(d.Interval)
 	defer t.Stop()
 	for {
@@ -223,7 +262,7 @@ func (d *Dispatcher) Run(ctx context.Context) {
 					_ = d.Store.SetSetting(CursorSetting, strconv.FormatUint(uint64(id), 10))
 				}
 			}
-			d.drain(ctx)
+			d.pass(ctx)
 		}
 		select {
 		case <-ctx.Done():
@@ -234,55 +273,6 @@ func (d *Dispatcher) Run(ctx context.Context) {
 	}
 }
 
-// drain delivers all pending events, advancing the cursor one event at a time so
-// a crash re-delivers at most the in-flight event.
-func (d *Dispatcher) drain(ctx context.Context) {
-	cur := d.cursor()
-	events, err := d.Store.EventsAfter(cur, d.Batch)
-	if err != nil {
-		d.Logger.Printf("notify: load events: %v", err)
-		return
-	}
-	channels, err := d.Store.EnabledChannels()
-	if err != nil {
-		d.Logger.Printf("notify: load channels: %v", err)
-		return
-	}
-	// A channel that exhausts its attempts in this pass is not tried again until
-	// the next one: its remaining events here are recorded as missed straight
-	// away. Without that, a channel that hangs until the timeout would cost every
-	// event in the batch its full retry sequence, and hold every other channel up
-	// behind it for as long.
-	tripped := map[uint]string{}
-	for _, e := range events {
-		if ctx.Err() != nil {
-			return
-		}
-		// A delivery can outlast the lease (slow endpoints, retries): renew it
-		// before each event, and stop if another replica has taken it, which then
-		// resumes from the cursor.
-		if !d.holds() {
-			return
-		}
-		if !d.dispatch(ctx, e, channels, tripped) {
-			return // the lease went to another replica: it resumes from the cursor
-		}
-		if ctx.Err() != nil {
-			// Interrupted mid-event: leave the cursor behind it, so the restart
-			// delivers it again. A channel that already had it gets it twice,
-			// which is the at-least-once the package promises.
-			return
-		}
-		// Not past the event unless the lease is still held: if it went to another
-		// replica meanwhile, the cursor is that replica's to move.
-		if !d.holds() {
-			return
-		}
-		_ = d.Store.SetSetting(CursorSetting, strconv.FormatUint(uint64(e.ID), 10))
-	}
-	d.sendHeld(ctx, channels)
-}
-
 func (d *Dispatcher) cursor() uint {
 	v, _ := d.Store.GetSetting(CursorSetting)
 	// bitSize 0, so a value that would not fit a uint is rejected rather than
@@ -291,75 +281,12 @@ func (d *Dispatcher) cursor() uint {
 	return uint(n)
 }
 
-// dispatch delivers one event to every matching channel. The event's server is
-// resolved once here rather than per channel, so fanning out to several sinks
-// costs one lookup, not one each.
-//
-// It reports false when the lease was lost on the way and the event is left
-// unfinished, so the replica that holds it now delivers the rest from the cursor.
-func (d *Dispatcher) dispatch(ctx context.Context, e models.Event, channels []models.NotificationChannel, tripped map[uint]string) bool {
-	var name, slug string
-	var resolved bool
-	var owner uint
-	var ownerResolved bool
-	for i := range channels {
-		c := channels[i]
-		if !c.Matches(e.Type, e.ServerID) {
-			continue
-		}
-		// An event to several channels that stop answering takes longer than the
-		// lease (three tries of ten seconds and their waits, for each), so the lease
-		// is renewed between channels, and before each try below.
-		if !d.holds() {
-			return false
-		}
-		if reason, ok := tripped[c.ID]; ok {
-			d.record(c.ID, e.ID, "not attempted, the channel was failing: "+reason)
-			continue
-		}
-		if floodLimited(c.Type) && !ownerResolved {
-			// Recorded with the event; looked up for one recorded before that.
-			if owner = e.OwnerID; owner == 0 {
-				owner = d.serverOwner(e.ServerID)
-			}
-			ownerResolved = true
-		}
-		if !d.flood.admit(&c, e, owner, d.clock()) {
-			continue // counted for the channel's next summary
-		}
-		if !resolved {
-			name, slug = d.serverIdentity(e.ServerID)
-			resolved = true
-		}
-		cfg, err := d.Store.ChannelConfig(&c)
-		if err != nil {
-			d.record(c.ID, e.ID, "could not read the channel's settings")
-			d.Logger.Printf("notify: channel %d config: %v", c.ID, err)
-			continue
-		}
-		if err := d.deliverWithRetry(ctx, &c, cfg, e, name, slug); err != nil {
-			if errors.Is(err, errLeaseLost) {
-				return false
-			}
-			if ctx.Err() != nil {
-				return true // shutting down: this is not the channel's failure
-			}
-			msg := describe(err)
-			tripped[c.ID] = msg
-			d.record(c.ID, e.ID, msg)
-			continue
-		}
-		d.record(c.ID, e.ID, "")
-	}
-	return true
-}
-
 // errLeaseLost ends a delivery whose dispatcher no longer holds the lease.
 var errLeaseLost = errors.New("notify: the lease went to another replica")
 
 // deliverWithRetry makes up to Attempts deliveries, backing off between them,
 // and stops early on a failure that another try would not change.
-func (d *Dispatcher) deliverWithRetry(ctx context.Context, c *models.NotificationChannel, cfg map[string]string, e models.Event, name, slug string) error {
+func (d *Dispatcher) deliverWithRetry(ctx context.Context, term uint64, c *models.NotificationChannel, cfg map[string]string, e models.Event, name, slug string) error {
 	attempts := d.Attempts
 	if attempts < 1 {
 		attempts = 1
@@ -367,7 +294,7 @@ func (d *Dispatcher) deliverWithRetry(ctx context.Context, c *models.Notificatio
 	wait := d.Backoff
 	var err error
 	for i := 1; ; i++ {
-		if !d.holds() {
+		if !d.holdsTerm(term) {
 			return errLeaseLost
 		}
 		err = d.deliverTo(ctx, c, cfg, e, name, slug)
@@ -400,7 +327,7 @@ func (d *Dispatcher) record(channelID, eventID uint, errMsg string) {
 	if errMsg != "" {
 		d.Logger.Printf("notify: channel %d missed event %d: %s", channelID, eventID, errMsg)
 	}
-	if err := d.Store.RecordChannelResult(channelID, d.clock(), errMsg); err != nil {
+	if err := d.Store.RecordChannelResult(channelID, eventID, d.clock(), errMsg); err != nil {
 		d.Logger.Printf("notify: channel %d: record delivery result: %v", channelID, err)
 	}
 }
@@ -453,34 +380,22 @@ func retryable(err error) bool {
 	if errors.As(err, &ce) {
 		return false
 	}
+	// A name that does not exist is a setting to correct.
+	var de *net.DNSError
+	if errors.As(err, &de) && de.IsNotFound {
+		return false
+	}
 	// Anything else is the network: a refused or reset connection, a timeout.
 	return true
 }
 
-// describe renders a delivery error for the panel. A transport error from
-// net/http carries the request URL, and for a Discord or webhook channel the URL
-// is the secret -- the API masks it everywhere else -- so it is cut out here.
-func describe(err error) string {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		msg := ue.Err.Error()
-		// Keep the "(after N attempts)" the retry loop wrapped around it.
-		if full, inner := err.Error(), ue.Error(); len(full) > len(inner) && full[:len(inner)] == inner {
-			msg += full[len(inner):]
-		}
-		return msg
-	}
-	return err.Error()
-}
-
 // DeliverTo sends one event to a single channel, once. Exposed so the API can
 // send a test event: that is interactive, so it gets no retries and its error
-// comes back to the person who pressed the button. The error is already
-// stripped of the channel's URL (see describe).
+// comes back to the person who pressed the button. It reads as describe has it.
 func (d *Dispatcher) DeliverTo(ctx context.Context, c *models.NotificationChannel, cfg map[string]string, e models.Event) error {
 	name, slug := d.serverIdentity(e.ServerID)
 	if err := d.deliverTo(ctx, c, cfg, e, name, slug); err != nil {
-		return errors.New(describe(err))
+		return deliveryError{d.describe(c, err), err}
 	}
 	return nil
 }
@@ -528,7 +443,7 @@ func (d *Dispatcher) mailConfig(serverID uint, cfg map[string]string) (map[strin
 }
 
 // memberRecipients keeps the addresses of to that belong to the server's
-// owner or subusers. One that no longer does, an account since gone or its
+// owner or subusers, once each. One that no longer does, an account since gone or its
 // address changed, is left out rather than failing the rest.
 func (d *Dispatcher) memberRecipients(serverID uint, to string) ([]string, error) {
 	members, err := d.Store.ServerMemberEmails(serverID)
@@ -537,7 +452,8 @@ func (d *Dispatcher) memberRecipients(serverID uint, to string) ([]string, error
 	}
 	var kept []string
 	for _, addr := range Recipients(to) {
-		if slices.Contains(members, strings.ToLower(addr)) {
+		if slices.Contains(members, strings.ToLower(addr)) &&
+			!slices.ContainsFunc(kept, func(k string) bool { return strings.EqualFold(k, addr) }) {
 			kept = append(kept, addr)
 		}
 	}
@@ -561,7 +477,13 @@ func (d *Dispatcher) deliverTo(ctx context.Context, c *models.NotificationChanne
 		if err != nil {
 			return err
 		}
-		return deliverEmail(ctx, mail, trusted, e, name, slug)
+		if err := deliverEmail(ctx, mail, trusted, e, name, slug); err != nil {
+			if trusted && c.ServerID != 0 {
+				return relayError{err}
+			}
+			return err
+		}
+		return nil
 	default:
 		return errUnknownType(c.Type)
 	}
