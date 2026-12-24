@@ -344,7 +344,8 @@ func (s *Store) RotateServerDatabasePassword(id uint, password string, rotate fu
 		return fmt.Errorf("password rotation overtaken by another: %w", failure)
 	}
 	if err := rotate(current, oldPassword); err != nil {
-		return fmt.Errorf("store the new password: %w; restoring the previous one failed: %v; remote credentials require reconciliation", failure, err)
+		// What the host answered is in there: a remote failure, as above.
+		return fmt.Errorf("%w: store the new password: %w; restoring the previous one failed: %v; remote credentials require reconciliation", ErrDatabaseRotationRemote, failure, err)
 	}
 	held().Update("rotating_until", 0)
 	return fmt.Errorf("store the new password: %w", failure)

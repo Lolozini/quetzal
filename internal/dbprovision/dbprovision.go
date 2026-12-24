@@ -248,8 +248,7 @@ func Provision(ctx context.Context, c Conn, dbName, user, remote, password strin
 	stmts := []string{
 		fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", dbName),
 		fmt.Sprintf("CREATE USER IF NOT EXISTS `%s`@'%s' %s", user, remote, accountOptions(password)),
-		// In a grant, "_" stands for any character, and every name has one.
-		fmt.Sprintf("GRANT ALL PRIVILEGES ON `%s`.* TO `%s`@'%s'", strings.ReplaceAll(dbName, "_", `\_`), user, remote),
+		fmt.Sprintf("GRANT ALL PRIVILEGES ON `%s`.* TO `%s`@'%s'", grantName(ctx, db, dbName), user, remote),
 		"FLUSH PRIVILEGES",
 	}
 	for _, q := range stmts {
@@ -258,6 +257,19 @@ func Provision(ctx context.Context, c Conn, dbName, user, remote, password strin
 		}
 	}
 	return nil
+}
+
+// grantName is a database's name as a grant on it says it. In a grant, "_"
+// stands for any character, and every name has one: it is escaped. A MySQL
+// with partial_revokes on reads names as they are written, and the escape
+// there would name a database that does not exist.
+func grantName(ctx context.Context, db *sql.DB, dbName string) string {
+	var literal bool
+	// MariaDB and MySQL before 8.0.16 do not know the variable.
+	if err := db.QueryRowContext(ctx, "SELECT @@partial_revokes").Scan(&literal); err == nil && literal {
+		return dbName
+	}
+	return strings.ReplaceAll(dbName, "_", `\_`)
 }
 
 // Deprovision drops the user and the database (best-effort: it tries both even
@@ -301,10 +313,21 @@ func accountOptions(password string) string {
 // with the old one may still be there.
 var ErrSessionsOpen = errors.New("the password was changed, but the connections already open could not be closed")
 
-// endSessions closes the connections an account has open: the server checks a
-// password at login only.
+// seesEveryConnection counts the PROCESS privilege among those the account
+// connected holds itself; one that has it through a role reads as without.
+const seesEveryConnection = "SELECT COUNT(*) FROM information_schema.USER_PRIVILEGES WHERE PRIVILEGE_TYPE = 'PROCESS'" +
+	" AND GRANTEE = CONCAT('''', REPLACE(CURRENT_USER(), '@', '''@'''), '''')"
+
+// endSessions closes the connections an account has open, and the logins that
+// may be its own: the server checks a password at login only, against what the
+// account was when the login began. It fails when it cannot tell whether there
+// are any.
 func endSessions(ctx context.Context, db *sql.DB, user string) error {
-	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT ID FROM information_schema.PROCESSLIST WHERE USER = '%s'", user))
+	// MariaDB lists a login under way by the account it names. MySQL lists it
+	// as below until it is through, and has read the old password by then: those
+	// are closed whoever they are, and a client that was logging in tries again.
+	rows, err := db.QueryContext(ctx, fmt.Sprintf(
+		"SELECT ID FROM information_schema.PROCESSLIST WHERE USER = '%s' OR USER = 'unauthenticated user'", user))
 	if err != nil {
 		return err
 	}
@@ -319,6 +342,17 @@ func endSessions(ctx context.Context, db *sql.DB, user string) error {
 	}
 	if err := rows.Err(); err != nil {
 		return err
+	}
+	if len(ids) == 0 {
+		// An account without PROCESS is shown its own connections and no error:
+		// an empty list then says nothing of what the others have open.
+		var sees int
+		if err := db.QueryRowContext(ctx, seesEveryConnection).Scan(&sees); err != nil {
+			return err
+		}
+		if sees == 0 {
+			return errors.New("the administrator account is not shown the connections of the others (PROCESS privilege)")
+		}
 	}
 	var firstErr error
 	for _, id := range ids {

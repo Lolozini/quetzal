@@ -50,7 +50,8 @@ const (
 	// Sorts and temporary tables go to a volume of their own, on the node's
 	// disk. MariaDB refuses a query past its own limits, under the size at which
 	// the node evicts the pod; those limits leave out what CREATE TEMPORARY
-	// TABLE makes, which the size of the volume alone holds.
+	// TABLE makes. The size of the volume alone holds an Aria or MyISAM one; an
+	// InnoDB one, the default, is in the data volume (ibtmp1) until a restart.
 	dbTmpSize         = "2Gi"
 	dbTmpAllSessions  = "1536M"
 	dbTmpOneSession   = "512M"

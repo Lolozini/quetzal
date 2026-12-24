@@ -202,11 +202,17 @@ normal use. What was saved before stays, with this difference:
 - Changing a database's password closes its connections: the server has to be
   given the new password before it can reach the database again. On an external
   host this takes an administrator account that sees every connection and may
-  close them (`PROCESS` and `CONNECTION ADMIN`).
+  close them (`PROCESS` and `CONNECTION ADMIN`); without it the password
+  changes and the panel says that connections may remain. A MySQL host also
+  drops the logins under way at that moment, whoever they are from: the client
+  tries again.
 - A managed host refuses a query whose temporary files pass 512 MiB, or 1.5 GiB
   for all of them together. Neither counts the tables made with `CREATE
   TEMPORARY TABLE`, and MariaDB before 11.5 has no such limits: past 2 GiB in
   all, the node replaces the pod, and the database is away for a few seconds.
+  An InnoDB temporary table, the kind made unless another is asked for, is kept
+  in the data volume instead, in a file that shrinks only when the database
+  restarts: it counts as the databases do (see [INSTALL.md](INSTALL.md)).
 - If a remote cluster's kubeconfig names an address that redirects, put the API
   server's own address in it.
 

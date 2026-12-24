@@ -296,8 +296,8 @@ upgrade.
 - The account of a new database has rights on that database alone.
 - A database whose host does not answer when it is deleted, from its page too, is
   dropped once it does, and counts for its server until then.
-- A new password closes the connections opened with the old one, or says that the
-  host did not allow it (`connectionsKept`). The panel holds nothing else while the
+- A new password closes the connections opened with the old one and the logins under
+  way, or says that some may remain (`connectionsKept`). The panel holds nothing else while the
   host changes it, and refuses a second change meanwhile (`database_rotation_active`).
 - What a host says when it fails is for administrators of database hosts, and the log.
 - The panel, like the servers, connects to an external host at a private or in-cluster

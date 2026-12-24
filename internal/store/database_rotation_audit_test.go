@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -202,5 +203,18 @@ func TestARotationThatIsNotStoredIsUndone(t *testing.T) {
 	}
 	if err := s.RotateServerDatabasePassword(d.ID, "thirdpassword", func(*models.ServerDatabase, string) error { return nil }); err != nil {
 		t.Errorf("the next rotation = %v", err)
+	}
+	// The host does not take the old one back either: what it answered is a
+	// remote failure, which the API details to the hosts' administrators alone.
+	refused := errors.New("dial tcp 10.0.0.9:3306: i/o timeout")
+	err = s.RotateServerDatabasePassword(d.ID, "fourthpassword", func(_ *models.ServerDatabase, next string) error {
+		failing = next == "fourthpassword"
+		if next == "fourthpassword" {
+			return nil
+		}
+		return refused
+	})
+	if !errors.Is(err, ErrDatabaseRotationRemote) || !errors.Is(err, failure) || !strings.Contains(err.Error(), refused.Error()) {
+		t.Errorf("a rotation neither stored nor undone = %v, want ErrDatabaseRotationRemote with both causes", err)
 	}
 }

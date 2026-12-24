@@ -107,3 +107,73 @@ func TestAServersDatabasesAreLimited(t *testing.T) {
 		t.Errorf("after the drop = %v", err)
 	}
 }
+
+// A server that had more databases than the limit before there was one keeps
+// them: they are read, their passwords change and they are deleted as before.
+// It gets another once it has fewer than the limit, counting those its hosts
+// have not dropped yet; a host that is gone for good is deleted, and what it
+// still had to drop with it.
+func TestAServerOverTheLimitKeepsItsDatabases(t *testing.T) {
+	s := newTestStore(t)
+	srv := &models.Server{Slug: "old", Namespace: "ns-old"}
+	if err := s.CreateServer(srv); err != nil {
+		t.Fatal(err)
+	}
+	off := &models.DatabaseHost{Name: "switched off"}
+	on := &models.DatabaseHost{Name: "answers"}
+	for _, h := range []*models.DatabaseHost{off, on} {
+		if err := s.CreateDatabaseHost(h, "pw"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// As the version before left them: no limit was checked.
+	const had = models.MaxDatabasesPerServer + 2
+	var ids []uint
+	for i := range had {
+		enc, err := s.sealValue("oldpassword")
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := &models.ServerDatabase{ServerID: srv.ID, HostID: off.ID, DatabaseName: fmt.Sprintf("s1_%d", i), Username: fmt.Sprintf("u1_%d", i), Remote: "%", PasswordEnc: enc}
+		if err := s.db.Create(d).Error; err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, d.ID)
+	}
+	if ds, err := s.ListServerDatabases(srv.ID); err != nil || len(ds) != had {
+		t.Fatalf("listed %d databases (%v), want %d", len(ds), err, had)
+	}
+	if err := s.RotateServerDatabasePassword(ids[0], "newpassword", func(*models.ServerDatabase, string) error { return nil }); err != nil {
+		t.Errorf("rotating one of them = %v", err)
+	}
+	add := func() error {
+		return s.CreateServerDatabase(&models.ServerDatabase{ServerID: srv.ID, HostID: on.ID, DatabaseName: "new", Username: "new", Remote: "%"}, "password")
+	}
+	if err := add(); !errors.Is(err, ErrTooManyDatabases) {
+		t.Errorf("one more = %v, want ErrTooManyDatabases", err)
+	}
+	// Three deleted while their host is off: it has dropped none.
+	for _, id := range ids[:3] {
+		if _, err := s.QueueDatabaseDrop(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := add(); !errors.Is(err, ErrTooManyDatabases) {
+		t.Errorf("with %d left and 3 not dropped yet = %v, want ErrTooManyDatabases", had-3, err)
+	}
+	// The host never comes back: its last databases are deleted, then the host.
+	for _, id := range ids[3:] {
+		if _, err := s.QueueDatabaseDrop(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := add(); !errors.Is(err, ErrTooManyDatabases) {
+		t.Errorf("with %d databases a host has not dropped = %v, want ErrTooManyDatabases", had, err)
+	}
+	if err := s.DeleteDatabaseHost(off.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := add(); err != nil {
+		t.Errorf("once the host is deleted = %v", err)
+	}
+}
