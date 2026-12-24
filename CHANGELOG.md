@@ -95,6 +95,8 @@ releases may include breaking changes).
 - Connections to SFTP that never sign in no longer keep the others out: past 64,
   a new one takes the place of an older one. A directory is read as the client
   asks for it, so a very large one no longer takes the SFTP server's memory.
+- SFTP refuses to open or truncate what is not a regular file, a named pipe left
+  by the game for one: it waited for the pipe's other end and never came back.
 
 ### Security
 

@@ -435,12 +435,31 @@ func (r *root) safe(p string, deref bool) (string, error) {
 	return fileops.Resolve(r.dir, r.resolve(p), deref)
 }
 
+// openRegular opens a file and nothing else. The game can leave a named pipe in
+// its data, and opening one waits for its other end for as long as it takes:
+// nothing, the client leaving included, ends that wait.
+func (r *root) openRegular(p string, flags int) (*os.File, error) {
+	f, err := r.dir.OpenFile(p, flags|syscall.O_NONBLOCK, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = errors.New("not a regular file")
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 func (r *root) Fileread(req *sftp.Request) (io.ReaderAt, error) {
 	p, err := r.safe(req.Filepath, true)
 	if err != nil {
 		return nil, err
 	}
-	f, err := r.hold(r.dir.OpenFile(p, os.O_RDONLY, 0))
+	f, err := r.hold(r.openRegular(p, os.O_RDONLY))
 	if err != nil {
 		return nil, err
 	}
@@ -462,7 +481,7 @@ func (r *root) Filewrite(req *sftp.Request) (io.WriterAt, error) {
 	}
 	// Deliberately not honoring pf.Append: the request server writes via
 	// WriteAt at explicit offsets, which is invalid on a file opened O_APPEND.
-	f, err := r.hold(r.dir.OpenFile(p, flags, 0o644))
+	f, err := r.hold(r.openRegular(p, flags))
 	if err != nil {
 		return nil, err
 	}
@@ -549,7 +568,7 @@ func (r *root) setAttrs(p string, flags sftp.FileAttrFlags, attr *sftp.FileStat)
 		}
 		return nil, nil
 	}
-	f, err := r.dir.OpenFile(p, os.O_WRONLY, 0)
+	f, err := r.openRegular(p, os.O_WRONLY)
 	if err != nil {
 		return nil, err
 	}
