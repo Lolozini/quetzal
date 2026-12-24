@@ -920,6 +920,9 @@ func (s *Server) updateServerEnv(r *http.Request, srv *models.Server, reqEnv map
 	if verr != nil {
 		return &httpErr{http.StatusBadRequest, verr}
 	}
+	if err := s.addsToStartup(userFrom(r.Context()), srv, tmpl, current, merged); err != nil {
+		return &httpErr{http.StatusForbidden, err}
+	}
 	secretNames := map[string]bool{}
 	for _, v := range tmpl.Variables {
 		if v.Secret {
@@ -946,6 +949,35 @@ func (s *Server) updateServerEnv(r *http.Request, srv *models.Server, reqEnv map
 	s.audit(r, srv.ID, "server.env", "")
 	return nil
 }
+
+// addsToStartup refuses values that would add arguments to a server's startup
+// command, from a caller who may not decide what runs in the server: a subuser
+// given its settings and not its files. An egg's startup often names a variable
+// outside quotes, some of them on purpose, to take a list of options: whoever
+// could put a file there to run anyway goes on setting those.
+func (s *Server) addsToStartup(u *models.User, srv *models.Server, t *models.Template, current, env map[string]string) error {
+	if s.can(u, srv, models.PermFiles) {
+		return nil
+	}
+	split := reconciler.SplitVariables(srv, t)
+	for _, v := range t.Variables {
+		name := v.EnvVariable
+		was, set := current[name]
+		if !set {
+			was = v.Default
+		}
+		if split[name] && env[name] != was && !plainArgRe.MatchString(env[name]) {
+			return apierr.Newf("variable_adds_arguments", apierr.Params{"variable": name},
+				"%q goes into the startup command as it is, where this value could change the command: use letters, digits and ._/,:=+%%@- without a dash at the start, or ask someone with the files permission", name)
+		}
+	}
+	return nil
+}
+
+// plainArgRe is a value that a shell takes for one argument, however often it
+// reads it, and a program for a value: not empty, which would leave the argument
+// out, nor starting as options and lists of them do (-x, +x, @file).
+var plainArgRe = regexp.MustCompile(`^(-?[0-9]+(\.[0-9]+)?|[\p{L}\p{N}/._][\p{L}\p{N}/._,:=+%@-]*)$`)
 
 // resolveEnvSwitch builds a server's environment for a template it is being
 // moved to. It starts from the new template's defaults and carries over the

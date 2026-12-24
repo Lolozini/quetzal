@@ -281,6 +281,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   username_length: (t) => t("a username is 3 to 64 characters"),
   username_start: (t) => t("a username starts with a letter or a digit"),
   username_taken: (t) => t("username already taken"),
+  variable_adds_arguments: (t, p) => t("Variable {variable} goes into the startup command as it is, where this value could change the command. Use letters, digits and ._/,:=+%@- without a dash at the start, or ask someone with the files permission.", { variable: p.variable }),
   variable_not_an_option: (t, p) => t("Variable {variable} must be one of {options}.", p),
   variable_not_editable: (t, p) => t("Variable {variable} cannot be edited.", p),
   variable_required: (t, p) => t("Variable {variable} is required.", p),

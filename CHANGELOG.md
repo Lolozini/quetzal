@@ -156,6 +156,12 @@ releases may include breaking changes).
 - The API documentation page (`/api/docs`) runs the viewer the panel ships, a
   fixed version of Redoc, and nothing from elsewhere. It works without
   internet access.
+- A subuser with the `settings` permission and not `files` sets a variable of
+  the startup command to one plain value: where the command does not quote it,
+  a value with a space or a character the shell reads, an empty one, or one
+  that starts as an option is refused (`variable_adds_arguments`), as it could
+  change the command. The owner, administrators and subusers with `files` set
+  it as before.
 
 ## [0.21.5] - 2026-12-12
 

@@ -3061,6 +3061,7 @@ components:
         - username_length
         - username_start
         - username_taken
+        - variable_adds_arguments
         - variable_not_an_option
         - variable_not_editable
         - variable_required
