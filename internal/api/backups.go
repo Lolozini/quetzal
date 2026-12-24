@@ -480,7 +480,8 @@ func (s *Server) lookupBackup(w http.ResponseWriter, r *http.Request, perm strin
 		}
 		return nil, false
 	}
-	if b.ServerID != srv.ID {
+	// An import is one of the databases', under their permission.
+	if b.ServerID != srv.ID || b.Direction == models.DirDatabaseImport {
 		writeCode(w, http.StatusNotFound, "backup_not_found", "backup not found")
 		return nil, false
 	}

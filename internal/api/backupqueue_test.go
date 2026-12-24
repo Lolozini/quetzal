@@ -68,3 +68,21 @@ func TestASuspensionCallsOffWhatWaits(t *testing.T) {
 		t.Errorf("an administrator's backup of a suspended server = %+v, %v", got, err)
 	}
 }
+
+// The backups' routes do not know a database import: it is the databases', and
+// takes their permission.
+func TestAnImportIsNotReachedAsABackup(t *testing.T) {
+	admin, base, id, st := backupsOf(t)
+	for _, phase := range []models.BackupPhase{models.BackupPending, models.BackupFailed} {
+		b := &models.Backup{ServerID: id, Direction: models.DirDatabaseImport, Phase: phase}
+		if err := st.CreateBackup(b); err != nil {
+			t.Fatal(err)
+		}
+		if code := deleteAs(t, admin, base+"/backups/"+itoa(b.ID)); code != http.StatusNotFound {
+			t.Errorf("delete a %s import as a backup = %d, want 404", phase, code)
+		}
+		if got, err := st.GetBackup(b.ID); err != nil || got.Phase != phase {
+			t.Errorf("the import is now %+v, %v", got, err)
+		}
+	}
+}

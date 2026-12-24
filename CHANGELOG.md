@@ -112,6 +112,8 @@ releases may include breaking changes).
   queries of an imported SQL file answer is not logged.
 - Suspending a server calls off its backups, restores and imports that have not
   started. They ran on the suspended server.
+- A database import is out of reach of the backups' routes, and so takes the
+  `databases` permission to cancel or clear, as it does to start.
 - At most 20 backups of a server may wait to run; one more is refused with
   `backups_pending_limit_reached`. The controller looks at the first of each
   server's queue, not at all of it, on every pass.
