@@ -115,16 +115,18 @@ func (m *Manager) processPending(ctx context.Context) {
 	busy := m.busyServers()
 	for i := range pend {
 		b := &pend[i]
+		// One operation of a server is looked at, however many wait behind it.
+		if busy[b.ServerID] {
+			continue
+		}
 		srv, mine, err := m.server(b)
 		if !mine {
+			busy[b.ServerID] = true
 			continue
 		}
 		imports := b.Direction == models.DirDatabaseImport
 		if !imports && unusable != "" {
 			m.finish(b, models.BackupFailed, 0, unusable)
-			continue
-		}
-		if busy[b.ServerID] {
 			continue
 		}
 		if err != nil {

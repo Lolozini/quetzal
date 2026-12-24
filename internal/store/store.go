@@ -1340,7 +1340,12 @@ func (s *Store) BackupSecrets(cfg *models.BackupConfig) (accessKey, secretKey, r
 
 // ---- Backups ----
 
-// CreateBackup inserts a backup/restore operation record.
+// ErrTooManyBackupsPending means MaxPendingBackups backups of the server
+// already wait.
+var ErrTooManyBackupsPending = fmt.Errorf("a server can have at most %d backups waiting", models.MaxPendingBackups)
+
+// CreateBackup inserts a backup/restore operation record, unless it is one more
+// backup to wait behind MaxPendingBackups of them.
 func (s *Store) CreateBackup(b *models.Backup) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		srv, err := lockServer(tx, b.ServerID)
@@ -1349,6 +1354,16 @@ func (s *Store) CreateBackup(b *models.Backup) error {
 		}
 		if srv.Transfer != nil {
 			return ErrTransferActive
+		}
+		if b.Direction == models.DirBackup && b.Phase == models.BackupPending {
+			var n int64
+			if err := tx.Model(&models.Backup{}).Where("server_id = ? AND direction = ? AND phase = ?",
+				b.ServerID, models.DirBackup, models.BackupPending).Count(&n).Error; err != nil {
+				return err
+			}
+			if n >= models.MaxPendingBackups {
+				return ErrTooManyBackupsPending
+			}
 		}
 		return tx.Create(b).Error
 	})

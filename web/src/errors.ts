@@ -36,6 +36,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   backup_target_refused: (t, p) => withDetail(t, t("the backup target was refused"), p),
   backup_target_superadmin_only: (t) => t("only a superadmin can change where backups go, their keys and their password"),
   backups_not_configured: (t) => t("backups are not configured"),
+  backups_pending_limit_reached: (t, p) => t("{max} backups of this server are already waiting, the most it can have. Wait for one to start, or cancel one.", p),
   body_unreadable: (t) => t("could not read body"),
   channel_not_found: (t) => t("channel not found"),
   channel_recipient_not_member: (t, p) => t("Through the panel's mail server, a server's channel writes only to its owner and subusers, and {address} is not one. Give the channel an SMTP server of its own to write to it.", p),

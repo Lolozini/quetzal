@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
@@ -118,5 +119,35 @@ func TestAPendingOperationIsClaimedBeforeItsJob(t *testing.T) {
 	}
 	if ok, _ := st.ClaimBackup(b.ID, "again", "", nil, "", "", "", 0); ok {
 		t.Error("a running restore was taken up a second time")
+	}
+}
+
+// A pass looks at one operation of each server, however many wait behind it.
+func TestAPassReadsOneOperationOfEachServer(t *testing.T) {
+	m, st, srv, _, _ := dbFixture(t, true)
+	waiting := make([]models.Backup, 200)
+	for i := range waiting {
+		waiting[i] = models.Backup{ServerID: srv.ID, Direction: models.DirBackup, Phase: models.BackupPending}
+	}
+	if err := st.DB().Create(&waiting).Error; err != nil {
+		t.Fatal(err)
+	}
+	for name, only := range map[string]func(uint) bool{
+		"its cluster":     nil,
+		"another cluster": func(uint) bool { return false },
+	} {
+		reads := 0
+		if err := st.DB().Callback().Query().After("gorm:query").Replace("count", func(tx *gorm.DB) {
+			if tx.Statement.Table == "servers" {
+				reads++
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		m.Only = only
+		m.processPending(context.Background())
+		if reads > 10 {
+			t.Errorf("%s: the server was read %d times", name, reads)
+		}
 	}
 }

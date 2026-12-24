@@ -98,6 +98,9 @@ releases may include breaking changes).
 
 ### Security
 
+- At most 20 backups of a server may wait to run; one more is refused with
+  `backups_pending_limit_reached`. The controller looks at the first of each
+  server's queue, not at all of it, on every pass.
 - `<service>.<namespace>.svc.<domain>` is taken for a Service only under the
   cluster's own domain or `cluster.local`. Under any other, as the address of a
   database host, a backup target or the panel, it opened the way to that

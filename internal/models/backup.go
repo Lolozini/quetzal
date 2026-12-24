@@ -63,6 +63,11 @@ const (
 	BackupDeleting BackupPhase = "Deleting"
 )
 
+// MaxPendingBackups bounds how many backups of one server may wait. They run one
+// at a time, and the controller goes over all that wait on every pass, for
+// every tenant's servers.
+const MaxPendingBackups = 20
+
 // Backup records one operation on a server's data -- a backup, a restore, or a
 // database import -- driven to completion by the controller via a one-shot Job.
 // A backup maps to a restic snapshot (tagged with the backup ID).

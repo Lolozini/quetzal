@@ -1877,13 +1877,14 @@ paths:
         server's .quetzalignore lists, at the root of its files, with the
         syntax of a .gitignore (32 KiB, 256 patterns and 16 wildcards a
         pattern at most); a list it cannot apply makes it copy every file,
-        and its message says why.
+        and its message says why. At most 20 backups of a server may wait.
       responses:
         "202":
           description: Backup requested
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Backup" }
+        "409": { description: 20 backups of the server already wait (backups_pending_limit_reached) }
   /api/servers/{id}/backups/{bid}/restore:
     parameters:
       - $ref: "#/components/parameters/ServerId"
@@ -2807,6 +2808,7 @@ components:
         - backup_target_refused
         - backup_target_superadmin_only
         - backups_not_configured
+        - backups_pending_limit_reached
         - body_unreadable
         - channel_not_found
         - channel_recipient_not_member
