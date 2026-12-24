@@ -172,6 +172,11 @@ func (s *Server) handleCopyFile(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "copy_source_required", "choose a file or folder to copy")
 		return
 	}
+	done, ok := s.fileJob(w, r, srv)
+	if !ok {
+		return
+	}
+	defer done()
 	src := jail(root, rel)
 	cmd := fileCommand(root, "copy", src)
 	for _, c := range copyCandidates(path.Base(rel)) {
@@ -206,6 +211,11 @@ func (s *Server) handleCompressFiles(w http.ResponseWriter, r *http.Request) {
 	if outsideRoot(w, req.Root) {
 		return
 	}
+	done, ok := s.fileJob(w, r, srv)
+	if !ok {
+		return
+	}
+	defer done()
 	name := "archive-" + time.Now().UTC().Format("2006-01-02-150405") + ".tar.gz"
 	cmd := append(fileCommand(root, "compress", jail(root, req.Root), name), req.Files...)
 	ctx, cancel := context.WithTimeout(r.Context(), fileJobTimeout)
@@ -268,6 +278,11 @@ func (s *Server) handleDecompressFile(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "archive_format_unsupported", "not an archive that can be extracted (.zip, .tar, .tar.gz/.tgz, .tar.bz2, .tar.xz)")
 		return
 	}
+	done, ok := s.fileJob(w, r, srv)
+	if !ok {
+		return
+	}
+	defer done()
 	cmd := fileCommand(root, "decompress", jail(root, req.Path), format)
 	ctx, cancel := context.WithTimeout(r.Context(), fileJobTimeout)
 	defer cancel()

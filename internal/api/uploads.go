@@ -292,6 +292,13 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if up.Kind == models.UploadArchive {
+		done, ok := s.fileJob(w, r, srv)
+		if !ok {
+			return
+		}
+		defer done()
+	}
 	if !s.lockUpload(w, up, fileJobTimeout+time.Minute) {
 		return
 	}

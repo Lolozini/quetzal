@@ -533,6 +533,11 @@ func (s *Server) handleArchiveFile(w http.ResponseWriter, r *http.Request) {
 	if name == "/" || name == "." || name == "" {
 		name = "files"
 	}
+	done, ok := s.fileJob(w, r, srv)
+	if !ok {
+		return
+	}
+	defer done()
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+sanitizeFilename(name)+`.tar.gz"`)
 	cmd := fileCommand(root, "archive", full)
@@ -560,6 +565,11 @@ func (s *Server) handleExtractArchive(w http.ResponseWriter, r *http.Request) {
 	if strings.EqualFold(r.URL.Query().Get("format"), "zip") {
 		format = "zip"
 	}
+	done, ok := s.fileJob(w, r, srv)
+	if !ok {
+		return
+	}
+	defer done()
 	body := http.MaxBytesReader(w, r.Body, 2<<30) // 2 GiB cap
 	ctx, cancel := context.WithTimeout(r.Context(), extractTimeout)
 	defer cancel()
@@ -573,7 +583,8 @@ func (s *Server) handleExtractArchive(w http.ResponseWriter, r *http.Request) {
 
 // maxRetriableWrite bounds how much of an upload is held in memory so a failed
 // write can be retried. Editor saves and config files sit far below it; a larger
-// body still streams straight through, but gets a single attempt.
+// body still streams straight through, but gets a single attempt. All of them
+// together stay under writeBufferTotal.
 const maxRetriableWrite = 8 << 20 // 8 MiB
 
 func (s *Server) handleWriteFile(w http.ResponseWriter, r *http.Request) {
@@ -592,7 +603,8 @@ func (s *Server) handleWriteFile(w http.ResponseWriter, r *http.Request) {
 	expected := ""
 	if r.ContentLength >= 0 {
 		expected = strconv.FormatInt(r.ContentLength, 10)
-		if r.ContentLength <= maxRetriableWrite {
+		if n := r.ContentLength; n <= maxRetriableWrite && s.work.writeBuffer.take(struct{}{}, n, writeBufferTotal) {
+			defer s.work.writeBuffer.give(struct{}{}, n)
 			buf, err := io.ReadAll(body)
 			if err != nil {
 				writeCode(w, http.StatusBadRequest, "body_unreadable", "could not read body")

@@ -1412,6 +1412,8 @@ paths:
             schema: { type: string, format: binary }
       responses:
         "204": { description: Written }
+        "409": { description: "The files cannot be touched now, or no longer (`file_access_changed`)" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /api/servers/{id}/files/archive:
     parameters:
       - $ref: "#/components/parameters/ServerId"
@@ -2743,7 +2745,7 @@ components:
                   version: { type: integer }
                   servers: { type: integer, description: Servers created from that template }
     RateLimited:
-      description: Too many requests
+      description: Too many requests, or too much under way at once
       headers:
         Retry-After:
           schema: { type: integer }
@@ -2856,8 +2858,10 @@ components:
         - expose_type_invalid
         - expose_without_ports
         - file_access_changed
+        - file_jobs_too_many
         - file_name_duplicate
         - file_name_invalid
+        - file_requests_too_many
         - files_required
         - files_starting
         - files_too_many

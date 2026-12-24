@@ -55,6 +55,10 @@ releases may include breaking changes).
   server, and a server 16 in all; a session has at most 128 files open. A client
   that goes over is told so. The SFTP container's memory limit goes from 64 to
   128 MiB, so the data-manager pod of the servers with SFTP on restarts once.
+- An account can have 32 file operations under way at once, and 3 copies,
+  archives or extractions on one server, which takes 6 in all. One more answers
+  429 with `file_requests_too_many` or `file_jobs_too_many`. `HEAD` on a file's
+  content or archive answers 405: it read the whole file for nobody.
 
 ### Fixed
 

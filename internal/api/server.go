@@ -58,6 +58,8 @@ type Server struct {
 	// execHook replaces console.Exec for the file handlers; tests run the
 	// scripts locally with it.
 	execHook func(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, ns, pod string, cmd []string, stdin io.Reader, stdout io.Writer) error
+	// work counts what is under way, to bound it (filelimits.go).
+	work workLimits
 	// Secure marks cookies Secure (set when served over HTTPS).
 	Secure bool
 	// NodePortMin/NodePortMax bound the control-plane node port pool (0 = use
@@ -313,26 +315,26 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/servers/{id}/install-log", s.auth(s.handleInstallLog))
 	mux.Handle("GET /api/servers/{id}/console", s.auth(s.handleConsole))
 	// File manager (exec into the running pod; requires the files permission).
-	mux.Handle("GET /api/servers/{id}/files", s.auth(s.handleListFiles))
-	mux.Handle("GET /api/servers/{id}/files/content", s.auth(s.handleReadFile))
-	mux.Handle("GET /api/servers/{id}/files/archive", s.auth(s.handleArchiveFile))
-	mux.Handle("PUT /api/servers/{id}/files/content", s.auth(s.handleWriteFile))
-	mux.Handle("POST /api/servers/{id}/files/extract", s.auth(s.handleExtractArchive))
-	mux.Handle("POST /api/servers/{id}/files/mkdir", s.auth(s.handleMkdir))
-	mux.Handle("POST /api/servers/{id}/files/rename", s.auth(s.handleRenameFile))
-	mux.Handle("DELETE /api/servers/{id}/files", s.auth(s.handleDeleteFile))
-	mux.Handle("POST /api/servers/{id}/files/copy", s.auth(s.handleCopyFile))
-	mux.Handle("POST /api/servers/{id}/files/delete", s.auth(s.handleBulkDelete))
-	mux.Handle("POST /api/servers/{id}/files/move", s.auth(s.handleBulkMove))
-	mux.Handle("POST /api/servers/{id}/files/compress", s.auth(s.handleCompressFiles))
-	mux.Handle("POST /api/servers/{id}/files/decompress", s.auth(s.handleDecompressFile))
+	mux.Handle("GET /api/servers/{id}/files", s.fileAuth(s.handleListFiles))
+	mux.Handle("GET /api/servers/{id}/files/content", s.fileAuth(downloadOnly(s.handleReadFile)))
+	mux.Handle("GET /api/servers/{id}/files/archive", s.fileAuth(downloadOnly(s.handleArchiveFile)))
+	mux.Handle("PUT /api/servers/{id}/files/content", s.fileAuth(s.handleWriteFile))
+	mux.Handle("POST /api/servers/{id}/files/extract", s.fileAuth(s.handleExtractArchive))
+	mux.Handle("POST /api/servers/{id}/files/mkdir", s.fileAuth(s.handleMkdir))
+	mux.Handle("POST /api/servers/{id}/files/rename", s.fileAuth(s.handleRenameFile))
+	mux.Handle("DELETE /api/servers/{id}/files", s.fileAuth(s.handleDeleteFile))
+	mux.Handle("POST /api/servers/{id}/files/copy", s.fileAuth(s.handleCopyFile))
+	mux.Handle("POST /api/servers/{id}/files/delete", s.fileAuth(s.handleBulkDelete))
+	mux.Handle("POST /api/servers/{id}/files/move", s.fileAuth(s.handleBulkMove))
+	mux.Handle("POST /api/servers/{id}/files/compress", s.fileAuth(s.handleCompressFiles))
+	mux.Handle("POST /api/servers/{id}/files/decompress", s.fileAuth(s.handleDecompressFile))
 	// Uploads in pieces, each short enough for any proxy in front of the panel.
-	mux.Handle("GET /api/servers/{id}/uploads", s.auth(s.handleListUploads))
-	mux.Handle("POST /api/servers/{id}/uploads", s.auth(s.handleCreateUpload))
-	mux.Handle("GET /api/servers/{id}/uploads/{uid}", s.auth(s.handleGetUpload))
-	mux.Handle("PUT /api/servers/{id}/uploads/{uid}", s.auth(s.handlePutUploadChunk))
-	mux.Handle("POST /api/servers/{id}/uploads/{uid}/complete", s.auth(s.handleCompleteUpload))
-	mux.Handle("DELETE /api/servers/{id}/uploads/{uid}", s.auth(s.handleDeleteUpload))
+	mux.Handle("GET /api/servers/{id}/uploads", s.fileAuth(s.handleListUploads))
+	mux.Handle("POST /api/servers/{id}/uploads", s.fileAuth(s.handleCreateUpload))
+	mux.Handle("GET /api/servers/{id}/uploads/{uid}", s.fileAuth(s.handleGetUpload))
+	mux.Handle("PUT /api/servers/{id}/uploads/{uid}", s.fileAuth(s.handlePutUploadChunk))
+	mux.Handle("POST /api/servers/{id}/uploads/{uid}/complete", s.fileAuth(s.handleCompleteUpload))
+	mux.Handle("DELETE /api/servers/{id}/uploads/{uid}", s.fileAuth(s.handleDeleteUpload))
 	mux.Handle("GET /api/servers/{id}/schedules", s.auth(s.handleListSchedules))
 	mux.Handle("POST /api/servers/{id}/schedules", s.auth(s.handleCreateSchedule))
 	mux.Handle("PATCH /api/servers/{id}/schedules/{sid}", s.auth(s.handleUpdateSchedule))
