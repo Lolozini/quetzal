@@ -126,6 +126,8 @@ what its holders set: the clusters (the audit log's `cluster.create` and
   for all of them together. Neither counts the tables made with `CREATE
   TEMPORARY TABLE`, and MariaDB before 11.5 has no such limits: past 2 GiB in
   all, the node replaces the pod, and the database is away for a few seconds.
+- If a remote cluster's kubeconfig names an address that redirects, put the API
+  server's own address in it.
 
 ## Upgrade with Helm
 

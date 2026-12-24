@@ -132,6 +132,8 @@ releases may include breaking changes).
     instead of the node's disk, its queries take 512 MiB of it each and 1.5 GiB
     together, and it uses 2 CPUs at most.
   - A managed host is started once its network policy is in place, not before.
+- What a remote cluster answers is held to 64 MiB, a redirect from it is refused,
+  and its nodes are counted without being read whole.
 
 ## [0.21.5] - 2026-12-12
 
