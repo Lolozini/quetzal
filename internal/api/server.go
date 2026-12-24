@@ -99,6 +99,9 @@ type Server struct {
 	// ChannelTestLimiter counts, by account, the test deliveries it has a
 	// notification channel make.
 	ChannelTestLimiter *ratelimit.Limiter
+	// ChannelRecipientLimiter counts, by account, the addresses it has a
+	// server's channel checked against those of the server's members.
+	ChannelRecipientLimiter *ratelimit.Limiter
 	// ConfirmMailLimiter counts, by account, the confirmation links it has
 	// the panel mail to an address of its choosing.
 	ConfirmMailLimiter *ratelimit.Limiter
@@ -182,9 +185,11 @@ func New(st *store.Store, cs kubernetes.Interface, cfg *rest.Config) *Server {
 		TestMailLimiter:    ratelimit.New(10, time.Hour),
 		ChannelTestLimiter: ratelimit.New(20, time.Hour),
 		ConfirmMailLimiter: ratelimit.New(5, time.Hour),
-		Mailer:             notify.Send,
-		processKey:         newProcessKey(),
-		Fetch:              safefetch.Get,
+		// A channel to every member of a large server fits several times over.
+		ChannelRecipientLimiter: ratelimit.New(60, time.Hour),
+		Mailer:                  notify.Send,
+		processKey:              newProcessKey(),
+		Fetch:                   safefetch.Get,
 		CheckBucket: func(ctx context.Context, t objectstore.Target) error {
 			return objectstore.CheckBucket(ctx, t, nil)
 		},
@@ -215,6 +220,7 @@ func (s *Server) GCRateLimiters() {
 	s.InviteLimiter.GC()
 	s.TestMailLimiter.GC()
 	s.ChannelTestLimiter.GC()
+	s.ChannelRecipientLimiter.GC()
 }
 
 // clientIP returns the caller's IP, honoring X-Forwarded-For only when behind a

@@ -1,18 +1,23 @@
 package api
 
 import (
+	"cmp"
 	"errors"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/notify"
+	"github.com/lolozini/quetzal/internal/store"
 )
 
 // channelDTO is the API view of a channel: secret config values are never
@@ -96,20 +101,24 @@ type channelPatch struct {
 }
 
 // authorizeChannelScope gates access by the channel's scope: global channels are
-// admin-only; server-scoped ones require PermSettings on that server.
-func (s *Server) authorizeChannelScope(w http.ResponseWriter, r *http.Request, serverID uint) bool {
+// admin-only; server-scoped ones require PermSettings on that server. A server
+// the caller may not see is answered like one that does not exist, with notFound.
+func (s *Server) authorizeChannelScope(w http.ResponseWriter, r *http.Request, serverID uint, notFound func()) bool {
 	if serverID == 0 {
 		return s.requireAdminPerm(w, r, models.AdminPermNotifications)
 	}
+	u := userFrom(r.Context())
 	srv, err := s.Store.GetServer(serverID)
-	if err != nil {
-		writeCode(w, http.StatusNotFound, "server_not_found", "server not found")
-		return false
-	}
-	if u := userFrom(r.Context()); s.can(u, srv, models.PermSettings) {
+	switch {
+	case err != nil:
+		notFound()
+	case s.can(u, srv, models.PermSettings):
 		return !refuseSuspended(w, u, srv)
+	case s.can(u, srv, models.PermView):
+		writeCode(w, http.StatusForbidden, "permission_denied", "insufficient permissions")
+	default:
+		notFound()
 	}
-	writeCode(w, http.StatusForbidden, "permission_denied", "insufficient permissions")
 	return false
 }
 
@@ -119,6 +128,37 @@ func validChannelType(t models.ChannelType) bool {
 		return true
 	}
 	return false
+}
+
+// checkChannelName checks a channel's name as sent: one line, of a length a
+// table and a mail can show.
+func checkChannelName(name string) error {
+	if utf8.RuneCountInString(name) > models.MaxChannelNameLength {
+		return apierr.Newf("name_too_long", apierr.Params{"max": models.MaxChannelNameLength}, "name is longer than %d characters", models.MaxChannelNameLength)
+	}
+	if strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return apierr.New("name_multiline", "name must be a single line of text")
+	}
+	return nil
+}
+
+// checkChannelSettings refuses, among the settings sent, one the channel's type
+// does not have, and one too long to be what it is named.
+func checkChannelSettings(t models.ChannelType, cfg map[string]string) error {
+	for _, k := range slices.Sorted(maps.Keys(cfg)) {
+		if !slices.Contains(models.ChannelConfigKeys[t], k) {
+			if len(k) > 40 {
+				k = k[:40] + "…"
+			}
+			return apierr.Newf("channel_setting_unknown", apierr.Params{"setting": k, "type": t},
+				"%q is not a setting of a channel of type %s: those are %s", k, t, strings.Join(models.ChannelConfigKeys[t], ", "))
+		}
+		if len(cfg[k]) > models.MaxChannelSettingLength {
+			return apierr.Newf("channel_setting_too_long", apierr.Params{"setting": k, "max": models.MaxChannelSettingLength},
+				"%s is longer than %d characters", k, models.MaxChannelSettingLength)
+		}
+	}
+	return nil
 }
 
 // validateChannelConfig checks a channel's settings: the keys its type needs,
@@ -200,6 +240,34 @@ func (s *Server) checkMemberRecipients(serverID uint, to string) error {
 	return nil
 }
 
+// admitRecipients counts the addresses new to a server's channel on the panel's
+// mail server, and answers 429 past the limit. Whether one is refused says
+// whether a member of the server has it, and who may set up a channel need not
+// know the members' addresses: counted, they cannot be tried one after another.
+// The caller's own is not, nor those the channel already has, and an
+// administrator of the accounts sees them all anyway.
+func (s *Server) admitRecipients(w http.ResponseWriter, u *models.User, serverID uint, t models.ChannelType, cfg, prev map[string]string) bool {
+	if !panelRelayServerChannel(serverID, t, cfg) || u.HasAdminPerm(models.AdminPermUsers) {
+		return true
+	}
+	known := []string{strings.ToLower(u.Email)}
+	if prev != nil && panelRelayServerChannel(serverID, t, prev) {
+		known = append(known, notify.Recipients(strings.ToLower(prev["to"]))...)
+	}
+	key := strconv.FormatUint(uint64(u.ID), 10)
+	for _, addr := range notify.Recipients(strings.ToLower(cfg["to"])) {
+		if slices.Contains(known, addr) {
+			continue
+		}
+		known = append(known, addr)
+		if !s.ChannelRecipientLimiter.Allow(key) {
+			tooManyRequests(w, s.ChannelRecipientLimiter.RetryAfter(key))
+			return false
+		}
+	}
+	return true
+}
+
 // panelRelayServerChannel says whether a channel is a server's, sending
 // through the panel's SMTP server, which then ignores any "from" it holds.
 func panelRelayServerChannel(serverID uint, t models.ChannelType, cfg map[string]string) bool {
@@ -216,11 +284,20 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "channel_type_unknown", "unknown channel type")
 		return
 	}
-	if !s.authorizeChannelScope(w, r, req.ServerID) {
+	if !s.authorizeChannelScope(w, r, req.ServerID, func() {
+		writeCode(w, http.StatusNotFound, "server_not_found", "server not found")
+	}) {
+		return
+	}
+	if err := cmp.Or(checkChannelName(strings.TrimSpace(req.Name)), checkChannelSettings(req.Type, req.Config)); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	if req.Config == nil {
 		req.Config = map[string]string{}
+	}
+	if !s.admitRecipients(w, userFrom(r.Context()), req.ServerID, req.Type, req.Config, nil) {
+		return
 	}
 	if bad := s.validateChannelConfig(userFrom(r.Context()), req.ServerID, req.Type, req.Config, nil); bad != nil {
 		writeErr(w, bad.code, bad.err)
@@ -233,8 +310,18 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 	c := &models.NotificationChannel{
 		Name: strings.TrimSpace(req.Name), Type: req.Type, Enabled: req.Enabled,
 		ServerID: req.ServerID, Events: cleanEvents(req.Events),
+		SetByID: userFrom(r.Context()).ID,
 	}
 	if err := s.Store.CreateChannel(c, req.Config); err != nil {
+		if errors.Is(err, store.ErrTooManyChannels) {
+			max := store.ChannelLimit(req.ServerID)
+			msg := "this server already has %d notification channels, the most it can have; delete one first"
+			if req.ServerID == 0 {
+				msg = "there are already %d global notification channels, the most there can be; delete one first"
+			}
+			writeErr(w, http.StatusConflict, apierr.Newf("channel_limit_reached", apierr.Params{"max": max}, msg, max))
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "could not create channel")
 		return
 	}
@@ -242,6 +329,9 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, s.maskChannel(c))
 }
 
+// handleListChannels lists the global channels. The servers' own come with them
+// for an administrator of the servers, who may read each one by its id; managing
+// the global channels does not give that.
 func (s *Server) handleListChannels(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdminPerm(w, r, models.AdminPermNotifications) {
 		return
@@ -251,8 +341,12 @@ func (s *Server) handleListChannels(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not list channels")
 		return
 	}
+	servers := userFrom(r.Context()).HasAdminPerm(models.AdminPermServers)
 	out := make([]channelDTO, 0, len(cs))
 	for i := range cs {
+		if cs[i].ServerID != 0 && !servers {
+			continue
+		}
 		out = append(out, s.maskChannel(&cs[i]))
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -282,12 +376,14 @@ func (s *Server) lookupChannel(w http.ResponseWriter, r *http.Request) (*models.
 		writeCode(w, http.StatusBadRequest, "invalid_id", "invalid id")
 		return nil, false
 	}
+	notFound := func() { writeCode(w, http.StatusNotFound, "channel_not_found", "channel not found") }
 	c, err := s.Store.GetChannel(id)
-	if err != nil {
-		writeCode(w, http.StatusNotFound, "channel_not_found", "channel not found")
+	// An account that administers nothing learns nothing of global channels.
+	if err != nil || (c.ServerID == 0 && !userFrom(r.Context()).IsAnyAdmin()) {
+		notFound()
 		return nil, false
 	}
-	if !s.authorizeChannelScope(w, r, c.ServerID) {
+	if !s.authorizeChannelScope(w, r, c.ServerID, notFound) {
 		return nil, false
 	}
 	return c, true
@@ -302,21 +398,34 @@ func (s *Server) handleGetChannel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.lookupChannel(w, r)
-	if !ok {
-		return
-	}
+	// The body first: the channel, and the caller's rights on it, are as they are
+	// once it is all there.
 	var patch channelPatch
 	if err := decodeJSON(r, &patch); err != nil {
 		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
+		return
+	}
+	c, ok := s.lookupChannel(w, r)
+	if !ok {
 		return
 	}
 	// Scope (serverId) and type are immutable; recreate to change them. Only the
 	// fields the caller sent are applied — an omitted "enabled" must not read as
 	// false and silently mute the channel.
 	req := channelRequest{Config: patch.Config}
+	if err := checkChannelSettings(c.Type, patch.Config); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	if patch.Name != nil {
-		c.Name = strings.TrimSpace(*patch.Name)
+		// One kept as it is may be from before the check.
+		if name := strings.TrimSpace(*patch.Name); name != c.Name {
+			if err := checkChannelName(name); err != nil {
+				writeErr(w, http.StatusBadRequest, err)
+				return
+			}
+			c.Name = name
+		}
 	}
 	if patch.Enabled != nil {
 		c.Enabled = *patch.Enabled
@@ -332,6 +441,7 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 	// Merge config: keep stored secrets unless a new non-empty value is supplied;
 	// non-secret keys are taken from the request when provided.
 	var merged map[string]string
+	moved := false // the channel sends elsewhere
 	if req.Config != nil {
 		existing, err := s.Store.ChannelConfig(c)
 		if err != nil {
@@ -344,7 +454,10 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 		}
 		merged = map[string]string{}
 		for k, v := range existing {
-			merged[k] = v
+			// One the type does not have was accepted once, and never used.
+			if slices.Contains(models.ChannelConfigKeys[c.Type], k) {
+				merged[k] = v
+			}
 		}
 		for k, v := range req.Config {
 			if secretKeys[k] && strings.TrimSpace(v) == "" {
@@ -367,6 +480,9 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
+		if !s.admitRecipients(w, userFrom(r.Context()), c.ServerID, c.Type, merged, existing) {
+			return
+		}
 		if bad := s.validateChannelConfig(userFrom(r.Context()), c.ServerID, c.Type, merged, existing); bad != nil {
 			writeErr(w, bad.code, bad.err)
 			return
@@ -374,8 +490,26 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 		if panelRelayServerChannel(c.ServerID, c.Type, merged) {
 			delete(merged, "from") // set before the rule above, and unused since
 		}
+		for _, k := range models.ChannelDestinationKeys[c.Type] {
+			moved = moved || strings.TrimSpace(merged[k]) != strings.TrimSpace(existing[k])
+		}
+		if maps.Equal(merged, existing) {
+			merged = nil // nothing to write over what another request may be saving
+		}
+	}
+	// Whoever changes where the channel sends answers for it, not who saves it as
+	// it is: the address may be masked. So does whoever saves as enabled one that
+	// nobody answers for any longer, which is how it is taken over.
+	vouched, err := s.Store.ChannelStillVouchedFor(c)
+	c.SetByID = 0 // left as it is
+	if moved || (err == nil && !vouched && patch.Enabled != nil && *patch.Enabled) {
+		c.SetByID = userFrom(r.Context()).ID
 	}
 	if err := s.Store.UpdateChannel(c, merged); err != nil {
+		if errors.Is(err, store.ErrChannelChanged) {
+			writeCode(w, http.StatusConflict, "channel_changed", "the channel was changed meanwhile: look at it again before saving")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "could not update channel")
 		return
 	}
@@ -437,7 +571,7 @@ func (s *Server) handleTestChannel(w http.ResponseWriter, r *http.Request) {
 	// A test that gets through proves the channel works again -- typically just
 	// after its URL was fixed -- so the failure it was showing is cleared now
 	// rather than at the next real event, which may be days away.
-	if err := s.Store.RecordChannelResult(c.ID, time.Now(), ""); err != nil {
+	if err := s.Store.RecordChannelResult(c.ID, 0, time.Now(), ""); err != nil {
 		log.Printf("notify: channel %d: record test delivery: %v", c.ID, err)
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -499,11 +633,11 @@ func (s *Server) handleEventTypes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, models.EventTypes)
 }
 
-// cleanEvents trims and drops empty event-type filters.
+// cleanEvents trims event-type filters, and drops the empty and the repeated.
 func cleanEvents(in []string) []string {
 	var out []string
 	for _, e := range in {
-		if e = strings.TrimSpace(e); e != "" {
+		if e = strings.TrimSpace(e); e != "" && !slices.Contains(out, e) {
 			out = append(out, e)
 		}
 	}

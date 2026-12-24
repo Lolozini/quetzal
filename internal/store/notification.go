@@ -17,18 +17,52 @@ import (
 
 // ---- Notification channels ----
 
-// CreateChannel stores a channel, encrypting its config map into ConfigEnc.
+// ErrTooManyChannels means the server, or the panel for a global channel,
+// already has as many as it may.
+var ErrTooManyChannels = errors.New("too many notification channels")
+
+// ChannelLimit is how many channels a server may have, or the panel for
+// serverID 0.
+func ChannelLimit(serverID uint) int {
+	if serverID == 0 {
+		return models.MaxGlobalChannels
+	}
+	return models.MaxChannelsPerServer
+}
+
+// CreateChannel stores a channel, encrypting its config map into ConfigEnc,
+// unless there are ChannelLimit of them. The server's row serializes the count
+// across API replicas, as in CreateSchedule.
 func (s *Store) CreateChannel(c *models.NotificationChannel, config map[string]string) error {
 	enc, err := s.SealSecrets(config)
 	if err != nil {
 		return err
 	}
 	c.ConfigEnc = enc
-	return s.db.Create(c).Error
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		var srv []models.Server
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", c.ServerID).Find(&srv).Error; err != nil {
+			return err
+		}
+		var n int64
+		if err := tx.Model(&models.NotificationChannel{}).Where("server_id = ?", c.ServerID).Count(&n).Error; err != nil {
+			return err
+		}
+		if n >= int64(ChannelLimit(c.ServerID)) {
+			return ErrTooManyChannels
+		}
+		return tx.Create(c).Error
+	})
 }
 
+// ErrChannelChanged means a channel's settings are no longer the ones an update
+// started from.
+var ErrChannelChanged = errors.New("the channel was changed meanwhile")
+
 // UpdateChannel persists a channel's metadata and, when config is non-nil,
-// re-encrypts and replaces its settings. A nil config leaves credentials intact.
+// re-encrypts and replaces its settings. A nil config leaves credentials intact,
+// and a SetByID of 0 who set the channel up. Either is written only over the
+// settings c was read with (ErrChannelChanged otherwise).
 func (s *Store) UpdateChannel(c *models.NotificationChannel, config map[string]string) error {
 	// The update is struct-shaped, with the columns named explicitly so zero
 	// values (Enabled=false, an emptied event list) are still written. A
@@ -40,7 +74,15 @@ func (s *Store) UpdateChannel(c *models.NotificationChannel, config map[string]s
 		Type:     c.Type,
 		Enabled:  c.Enabled,
 		ServerID: c.ServerID,
+		SetByID:  c.SetByID,
 		Events:   c.Events,
+	}
+	q := s.db.Model(&models.NotificationChannel{}).Where("id = ?", c.ID)
+	if c.SetByID != 0 || config != nil {
+		q = q.Where("config_enc = ?", c.ConfigEnc)
+	}
+	if c.SetByID != 0 {
+		cols = append(cols, "set_by_id")
 	}
 	if config != nil {
 		enc, err := s.SealSecrets(config)
@@ -50,8 +92,11 @@ func (s *Store) UpdateChannel(c *models.NotificationChannel, config map[string]s
 		upd.ConfigEnc = enc
 		cols = append(cols, "config_enc")
 	}
-	return s.db.Model(&models.NotificationChannel{}).Where("id = ?", c.ID).
-		Select(cols).Updates(upd).Error
+	res := q.Select(cols).Updates(upd)
+	if res.Error == nil && res.RowsAffected == 0 && (c.SetByID != 0 || config != nil) {
+		return ErrChannelChanged
+	}
+	return res.Error
 }
 
 // GetChannel returns a channel by ID.
@@ -64,6 +109,37 @@ func (s *Store) GetChannel(id uint) (*models.NotificationChannel, error) {
 		return nil, err
 	}
 	return &c, nil
+}
+
+// ChannelStillVouchedFor reports whether the account that chose where a server's
+// channel sends may still change the server's settings: it owns the server, has
+// that permission on it, or administers the servers.
+func (s *Store) ChannelStillVouchedFor(c *models.NotificationChannel) (bool, error) {
+	if c.ServerID == 0 || c.SetByID == 0 {
+		return true, nil
+	}
+	owner, err := s.ServerOwner(c.ServerID)
+	if err != nil {
+		return false, err
+	}
+	if owner == c.SetByID {
+		return true, nil
+	}
+	u, err := s.GetUser(c.SetByID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if u.HasAdminPerm(models.AdminPermServers) {
+		return true, nil
+	}
+	a, err := s.GetServerAccess(c.ServerID, u.ID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && a.Has(models.PermSettings), err
 }
 
 // ChannelConfig returns the decrypted settings map for a channel.
@@ -90,10 +166,11 @@ func (s *Store) ListChannelsForServer(serverID uint) ([]models.NotificationChann
 }
 
 // EnabledChannels returns all enabled channels, used by the dispatcher to match
-// against an event.
+// against an event. They come without their settings, which only a delivery
+// needs: GetChannel has them.
 func (s *Store) EnabledChannels() ([]models.NotificationChannel, error) {
 	var cs []models.NotificationChannel
-	if err := s.db.Where("enabled = ?", true).Find(&cs).Error; err != nil {
+	if err := s.db.Omit("config_enc").Where("enabled = ?", true).Find(&cs).Error; err != nil {
 		return nil, err
 	}
 	return cs, nil
@@ -104,22 +181,27 @@ func (s *Store) EnabledChannels() ([]models.NotificationChannel, error) {
 // given up on (which extends it). UpdateColumns rather than Updates, so that
 // delivery traffic does not move the channel's UpdatedAt -- that stamp says
 // when somebody last changed the channel.
-func (s *Store) RecordChannelResult(id uint, at time.Time, errMsg string) error {
+//
+// eventID is the event the channel is done with, so that it does not get it
+// again; 0 for a delivery that is not an event's, such as a test.
+func (s *Store) RecordChannelResult(id, eventID uint, at time.Time, errMsg string) error {
 	q := s.db.Model(&models.NotificationChannel{}).Where("id = ?", id)
+	cols := map[string]any{}
+	if eventID != 0 {
+		cols["last_event_id"] = eventID
+	}
 	if errMsg == "" {
-		return q.UpdateColumns(map[string]any{
-			"failure_streak":   0,
-			"last_delivery_at": at,
-		}).Error
+		cols["failure_streak"] = 0
+		cols["last_delivery_at"] = at
+		return q.UpdateColumns(cols).Error
 	}
 	if r := []rune(errMsg); len(r) > 500 {
 		errMsg = string(r[:500]) + "…"
 	}
-	return q.UpdateColumns(map[string]any{
-		"failure_streak": gorm.Expr("failure_streak + 1"),
-		"last_error":     errMsg,
-		"last_error_at":  at,
-	}).Error
+	cols["failure_streak"] = gorm.Expr("failure_streak + 1")
+	cols["last_error"] = errMsg
+	cols["last_error_at"] = at
+	return q.UpdateColumns(cols).Error
 }
 
 // DeleteChannel removes a channel.

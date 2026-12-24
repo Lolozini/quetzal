@@ -17,6 +17,21 @@ const (
 	ChannelEmail   ChannelType = "email"   // SMTP
 )
 
+// What a notification channel may hold. The dispatcher goes over the enabled
+// channels whenever there is something to deliver. A channel beyond these, made
+// before they were, keeps working.
+const (
+	// MaxChannelsPerServer bounds the channels of one server.
+	MaxChannelsPerServer = 20
+	// MaxGlobalChannels bounds the panel-wide ones, which administrators make.
+	MaxGlobalChannels = 100
+	// MaxChannelNameLength bounds a channel's name, in characters.
+	MaxChannelNameLength = 190
+	// MaxChannelSettingLength bounds each setting, in bytes: a list of some 150
+	// addresses.
+	MaxChannelSettingLength = 4096
+)
+
 // Event types. These mirror the audited actions plus controller-observed
 // lifecycle transitions, and are the values channels filter on.
 const (
@@ -187,6 +202,11 @@ type NotificationChannel struct {
 	// its channels.
 	ServerID uint `gorm:"index" json:"serverId"`
 
+	// SetByID is the account that last chose where a server's channel sends. The
+	// channel is served as long as that account may change the server's
+	// settings; 0, on one from before this was recorded, is not checked.
+	SetByID uint `gorm:"not null;default:0" json:"-"`
+
 	// Events is the allow-list of event types this channel receives. Empty is
 	// all of them but notification.*, which a channel gets when it lists them.
 	Events EventList `json:"events"`
@@ -205,6 +225,12 @@ type NotificationChannel struct {
 	LastError      string     `gorm:"size:512" json:"lastError,omitempty"`
 	LastErrorAt    *time.Time `json:"lastErrorAt,omitempty"`
 	LastDeliveryAt *time.Time `json:"lastDeliveryAt,omitempty"`
+
+	// LastEventID is the last event the dispatcher was done with for this
+	// channel. The outbox cursor stays behind the slowest channel, and this is
+	// what keeps the others from getting again, after a restart, what lies
+	// between the two.
+	LastEventID uint `gorm:"not null;default:0" json:"-"`
 }
 
 // EventList is a channel's event allow-list, stored as a JSON array. It carries
@@ -257,12 +283,23 @@ func (e *EventList) Scan(v any) error {
 	return nil
 }
 
-// Config keys per channel type (stored encrypted in ConfigEnc):
-//
-//	discord: url
-//	webhook: url, secret
-//	email:   host, port, username, password, from, to, tls ("starttls"|"tls"|"none")
-//
+// ChannelConfigKeys lists the settings of each channel type, stored encrypted in
+// ConfigEnc. An email channel's tls is "starttls", "tls" or "none".
+var ChannelConfigKeys = map[ChannelType][]string{
+	ChannelDiscord: {"url"},
+	ChannelWebhook: {"url", "secret"},
+	ChannelEmail:   {"host", "port", "username", "password", "from", "replyTo", "to", "tls"},
+}
+
+// ChannelDestinationKeys lists, per type, the settings that say where a channel
+// sends. An email channel's all count: but for the password, whoever saves it
+// sees them.
+var ChannelDestinationKeys = map[ChannelType][]string{
+	ChannelDiscord: {"url"},
+	ChannelWebhook: {"url"},
+	ChannelEmail:   {"host", "port", "username", "password", "from", "replyTo", "to", "tls"},
+}
+
 // SecretConfigKeys lists, per type, the keys that must be masked in API
 // responses (their presence is reported, never their value).
 var SecretConfigKeys = map[ChannelType][]string{

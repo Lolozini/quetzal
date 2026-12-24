@@ -2,8 +2,8 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"net"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -57,7 +57,7 @@ func TestDeliverToRejectsTenantSMTPOnLoopback(t *testing.T) {
 			if <-connected {
 				t.Error("tenant SMTP reached the internal listener")
 			}
-			if err == nil || !strings.Contains(err.Error(), safefetch.ErrBlocked.Error()) {
+			if err == nil || !errors.Is(err, safefetch.ErrBlocked) {
 				t.Errorf("delivery error = %v, want non-public destination refusal", err)
 			}
 		})
@@ -79,7 +79,7 @@ func TestDeliverToRejectsTenantSMTPPrivateDestinations(t *testing.T) {
 				"from": "panel@example.test", "to": "ops@example.test",
 			}
 			err := d.DeliverTo(ctx, channel, cfg, models.Event{Type: models.EventServerCrashed})
-			if err == nil || !strings.Contains(err.Error(), safefetch.ErrBlocked.Error()) {
+			if err == nil || !errors.Is(err, safefetch.ErrBlocked) {
 				t.Errorf("delivery to %s = %v, want non-public destination refusal", host, err)
 			}
 		})
@@ -161,7 +161,7 @@ func TestDeliverToRejectsTenantSMTPAfterDNSRebinding(t *testing.T) {
 	if err == nil {
 		t.Fatalf("tenant SMTP delivered to the rebound internal relay: %v", <-got)
 	}
-	if !strings.Contains(err.Error(), safefetch.ErrBlocked.Error()) {
+	if !errors.Is(err, safefetch.ErrBlocked) {
 		t.Errorf("delivery error = %v, want non-public destination refusal", err)
 	}
 }

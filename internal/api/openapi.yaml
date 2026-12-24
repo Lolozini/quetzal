@@ -2224,6 +2224,9 @@ paths:
     get:
       tags: [Notifications]
       summary: List global notification channels (admin)
+      description: >
+        An administrator with the `servers` permission is also given the servers'
+        own channels.
       responses:
         "200":
           description: OK
@@ -2246,7 +2249,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/NotificationChannel" }
-        "400": { description: "A setting is missing or invalid: an unknown event type, a url that is not http(s)" }
+        "400": { description: "A setting is missing or invalid: an unknown event type, a url that is not http(s), a setting the type does not have, a name longer than 190 characters, a setting longer than 4096" }
+        "409": { description: "The server already has 20 channels, or the panel 100 global ones" }
   /api/notifications/channels/{nid}:
     parameters:
       - { name: nid, in: path, required: true, schema: { type: integer } }
@@ -2808,11 +2812,15 @@ components:
         - backup_target_superadmin_only
         - backups_not_configured
         - body_unreadable
+        - channel_changed
+        - channel_limit_reached
         - channel_not_found
         - channel_recipient_not_member
         - channel_sender_fixed
         - channel_sender_required
         - channel_sender_superadmin_only
+        - channel_setting_too_long
+        - channel_setting_unknown
         - channel_smtp_required
         - channel_type_unknown
         - channel_url_invalid
