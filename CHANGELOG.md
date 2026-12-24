@@ -83,6 +83,8 @@ releases may include breaking changes).
 - A `$` in `.quetzalignore`, or in the path of an SQL file to import, is a
   character of the file's name. Kubernetes and restic took it for the start of a
   variable.
+- Reading a server's `.quetzalignore` stops at the 32 KiB it may have, where the
+  controller read a larger file whole before refusing it.
 
 ### Security
 

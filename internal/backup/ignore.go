@@ -193,7 +193,7 @@ func readIgnore(ctx context.Context, c cluster.Clients, srv *models.Server, root
 exec cat -- "$2"`
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	out := &cappedBuffer{max: maxIgnoreBytes}
+	out := &cappedBuffer{max: maxIgnoreBytes, full: cancel}
 	err = console.Exec(ctx, c.Clientset, c.Config, srv.Namespace, pod, []string{"sh", "-c", script, "sh", root, IgnoreFile}, nil, out)
 	if out.over {
 		return "", fmt.Errorf("it is larger than %d KiB", maxIgnoreBytes/1024)
@@ -220,18 +220,25 @@ func serving(p *corev1.Pod) bool {
 	return false
 }
 
-// cappedBuffer keeps what is written to it up to max bytes, and refuses more,
-// which ends the read.
+// cappedBuffer keeps what is written to it up to max bytes, and refuses more:
+// it then calls full, which ends the read. The buffer is not embedded: io.Copy
+// would fill it through its ReadFrom, past the cap.
 type cappedBuffer struct {
-	bytes.Buffer
+	buf  bytes.Buffer
 	max  int
 	over bool
+	full func()
 }
 
 func (b *cappedBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > b.max {
+	if b.buf.Len()+len(p) > b.max {
+		if !b.over && b.full != nil {
+			b.full()
+		}
 		b.over = true
 		return 0, errors.New("ignore file too large")
 	}
-	return b.Buffer.Write(p)
+	return b.buf.Write(p)
 }
+
+func (b *cappedBuffer) String() string { return b.buf.String() }

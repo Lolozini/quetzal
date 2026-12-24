@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -267,3 +268,25 @@ func TestARestoreWithoutItsListRestoresNothing(t *testing.T) {
 		t.Errorf("a Job was created: %v", jobs.Items[0].Name)
 	}
 }
+
+// The read of an ignore file stops at the size a list may have, whatever the
+// file holds.
+func TestReadingAnIgnoreFileStopsAtItsSize(t *testing.T) {
+	stopped := 0
+	out := &cappedBuffer{max: maxIgnoreBytes, full: func() { stopped++ }}
+	n, err := io.Copy(out, io.LimitReader(zeros{}, 100*maxIgnoreBytes))
+	if err == nil || !out.over || stopped != 1 {
+		t.Errorf("copied %d bytes: err %v, over %v, stopped %d times", n, err, out.over, stopped)
+	}
+	if got := len(out.String()); got > maxIgnoreBytes {
+		t.Errorf("kept %d bytes, want %d at most", got, maxIgnoreBytes)
+	}
+	full := &cappedBuffer{max: maxIgnoreBytes, full: func() { t.Error("a list of the size allowed was refused") }}
+	if _, err := io.Copy(full, io.LimitReader(zeros{}, maxIgnoreBytes)); err != nil || len(full.String()) != maxIgnoreBytes {
+		t.Errorf("kept %d bytes, err %v", len(full.String()), err)
+	}
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
