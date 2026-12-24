@@ -492,7 +492,10 @@ func (s *Server) handleCreateServerDatabase(w http.ResponseWriter, r *http.Reque
 	// Commit the reservation first, so every replica counts it while the
 	// remote operation is in flight (and after an uncertain remote failure).
 	if err := s.Store.CreateServerDatabase(d, password); err != nil {
-		if errors.Is(err, store.ErrDatabaseHostFull) {
+		if errors.Is(err, store.ErrTooManyDatabases) {
+			writeErr(w, http.StatusConflict, apierr.Newf("database_limit_reached", apierr.Params{"max": models.MaxDatabasesPerServer},
+				"a server can have at most %d databases; delete one first", models.MaxDatabasesPerServer))
+		} else if errors.Is(err, store.ErrDatabaseHostFull) {
 			writeErr(w, http.StatusConflict, err)
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())

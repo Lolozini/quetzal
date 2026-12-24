@@ -38,6 +38,11 @@ const (
 // could take them all. A plugin's pool is 10 connections, as a rule.
 const MaxDatabaseConnections = 50
 
+// MaxDatabasesPerServer bounds how many databases one server may have, on all
+// hosts together: they are shared by every tenant, and a host has no limit of
+// its own unless its administrator sets one.
+const MaxDatabasesPerServer = 10
+
 // DatabaseHost is a MySQL/MariaDB server Quetzal can provision databases on.
 // Admin credentials are stored encrypted at rest and never returned by the API.
 type DatabaseHost struct {

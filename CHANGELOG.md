@@ -113,6 +113,7 @@ releases may include breaking changes).
     limit when its password is rotated.
   - The account of a new database has rights on that database alone. It could
     also create others whose name differs from it by one character.
+  - A server has at most 10 databases (`database_limit_reached`).
   - Deleting a database whose host does not answer, or leaving the page
     meanwhile, no longer forgets it there with its account: the controller drops
     it later, and it counts for the server and the host until then.

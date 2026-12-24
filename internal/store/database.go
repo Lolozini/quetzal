@@ -192,6 +192,10 @@ func (s *Store) GetServerDatabase(id uint) (*models.ServerDatabase, error) {
 // ErrDatabaseHostFull means a host has no unreserved database capacity.
 var ErrDatabaseHostFull = errors.New("database host is at capacity")
 
+// ErrTooManyDatabases means the server already has MaxDatabasesPerServer
+// databases.
+var ErrTooManyDatabases = fmt.Errorf("a server can have at most %d databases", models.MaxDatabasesPerServer)
+
 // DatabaseSlotsUsed counts what takes room on a host: its databases, and those
 // deleted from the panel that it still has to drop.
 func (s *Store) DatabaseSlotsUsed(hostID uint) (int64, error) { return databaseSlotsUsed(s.db, hostID) }
@@ -205,6 +209,27 @@ func databaseSlotsUsed(tx *gorm.DB, hostID uint) (int64, error) {
 	return live + left, err
 }
 
+// serverDatabasesUsed counts a server's databases the same way. What a former
+// server of the same name left is not its own. It locks the server's row, which
+// serializes the count across API replicas.
+func serverDatabasesUsed(tx *gorm.DB, serverID uint) (int64, error) {
+	var srv []models.Server
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", serverID).Find(&srv).Error; err != nil {
+		return 0, err
+	}
+	var live, left int64
+	if err := tx.Model(&models.ServerDatabase{}).Where("server_id = ?", serverID).Count(&live).Error; err != nil {
+		return 0, err
+	}
+	if len(srv) == 1 {
+		if err := tx.Model(&models.DatabaseCleanup{}).
+			Where("slug = ? AND created_at >= ?", srv[0].Slug, srv[0].CreatedAt).Count(&left).Error; err != nil {
+			return 0, err
+		}
+	}
+	return live + left, nil
+}
+
 // CreateServerDatabase reserves a host slot and stores the sealed credentials
 // before remote provisioning. The host row serializes capacity decisions across
 // API replicas; SQLite already serializes write transactions.
@@ -215,6 +240,13 @@ func (s *Store) CreateServerDatabase(d *models.ServerDatabase, password string) 
 	}
 	d.PasswordEnc = enc
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		used, err := serverDatabasesUsed(tx, d.ServerID)
+		if err != nil {
+			return err
+		}
+		if used >= models.MaxDatabasesPerServer {
+			return ErrTooManyDatabases
+		}
 		var host models.DatabaseHost
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&host, d.HostID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {

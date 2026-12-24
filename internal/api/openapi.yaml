@@ -2860,6 +2860,7 @@ components:
         - database_host_unknown
         - database_import_active
         - database_import_running
+        - database_limit_reached
         - database_not_found
         - database_provision_failed
         - database_rotation_active

@@ -1080,6 +1080,7 @@ export const fr: Record<string, string> = {
   "a database import of this server is waiting or running; it has to finish, or be cancelled from the databases, first": "Un import de base de données est en attente ou en cours sur ce serveur. Il doit se terminer, ou être annulé depuis les bases de données.",
   "database not found": "Cette base de données est introuvable.",
   "could not provision database": "La base de données n’a pas pu être créée",
+  "a server can have at most {max} databases; delete one first": "Un serveur a au plus {max} bases de données ; supprimez-en une d’abord.",
   "this database's password is already being changed; try again in a minute": "Le mot de passe de cette base est déjà en cours de changement ; réessayez dans une minute.",
   "the database password could not be changed": "Le mot de passe de la base n’a pas pu être changé.",
   "could not fetch egg": "L’egg n’a pas pu être téléchargé",

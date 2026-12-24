@@ -83,6 +83,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   database_host_unknown: (t) => t("unknown database host"),
   database_import_active: (t) => t("an import into this database is waiting or running; cancel it, or wait for it to finish"),
   database_import_running: (t) => t("a database import of this server is waiting or running; it has to finish, or be cancelled from the databases, first"),
+  database_limit_reached: (t, p) => t("a server can have at most {max} databases; delete one first", p),
   database_not_found: (t) => t("database not found"),
   database_provision_failed: (t, p) => withDetail(t, t("could not provision database"), p),
   database_rotation_active: (t) => t("this database's password is already being changed; try again in a minute"),

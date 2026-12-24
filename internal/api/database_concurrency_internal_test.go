@@ -266,3 +266,25 @@ func mergeCancel(ctx, other context.Context) context.Context {
 	}
 	return ctx
 }
+
+func TestAServersDatabaseLimitIsSaid(t *testing.T) {
+	s, u, srv, _ := databaseOperationFixture(t)
+	h := &models.DatabaseHost{Name: "roomy", Kind: models.DBHostExternal, Host: "unused", Port: 3306, AdminUser: "root"}
+	if err := s.Store.CreateDatabaseHost(h, "adminpass"); err != nil {
+		t.Fatal(err)
+	}
+	original := provisionDatabase
+	t.Cleanup(func() { provisionDatabase = original })
+	provisionDatabase = func(context.Context, dbprovision.Conn, string, string, string, string) error { return nil }
+	for i := range models.MaxDatabasesPerServer + 1 {
+		rr := httptest.NewRecorder()
+		s.handleCreateServerDatabase(rr, databaseOperationRequest(u, srv.ID, 0, fmt.Sprintf(`{"hostId":%d}`, h.ID)))
+		if i < models.MaxDatabasesPerServer {
+			if rr.Code != http.StatusCreated {
+				t.Fatalf("database %d = %d %s", i+1, rr.Code, rr.Body)
+			}
+		} else if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), `"database_limit_reached"`) || !strings.Contains(rr.Body.String(), `"max":10`) {
+			t.Errorf("one too many = %d %s", rr.Code, rr.Body)
+		}
+	}
+}

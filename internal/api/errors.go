@@ -48,6 +48,7 @@ var sentinelCodes = []struct {
 	{store.ErrDatabaseRotationRemote, "database_rotation_failed"},
 	{store.ErrNoFreeNodePort, "node_ports_exhausted"},
 	{store.ErrScheduleActive, "schedule_active"},
+	{store.ErrTooManyDatabases, "database_limit_reached"},
 	{store.ErrTooManySchedules, "schedule_limit_reached"},
 	{store.ErrTransferActive, "transfer_active"},
 	{store.ErrTransferChanged, "transfer_changed"},

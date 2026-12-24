@@ -111,6 +111,8 @@ what its holders set: the clusters (the audit log's `cluster.create` and
   server has many on one database, give some a database of their own. On an
   external host, an account made before the upgrade gets the limit when its
   password is rotated.
+- A server has at most 10 databases. One that has more keeps them, and cannot
+  have another until it has fewer than 10.
 
 ## Upgrade with Helm
 
