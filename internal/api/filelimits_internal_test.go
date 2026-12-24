@@ -362,6 +362,26 @@ func TestAShortOperationIsRecordedWithoutItsClient(t *testing.T) {
 	}
 }
 
+// So is a write whose second attempt was refused: the first may have done it.
+func TestAWriteIsRecordedWhenItsRetryIsRefused(t *testing.T) {
+	h, c := newUploadHarness(t)
+	h.s.execHook = func(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, ns, pod string, cmd []string, in io.Reader, out io.Writer) error {
+		if err := h.run(ctx, cs, cfg, ns, pod, cmd, in, out); err != nil {
+			return err
+		}
+		if err := h.st.SetDesiredState(h.srv.ID, models.StateSuspended); err != nil {
+			t.Error(err)
+		}
+		return io.ErrUnexpectedEOF // the answer is lost on the way back
+	}
+	if code, out := send(t, c, http.MethodPut, h.files("/content?path=h"), []byte("x"), ""); code < 400 {
+		t.Errorf("answer = %d %v, want the failure", code, out)
+	}
+	if got := h.audited(t, "files.write"); len(got) != 1 || !strings.HasPrefix(got[0], "alice: h (failed") {
+		t.Errorf("recorded %q", got)
+	}
+}
+
 func eventuallyTrue(t *testing.T, f func() bool) {
 	t.Helper()
 	for end := time.Now().Add(5 * time.Second); !f(); time.Sleep(20 * time.Millisecond) {

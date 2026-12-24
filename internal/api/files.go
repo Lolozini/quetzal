@@ -658,7 +658,11 @@ func (s *Server) handleWriteFile(w http.ResponseWriter, r *http.Request) {
 	}
 	err := write(src)
 	if err != nil && retry != nil && !errors.Is(err, errFileAccessChanged) {
-		err = write(bytes.NewReader(retry))
+		// A second attempt that did not start says nothing of the first, which
+		// may have written the file.
+		if again := write(bytes.NewReader(retry)); !errors.As(again, new(nothingDone)) {
+			err = again
+		}
 	}
 	s.auditFiles(r, srv, "files.write", relParam(r), err)
 	if err != nil {
