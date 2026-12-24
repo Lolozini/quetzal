@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -171,5 +172,42 @@ func TestAnAddressNobodyApprovedMustBePublic(t *testing.T) {
 	}
 	if HostConn(&models.DatabaseHost{Kind: models.DBHostManaged}, "pw").PublicOnly {
 		t.Error("a managed host, in the cluster, is held to public addresses")
+	}
+}
+
+// A server checks a password at login only: changing it, or dropping the
+// account, closes what is open.
+func TestConnectionsEndWithTheirPassword(t *testing.T) {
+	s := newStatementServer(t)
+	s.answer = func(q string) ([]string, bool) {
+		if strings.Contains(q, "PROCESSLIST") && strings.Contains(q, "USER = 'u1_abc'") {
+			return []string{"41", "42"}, true
+		}
+		return nil, false
+	}
+	ctx := context.Background()
+	if err := RotatePassword(ctx, s.conn, "u1_abc", "%", "password2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.has("KILL"); !slices.Equal(got, []string{"KILL 41", "KILL 42"}) {
+		t.Errorf("a rotation closed %q", got)
+	}
+	if err := Deprovision(ctx, s.conn, "s1_abc", "u1_abc", "%"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.has("KILL"); len(got) != 4 {
+		t.Errorf("a rotation and a drop closed %q", got)
+	}
+	all := s.statements()
+	drop := slices.IndexFunc(all, func(q string) bool { return strings.HasPrefix(q, "DROP DATABASE") })
+	if last := slices.Index(all[4:], "KILL 42") + 4; drop < last {
+		t.Errorf("the database was dropped before its connections: %q", all)
+	}
+	s.fail = func(q string) bool { return strings.HasPrefix(q, "KILL") }
+	if err := RotatePassword(ctx, s.conn, "u1_abc", "%", "password3"); !errors.Is(err, ErrSessionsOpen) {
+		t.Errorf("a rotation that may not close them = %v, want ErrSessionsOpen", err)
+	}
+	if err := Deprovision(ctx, s.conn, "s1_abc", "u1_abc", "%"); err != nil {
+		t.Errorf("a drop that may not close them = %v", err)
 	}
 }

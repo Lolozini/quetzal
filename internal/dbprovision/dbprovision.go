@@ -275,13 +275,17 @@ func Deprovision(ctx context.Context, c Conn, dbName, user, remote string) error
 	}
 	defer db.Close()
 	var firstErr error
-	for _, q := range []string{
+	for i, q := range []string{
 		fmt.Sprintf("DROP USER IF EXISTS `%s`@'%s'", user, remote),
 		fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", dbName),
 		"FLUSH PRIVILEGES",
 	} {
 		if _, err := db.ExecContext(ctx, q); err != nil && firstErr == nil {
 			firstErr = err
+		}
+		if i == 0 {
+			// A connection still open could hold a table, and the drop with it.
+			_ = endSessions(ctx, db, user)
 		}
 	}
 	return firstErr
@@ -293,7 +297,45 @@ func accountOptions(password string) string {
 	return fmt.Sprintf("IDENTIFIED BY '%s' WITH MAX_USER_CONNECTIONS %d", password, models.MaxDatabaseConnections)
 }
 
-// RotatePassword sets a new password for an existing user.
+// ErrSessionsOpen means the password was changed, and that connections opened
+// with the old one may still be there.
+var ErrSessionsOpen = errors.New("the password was changed, but the connections already open could not be closed")
+
+// endSessions closes the connections an account has open: the server checks a
+// password at login only.
+func endSessions(ctx context.Context, db *sql.DB, user string) error {
+	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT ID FROM information_schema.PROCESSLIST WHERE USER = '%s'", user))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ids []uint64
+	for rows.Next() {
+		var id uint64
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var firstErr error
+	for _, id := range ids {
+		_, err := db.ExecContext(ctx, fmt.Sprintf("KILL %d", id))
+		var refused *mysql.MySQLError
+		if errors.As(err, &refused) && refused.Number == 1094 { // it ended by itself
+			continue
+		}
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// RotatePassword sets a new password for an existing user and closes the
+// connections opened with the old one, or returns ErrSessionsOpen.
 func RotatePassword(ctx context.Context, c Conn, user, remote, password string) error {
 	if !validIdent(user) {
 		return ErrInvalidName
@@ -313,6 +355,11 @@ func RotatePassword(ctx context.Context, c Conn, user, remote, password string) 
 	if _, err := db.ExecContext(ctx, q); err != nil {
 		return err
 	}
-	_, err = db.ExecContext(ctx, "FLUSH PRIVILEGES")
-	return err
+	if _, err := db.ExecContext(ctx, "FLUSH PRIVILEGES"); err != nil {
+		return err
+	}
+	if err := endSessions(ctx, db, user); err != nil {
+		return fmt.Errorf("%w: %v", ErrSessionsOpen, err)
+	}
+	return nil
 }

@@ -3434,6 +3434,7 @@ components:
         host: { type: string, description: address to connect to }
         port: { type: integer }
         hostName: { type: string }
+        connectionsKept: { type: boolean, description: "after a rotation, true when the connections opened with the old password could not be closed" }
         createdAt: { type: string, format: date-time }
         lastImport:
           allOf: [{ $ref: "#/components/schemas/DatabaseImport" }]

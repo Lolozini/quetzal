@@ -117,9 +117,10 @@ releases may include breaking changes).
   - Deleting a database whose host does not answer, or leaving the page
     meanwhile, no longer forgets it there with its account: the controller drops
     it later, and it counts for the server and the host until then.
-  - The panel no longer waits for a database host that changes a password
-    before it writes anything else, and a second change of the same password
-    meanwhile is refused (`database_rotation_active`).
+  - Changing a password closes the connections opened with the old one, or says
+    that the host did not allow it (`connectionsKept`). Nothing else of the
+    panel waits for the host meanwhile, and a second change of the same password
+    is refused (`database_rotation_active`).
   - The panel connects to an external host at a private or in-cluster address
     only once a superadmin set or approved it, as the servers do.
 

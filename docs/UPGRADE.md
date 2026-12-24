@@ -118,6 +118,10 @@ what its holders set: the clusters (the audit log's `cluster.create` and
   unreachable until a superadmin approves the address (**Admin → Database
   hosts**). Until then databases can be neither created, changed nor dropped
   there. Hosts registered before 0.21.5 were approved by that upgrade.
+- Changing a database's password closes its connections: the server has to be
+  given the new password before it can reach the database again. On an external
+  host this takes an administrator account that sees every connection and may
+  close them (`PROCESS` and `CONNECTION ADMIN`).
 
 ## Upgrade with Helm
 

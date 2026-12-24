@@ -71,6 +71,7 @@ export function Databases({ serverId, canImport = false }: { serverId: number; c
     try {
       const rotated = await api.rotateServerDatabase(serverId, d.id);
       setReveal((m) => ({ ...m, [d.id]: rotated }));
+      setError(rotated.connectionsKept ? t("The password was changed, but the database host did not let Quetzal close the connections opened with the old one: they last until they end.") : "");
       await load();
     } catch (e) {
       setError(errorMessage(e, t));

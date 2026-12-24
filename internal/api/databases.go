@@ -569,6 +569,7 @@ func (s *Server) handleRotateServerDatabase(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	password := dbprovision.GeneratePassword()
+	connectionsKept := false
 	err = s.Store.RotateServerDatabasePassword(d.ID, password, func(current *models.ServerDatabase, next string) error {
 		ctx := r.Context()
 		if next != password {
@@ -576,7 +577,13 @@ func (s *Server) handleRotateServerDatabase(w http.ResponseWriter, r *http.Reque
 		}
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		return rotateDatabasePassword(ctx, conn, current.Username, current.Remote, next)
+		err := rotateDatabasePassword(ctx, conn, current.Username, current.Remote, next)
+		if errors.Is(err, dbprovision.ErrSessionsOpen) {
+			log.Printf("database %s: %v", current.DatabaseName, err)
+			connectionsKept = true
+			return nil
+		}
+		return err
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrDatabaseRotationActive) {
@@ -591,6 +598,9 @@ func (s *Server) handleRotateServerDatabase(w http.ResponseWriter, r *http.Reque
 	s.audit(r, srv.ID, "database.rotate", d.DatabaseName)
 	resp := s.databaseView(d, true)
 	resp["password"] = password
+	if connectionsKept {
+		resp["connectionsKept"] = true
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 

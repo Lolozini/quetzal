@@ -1082,6 +1082,8 @@ export const fr: Record<string, string> = {
   "could not provision database": "La base de données n’a pas pu être créée",
   "a server can have at most {max} databases; delete one first": "Un serveur a au plus {max} bases de données ; supprimez-en une d’abord.",
   "this database's password is already being changed; try again in a minute": "Le mot de passe de cette base est déjà en cours de changement ; réessayez dans une minute.",
+  "The password was changed, but the database host did not let Quetzal close the connections opened with the old one: they last until they end.":
+    "Le mot de passe est changé, mais l’hôte de bases de données n’a pas laissé Quetzal fermer les connexions ouvertes avec l’ancien : elles durent jusqu’à leur fin.",
   "the database password could not be changed": "Le mot de passe de la base n’a pas pu être changé.",
   "could not fetch egg": "L’egg n’a pas pu être téléchargé",
   "invalid egg": "Egg invalide",

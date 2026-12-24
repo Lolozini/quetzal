@@ -288,3 +288,25 @@ func TestAServersDatabaseLimitIsSaid(t *testing.T) {
 		}
 	}
 }
+
+// The password is changed even when the host would not close the connections
+// opened with the old one, and the answer says so.
+func TestARotationSaysWhichConnectionsItLeft(t *testing.T) {
+	s, u, srv, h := databaseOperationFixture(t)
+	d := &models.ServerDatabase{ServerID: srv.ID, HostID: h.ID, DatabaseName: "database", Username: "dbuser", Remote: "%"}
+	if err := s.Store.CreateServerDatabase(d, "oldpassword"); err != nil {
+		t.Fatal(err)
+	}
+	original := rotateDatabasePassword
+	t.Cleanup(func() { rotateDatabasePassword = original })
+	calls := 0
+	rotateDatabasePassword = func(context.Context, dbprovision.Conn, string, string, string) error {
+		calls++
+		return fmt.Errorf("%w: denied", dbprovision.ErrSessionsOpen)
+	}
+	rr := httptest.NewRecorder()
+	s.handleRotateServerDatabase(rr, databaseOperationRequest(u, srv.ID, d.ID, ""))
+	if rr.Code != http.StatusOK || calls != 1 || !strings.Contains(rr.Body.String(), `"connectionsKept":true`) {
+		t.Errorf("rotate = %d %s after %d calls", rr.Code, rr.Body, calls)
+	}
+}
