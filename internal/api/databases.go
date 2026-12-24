@@ -439,7 +439,7 @@ func (s *Server) handleListServerDatabaseHosts(w http.ResponseWriter, r *http.Re
 	}
 	out := make([]map[string]any, 0, len(hs))
 	for i := range hs {
-		n, _ := s.Store.CountDatabasesOnHost(hs[i].ID)
+		n, _ := s.Store.DatabaseSlotsUsed(hs[i].ID)
 		out = append(out, map[string]any{
 			"id":   hs[i].ID,
 			"name": hs[i].Name,
@@ -607,23 +607,18 @@ func (s *Server) handleDeleteServerDatabase(w http.ResponseWriter, r *http.Reque
 		writeCode(w, http.StatusConflict, "database_import_active", "an import into this database is waiting or running; cancel it, or wait for it to finish")
 		return
 	}
-	if host, err := s.Store.GetDatabaseHost(d.HostID); err == nil {
-		if conn, err := s.adminConn(host); err == nil {
-			ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-			defer cancel()
-			// Best-effort drop; the row is removed regardless so the panel stays
-			// consistent even if the host is temporarily unreachable.
-			_ = dbprovision.Deprovision(ctx, conn, d.DatabaseName, d.Username, d.Remote)
-		}
+	left, err := s.Store.QueueDatabaseDrop(d.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeCode(w, http.StatusNotFound, "database_not_found", "database not found")
+		return
 	}
-	if err := s.Store.DeleteServerDatabase(d.ID); err != nil {
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := s.Store.DeleteDatabaseImports(d.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
+	// Dropped at once if the host answers, whether or not the client waits;
+	// the controller keeps trying otherwise.
+	s.databaseCleaner().Drop(context.WithoutCancel(r.Context()), []models.DatabaseCleanup{*left})
 	s.audit(r, srv.ID, "database.delete", d.DatabaseName)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -637,9 +632,13 @@ func (s *Server) dropServerDatabases(ctx context.Context, slug string) {
 		log.Printf("delete server %s: its databases are left to the controller: %v", slug, err)
 		return
 	}
+	s.databaseCleaner().Drop(ctx, left)
+}
+
+func (s *Server) databaseCleaner() *dbprovision.Cleaner {
 	c := dbprovision.NewCleaner(s.Store)
 	c.Deprovision = deprovisionDatabase
-	c.Drop(ctx, left)
+	return c
 }
 
 // ---- helpers ----

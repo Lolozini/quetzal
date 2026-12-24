@@ -740,6 +740,10 @@ paths:
       responses:
         "204": { description: Deleted }
         "409": { description: An import into the database is waiting or running }
+      description: >-
+        If the host does not answer, the database leaves the panel all the
+        same, and the controller drops it once it does. Until then it counts
+        among those of the server and of the host.
   /api/servers/{id}/databases/{dbid}/import:
     parameters:
       - $ref: "#/components/parameters/ServerId"

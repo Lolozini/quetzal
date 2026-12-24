@@ -192,6 +192,19 @@ func (s *Store) GetServerDatabase(id uint) (*models.ServerDatabase, error) {
 // ErrDatabaseHostFull means a host has no unreserved database capacity.
 var ErrDatabaseHostFull = errors.New("database host is at capacity")
 
+// DatabaseSlotsUsed counts what takes room on a host: its databases, and those
+// deleted from the panel that it still has to drop.
+func (s *Store) DatabaseSlotsUsed(hostID uint) (int64, error) { return databaseSlotsUsed(s.db, hostID) }
+
+func databaseSlotsUsed(tx *gorm.DB, hostID uint) (int64, error) {
+	var live, left int64
+	if err := tx.Model(&models.ServerDatabase{}).Where("host_id = ?", hostID).Count(&live).Error; err != nil {
+		return 0, err
+	}
+	err := tx.Model(&models.DatabaseCleanup{}).Where("host_id = ?", hostID).Count(&left).Error
+	return live + left, err
+}
+
 // CreateServerDatabase reserves a host slot and stores the sealed credentials
 // before remote provisioning. The host row serializes capacity decisions across
 // API replicas; SQLite already serializes write transactions.
@@ -210,8 +223,8 @@ func (s *Store) CreateServerDatabase(d *models.ServerDatabase, password string) 
 			return err
 		}
 		if host.MaxDatabases > 0 {
-			var count int64
-			if err := tx.Model(&models.ServerDatabase{}).Where("host_id = ?", host.ID).Count(&count).Error; err != nil {
+			count, err := databaseSlotsUsed(tx, host.ID)
+			if err != nil {
 				return err
 			}
 			if count >= int64(host.MaxDatabases) {

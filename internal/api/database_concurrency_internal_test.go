@@ -211,3 +211,58 @@ func TestFailedDatabaseProvisionReleasesOnlyConfirmedCleanup(t *testing.T) {
 		})
 	}
 }
+
+// Deleting a database does not depend on its host answering, nor on the client
+// waiting: what is not dropped then is left to the controller, and counts.
+func TestADeletedDatabaseIsRememberedUntilItIsDropped(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		t.Run(fmt.Sprint(fails), func(t *testing.T) {
+			s, u, srv, h := databaseOperationFixture(t)
+			d := &models.ServerDatabase{ServerID: srv.ID, HostID: h.ID, DatabaseName: "database", Username: "dbuser", Remote: "%"}
+			if err := s.Store.CreateServerDatabase(d, "oldpassword"); err != nil {
+				t.Fatal(err)
+			}
+			original := deprovisionDatabase
+			t.Cleanup(func() { deprovisionDatabase = original })
+			dropped := false
+			deprovisionDatabase = func(ctx context.Context, _ dbprovision.Conn, db, _, _ string) error {
+				if fails {
+					return fmt.Errorf("i/o timeout")
+				}
+				dropped = ctx.Err() == nil && db == "database"
+				return ctx.Err()
+			}
+			gone, leave := context.WithCancel(context.Background())
+			leave() // the client went away
+			req := databaseOperationRequest(u, srv.ID, d.ID, "")
+			rr := httptest.NewRecorder()
+			s.handleDeleteServerDatabase(rr, req.WithContext(mergeCancel(req.Context(), gone)))
+			if rr.Code != http.StatusNoContent {
+				t.Fatalf("delete = %d %s", rr.Code, rr.Body)
+			}
+			if _, err := s.Store.GetServerDatabase(d.ID); err == nil {
+				t.Error("the database is still listed")
+			}
+			used, err := s.Store.DatabaseSlotsUsed(h.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !fails && (!dropped || used != 0) {
+				t.Errorf("dropped=%v, %d still to drop", dropped, used)
+			}
+			if fails && used != 1 {
+				t.Errorf("%d to drop after a host that does not answer, want 1", used)
+			}
+		})
+	}
+}
+
+// mergeCancel is ctx with the cancellation of another.
+func mergeCancel(ctx, other context.Context) context.Context {
+	ctx, cancel := context.WithCancel(ctx)
+	context.AfterFunc(other, cancel)
+	if other.Err() != nil {
+		cancel()
+	}
+	return ctx
+}

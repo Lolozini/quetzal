@@ -113,6 +113,9 @@ releases may include breaking changes).
     limit when its password is rotated.
   - The account of a new database has rights on that database alone. It could
     also create others whose name differs from it by one character.
+  - Deleting a database whose host does not answer, or leaving the page
+    meanwhile, no longer forgets it there with its account: the controller drops
+    it later, and it counts for the server and the host until then.
   - The panel no longer waits for a database host that changes a password
     before it writes anything else, and a second change of the same password
     meanwhile is refused (`database_rotation_active`).

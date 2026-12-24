@@ -1,9 +1,11 @@
 package store
 
 import (
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/lolozini/quetzal/internal/models"
 )
@@ -34,7 +36,42 @@ func queueDatabaseCleanups(tx *gorm.DB, serverID uint, slug string, now time.Tim
 	return nil
 }
 
-// DatabaseCleanupsOf returns the databases a deleted server left to drop.
+// QueueDatabaseDrop replaces one database's row, and the records of its
+// imports, by what is owed to its host, and returns that.
+func (s *Store) QueueDatabaseDrop(id uint) (*models.DatabaseCleanup, error) {
+	var c models.DatabaseCleanup
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var d models.ServerDatabase
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&d, id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
+		var slugs []string
+		if err := tx.Model(&models.Server{}).Where("id = ?", d.ServerID).Pluck("slug", &slugs).Error; err != nil {
+			return err
+		}
+		c = models.DatabaseCleanup{
+			HostID: d.HostID, DatabaseName: d.DatabaseName, Username: d.Username, Remote: d.Remote,
+			NextAttempt: time.Now().Add(cleanupHeadStart),
+		}
+		if len(slugs) > 0 {
+			c.Slug = slugs[0]
+		}
+		if err := tx.Create(&c).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("database_id = ? AND direction = ?", id, models.DirDatabaseImport).
+			Delete(&models.Backup{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&models.ServerDatabase{}, id).Error
+	})
+	return &c, err
+}
+
+// DatabaseCleanupsOf returns the databases a server left to drop.
 func (s *Store) DatabaseCleanupsOf(slug string) ([]models.DatabaseCleanup, error) {
 	var cs []models.DatabaseCleanup
 	err := s.db.Where("slug = ?", slug).Order("id asc").Find(&cs).Error
