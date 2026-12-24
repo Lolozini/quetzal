@@ -22,6 +22,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/safefetch"
 )
 
 // Conn describes an admin connection to a database server.
@@ -37,6 +38,9 @@ type Conn struct {
 	TLSMode string
 	// TLSCA is PEM CA certificates that replace the system roots in verify mode.
 	TLSCA string
+	// PublicOnly refuses to connect to a private address or to the cluster's
+	// own: the host's address was not approved by a superadmin.
+	PublicOnly bool
 }
 
 // HostConn returns the admin connection to a registered host. An external host
@@ -50,6 +54,7 @@ func HostConn(h *models.DatabaseHost, password string) Conn {
 	if h.Kind == models.DBHostManaged {
 		c.TLSMode, c.TLSCA = models.DBTLSDisabled, ""
 	}
+	c.PublicOnly = h.Kind != models.DBHostManaged && !h.AddressTrusted
 	return c
 }
 
@@ -61,6 +66,9 @@ var (
 	ErrInvalidRemote = errors.New("dbprovision: invalid remote host pattern")
 	// ErrInvalidPassword rejects a password outside the safe set.
 	ErrInvalidPassword = errors.New("dbprovision: invalid password")
+	// ErrAddressNotApproved refuses to connect to an address that is not
+	// public and that no superadmin approved (Conn.PublicOnly).
+	ErrAddressNotApproved = errors.New("this address is private or in the cluster: a superadmin must approve it first")
 	// ErrInvalidTLSMode rejects a TLS mode that isn't one of models.DBTLS*.
 	ErrInvalidTLSMode = errors.New(`dbprovision: tlsMode must be "verify", "skip-verify" or "disabled"`)
 	// ErrInvalidTLSCA rejects a CA bundle holding no PEM certificate.
@@ -176,6 +184,15 @@ func (c Conn) config(dbName string) (*mysql.Config, error) {
 	cfg.Timeout = 10 * time.Second
 	cfg.ReadTimeout = 10 * time.Second
 	cfg.WriteTimeout = 10 * time.Second
+	if c.PublicOnly {
+		cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := safefetch.SafeDialer().DialContext(ctx, network, addr)
+			if errors.Is(err, safefetch.ErrBlocked) {
+				return nil, ErrAddressNotApproved
+			}
+			return conn, err
+		}
+	}
 	t, err := c.tlsConfig()
 	if err != nil {
 		return nil, err

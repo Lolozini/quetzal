@@ -3,6 +3,7 @@ package dbprovision
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"strings"
@@ -153,5 +154,22 @@ func TestAGrantNamesOneDatabase(t *testing.T) {
 	want := "GRANT ALL PRIVILEGES ON `s1\\_abc`.* TO `u1_abc`@'%'"
 	if got := s.has("GRANT"); len(got) != 1 || got[0] != want {
 		t.Errorf("granted %q, want %q", got, want)
+	}
+}
+
+// The panel itself connects to a private address only once a superadmin
+// approved it, as the servers do.
+func TestAnAddressNobodyApprovedMustBePublic(t *testing.T) {
+	s := newStatementServer(t)
+	host := &models.DatabaseHost{Kind: models.DBHostExternal, Host: s.conn.Host, Port: s.conn.Port, AdminUser: "root", TLSMode: models.DBTLSDisabled}
+	if err := Ping(context.Background(), HostConn(host, "pw")); !errors.Is(err, ErrAddressNotApproved) {
+		t.Errorf("not approved: %v, want ErrAddressNotApproved", err)
+	}
+	host.AddressTrusted = true
+	if err := Ping(context.Background(), HostConn(host, "pw")); err != nil {
+		t.Errorf("approved: %v", err)
+	}
+	if HostConn(&models.DatabaseHost{Kind: models.DBHostManaged}, "pw").PublicOnly {
+		t.Error("a managed host, in the cluster, is held to public addresses")
 	}
 }

@@ -113,6 +113,11 @@ what its holders set: the clusters (the audit log's `cluster.create` and
   password is rotated.
 - A server has at most 10 databases. One that has more keeps them, and cannot
   have another until it has fewer than 10.
+- An external host at a private or in-cluster address that a `database-hosts`
+  administrator set is no longer reached by the panel either: it reads
+  unreachable until a superadmin approves the address (**Admin → Database
+  hosts**). Until then databases can be neither created, changed nor dropped
+  there. Hosts registered before 0.21.5 were approved by that upgrade.
 
 ## Upgrade with Helm
 

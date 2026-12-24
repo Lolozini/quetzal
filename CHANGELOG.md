@@ -120,6 +120,8 @@ releases may include breaking changes).
   - The panel no longer waits for a database host that changes a password
     before it writes anything else, and a second change of the same password
     meanwhile is refused (`database_rotation_active`).
+  - The panel connects to an external host at a private or in-cluster address
+    only once a superadmin set or approved it, as the servers do.
 
 ## [0.21.5] - 2026-12-12
 
