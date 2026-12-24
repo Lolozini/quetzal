@@ -234,7 +234,9 @@ export const fr: Record<string, string> = {
   "user accounts and their quotas, not admin status; resetting a password gives access to that user's servers":
     "les comptes et leurs quotas, sans le statut d’administrateur ; réinitialiser un mot de passe donne accès aux serveurs du compte",
   "importing, editing and deleting templates (eggs)": "importer, modifier et supprimer des modèles (eggs)",
-  "the cluster registry": "le registre des clusters",
+  "the registered clusters; registering one or replacing its kubeconfig is for superadmins":
+    "les clusters enregistrés ; en ajouter un ou remplacer son kubeconfig est réservé aux superadmins",
+  "Only a superadmin can register a cluster.": "Seul un superadmin peut enregistrer un cluster.",
   "database hosts; the image of a managed one is for superadmins to choose": "les hôtes de bases de données ; l’image d’un hôte géré est choisie par les superadmins",
   "the panel-wide notification channels": "les canaux de notification du panel",
   "how many backups are kept and the network settings; the backup target and the email settings read-only, as changing them is for superadmins":
@@ -1045,6 +1047,7 @@ export const fr: Record<string, string> = {
   "this backup was made to a backup target the panel no longer uses; it can be restored once that target is set again": "Cette sauvegarde se trouve sur une cible que le panneau n’utilise plus. Elle pourra être restaurée une fois cette cible remise en place.",
   "only a superadmin can change the backup runner image": "Seul un superadmin peut changer l’image qui exécute les sauvegardes.",
   "only a superadmin can change the address of a host that holds databases": "Seul un superadmin peut changer l’adresse d’un hôte qui contient des bases de données.",
+  "only a superadmin can register a cluster or replace its kubeconfig": "Seul un superadmin peut enregistrer un cluster ou remplacer son kubeconfig.",
   "only a superadmin can choose the image of a managed database host": "Seul un superadmin peut choisir l’image d’un hôte de base de données géré.",
   "only a superadmin can change where backups go, their keys and their password": "Seul un superadmin peut changer la destination des sauvegardes, leurs clés et leur mot de passe.",
   "Only a superadmin can change the target. You can change how many snapshots are kept.":

@@ -86,9 +86,10 @@ These actions now take a superadmin, and answer 403 to a scoped admin who could
 do them before:
 
 - `settings`: setting the backup target the first time, or changing its address,
-  its keys, the repository password or the runner image. How many backups are
-  kept stays with the permission; a script that sends `PUT /api/backup-config`
+  its keys or the repository password (the runner image already took one). How
+  many backups are kept stays with the permission; a script that sends `PUT /api/backup-config`
   sends the rest as it is stored, and the secrets empty.
+- `clusters`: registering a cluster, or replacing the kubeconfig of one.
 - `database-hosts`: giving a managed host an image other than the panel's
   default, when it is created or later; changing the address (`host`, `port`,
   `connectHost`, `connectPort`) of any host that holds databases. The update
@@ -96,8 +97,9 @@ do them before:
   script sends them as they are stored.
 
 Nothing set earlier is undone. If you delegated one of these permissions, check
-what its holders set: the backup target (a server's Backups tab)
-and the `image` and the addresses of each database host (`GET /api/database-hosts`).
+what its holders set: the clusters (the audit log's `cluster.create` and
+`cluster.update` say who), the backup target (a server's Backups tab), and the
+`image` and addresses of each database host (`GET /api/database-hosts`).
 
 ## Upgrade with Helm
 

@@ -209,3 +209,35 @@ func TestAHostWithDatabasesIsMovedByASuperadmin(t *testing.T) {
 		accepted(t, h.Name+": moved by a superadmin", doPatch(t, admin, url, with(map[string]any{"connectHost": "new.example"})), http.StatusOK)
 	}
 }
+
+// A cluster receives the secrets of the servers on it and the panel's backup
+// keys, so the clusters permission manages the registered ones and leaves
+// registering one, or pointing it elsewhere, to superadmins.
+func TestWhereAClusterIsIsTheSuperadmins(t *testing.T) {
+	ts, admin, st, _, _ := newTestServerFull(t)
+	post(t, admin, ts.URL+"/api/setup", map[string]string{"username": "admin", "password": "supersecret"}).Body.Close()
+	carl := scopedAdmin(t, admin, ts.URL, "carl", models.AdminPermClusters)
+	const code = "cluster_superadmin_only"
+	url := ts.URL + "/api/clusters"
+
+	refused(t, "a new cluster", post(t, carl, url, map[string]string{"name": "mine", "kubeconfig": fakeKubeconfig}), code)
+	if _, err := st.GetClusterBySlug("mine"); err == nil {
+		t.Error("a refused cluster was stored")
+	}
+	edge := &models.Cluster{Slug: "edge", Name: "edge"}
+	if err := st.CreateCluster(edge, fakeKubeconfig); err != nil {
+		t.Fatal(err)
+	}
+	before, err := st.GetCluster(edge.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := url + "/" + itoa(edge.ID)
+	refused(t, "another kubeconfig", doPatch(t, carl, one, map[string]string{"name": "x", "kubeconfig": fakeKubeconfig}), code)
+	if after, err := st.GetCluster(edge.ID); err != nil || after.KubeconfigEnc != before.KubeconfigEnc || after.Name != "edge" {
+		t.Errorf("cluster after the refusal = %+v, %v", after, err)
+	}
+	accepted(t, "another name and hostname", doPatch(t, carl, one, map[string]string{"name": "north", "endpointHost": "play.example"}), http.StatusOK)
+	accepted(t, "a superadmin's kubeconfig", doPatch(t, admin, one, map[string]string{"kubeconfig": fakeKubeconfig}), http.StatusOK)
+	accepted(t, "removing it", doMethod(t, carl, http.MethodDelete, one, nil), http.StatusNoContent)
+}

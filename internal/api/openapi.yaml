@@ -2549,7 +2549,7 @@ paths:
                 items: { $ref: "#/components/schemas/Cluster" }
     post:
       tags: [Clusters]
-      summary: Register a cluster by kubeconfig (admin)
+      summary: Register a cluster by kubeconfig (superadmin)
       requestBody:
         required: true
         content:
@@ -2572,6 +2572,7 @@ paths:
     patch:
       tags: [Clusters]
       summary: Update a cluster (admin)
+      description: Only a superadmin replaces the kubeconfig.
       requestBody:
         required: true
         content:
@@ -2822,6 +2823,7 @@ components:
         - cluster_local_undeletable
         - cluster_name_taken
         - cluster_not_found
+        - cluster_superadmin_only
         - cluster_unavailable
         - cluster_unknown
         - cluster_unknown_target

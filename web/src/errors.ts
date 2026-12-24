@@ -52,6 +52,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   cluster_local_undeletable: (t) => t("cannot delete the local cluster"),
   cluster_name_taken: (t) => t("a cluster with this name already exists"),
   cluster_not_found: (t) => t("cluster not found"),
+  cluster_superadmin_only: (t) => t("only a superadmin can register a cluster or replace its kubeconfig"),
   cluster_unavailable: (t, p) => withDetail(t, t("target cluster unavailable"), p),
   cluster_unknown: (t, p) => t("Unknown cluster: {cluster}.", p),
   cluster_unknown_target: (t) => t("unknown target cluster"),

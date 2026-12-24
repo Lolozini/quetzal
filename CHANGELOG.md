@@ -99,6 +99,7 @@ releases may include breaking changes).
   before upgrading a panel that has some.
   - `settings` no longer sets the backup target: its address, its keys and the
     repository password join the runner image. The number of backups kept stays.
+  - `clusters` no longer registers a cluster nor replaces its kubeconfig.
   - `database-hosts` no longer chooses the image of a managed host, new or not:
     it gets the panel's default. An image chosen by a superadmin is written in
     the audit log. Nor does it move a host that holds databases to another
