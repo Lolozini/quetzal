@@ -411,31 +411,25 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleChangePassword lets the current user change their own password.
+// handleChangePassword lets the current user change their own password, with the
+// current one and, when the account has two-factor, a code.
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r.Context())
-	if !s.allowSensitiveAuth(w, u) {
-		return
-	}
 	var req struct {
 		OldPassword string `json:"oldPassword"`
 		NewPassword string `json:"newPassword"`
+		Code        string `json:"code"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
-	ok, err := auth.VerifyPassword(u.PasswordHash, req.OldPassword)
-	if err != nil {
-		writeCredentialError(w, err)
-		return
-	}
-	if !ok {
-		writeCode(w, http.StatusUnauthorized, "current_password_incorrect", "current password is incorrect")
-		return
-	}
+	// First, for a refusal not to spend the code.
 	if len(req.NewPassword) < 8 {
 		writeCode(w, http.StatusBadRequest, "password_too_short", "new password must be >=8 chars")
+		return
+	}
+	if !s.reauthenticate(w, u, req.OldPassword, req.Code) {
 		return
 	}
 	hash, err := auth.HashPassword(req.NewPassword)

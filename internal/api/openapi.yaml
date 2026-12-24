@@ -171,7 +171,8 @@ paths:
       tags: [Users]
       summary: Change your own password
       description: >-
-        Requires the current password. Revokes other sessions, outstanding reset
+        Requires the current password, and `code` (a current code or an unused
+        recovery code) when the account has two-factor on. Revokes other sessions, outstanding reset
         links and pending email confirmations atomically. Verification attempts
         share a per-account budget across sessions and API keys.
       requestBody:
@@ -184,6 +185,7 @@ paths:
               properties:
                 oldPassword: { type: string, format: password }
                 newPassword: { type: string, format: password }
+                code: { type: string }
       responses:
         "204": { description: Password changed }
         "400": { $ref: "#/components/responses/BadRequest" }

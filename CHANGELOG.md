@@ -67,6 +67,8 @@ releases may include breaking changes).
   before the upgrade are not concerned until their settings next change. Two
   changes to a channel's settings at once no longer mix: the second gets a 409
   (`channel_changed`).
+- Changing one's own password takes the two-factor code as well, when the
+  account has two-factor on: `code` in `POST /api/me/password`.
 
 ### Fixed
 
