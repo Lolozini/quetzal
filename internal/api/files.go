@@ -262,6 +262,16 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// streamTo is the writer of a download that ends with ctx. A client that has
+// stopped reading leaves a write blocked, and the exec waits for it: when ctx
+// ends, the write is made to fail. Call stop before ctx is cancelled on the way
+// out, so that the deadline is not left to the connection's next request.
+func streamTo(ctx context.Context, w http.ResponseWriter) (out *countingWriter, stop func() bool) {
+	return &countingWriter{w: w}, context.AfterFunc(ctx, func() {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now())
+	})
+}
+
 // streamFailed ends a download that failed.
 //
 // Before the first byte, that is an ordinary error response. After it, the
@@ -276,6 +286,7 @@ func streamFailed(w http.ResponseWriter, what string, sent int64, err error) {
 		// Nothing was written, so the download headers set in advance still
 		// describe an attachment that will not be sent.
 		w.Header().Del("Content-Disposition")
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 		writeFileOpError(w, what, err)
 		return
 	}
@@ -493,7 +504,8 @@ func (s *Server) handleReadFile(w http.ResponseWriter, r *http.Request) {
 	cmd := fileCommand(root, "read", full)
 	ctx, cancel := context.WithTimeout(r.Context(), fileStreamTimeout)
 	defer cancel()
-	out := &countingWriter{w: w}
+	out, stop := streamTo(ctx, w)
+	defer stop()
 	if err := console.Exec(ctx, cs, cfg, srv.Namespace, pod, cmd, nil, out); err != nil {
 		streamFailed(w, "read failed", out.n, err)
 		return
@@ -517,7 +529,8 @@ func (s *Server) handleArchiveFile(w http.ResponseWriter, r *http.Request) {
 	cmd := fileCommand(root, "archive", full)
 	ctx, cancel := context.WithTimeout(r.Context(), fileStreamTimeout)
 	defer cancel()
-	out := &countingWriter{w: w}
+	out, stop := streamTo(ctx, w)
+	defer stop()
 	if err := console.Exec(ctx, cs, cfg, srv.Namespace, pod, cmd, nil, out); err != nil {
 		streamFailed(w, "archive failed", out.n, err)
 	}

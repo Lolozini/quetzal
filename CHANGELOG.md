@@ -80,6 +80,9 @@ releases may include breaking changes).
   says so.
 - A server without a port, a chat bot's, can be created from the panel: the form
   asked for an in-cluster exposure and did not show the menu that sets it.
+- A download interrupted by its reader ends with its request: what the server's
+  pod still had to send is dropped instead of being written to a response that
+  is over.
 
 ### Security
 

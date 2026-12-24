@@ -442,16 +442,54 @@ func Exec(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, ns, po
 	if err != nil {
 		return err
 	}
-	var stderr bytes.Buffer
-	err = executor.StreamWithContext(ctx, remotecommand.StreamOptions{
+	return run(ctx, executor, stdin, stdout)
+}
+
+// run streams a command through executor. StreamWithContext returns as soon as
+// ctx ends, while the goroutines copying the command's output may still have a
+// block to deliver. The caller's writer is often an HTTP response, which must
+// not be touched once its handler has returned: so nothing reaches stdout, nor
+// the error text, after run has returned.
+func run(ctx context.Context, executor remotecommand.Executor, stdin io.Reader, stdout io.Writer) error {
+	out := &execWriter{w: stdout}
+	var text bytes.Buffer
+	stderr := &execWriter{w: &text}
+	err := executor.StreamWithContext(ctx, remotecommand.StreamOptions{
 		Stdin:  stdin,
-		Stdout: stdout,
-		Stderr: &stderr,
+		Stdout: out,
+		Stderr: stderr,
 	})
+	out.close()
+	stderr.close()
 	if err != nil {
-		return &ExitError{Err: err, Stderr: strings.TrimSpace(stderr.String())}
+		return &ExitError{Err: err, Stderr: strings.TrimSpace(text.String())}
 	}
 	return nil
+}
+
+var errExecReturned = errors.New("the command's output is no longer read")
+
+// execWriter passes writes on to w until it is closed. close waits for a
+// write under way.
+type execWriter struct {
+	mu     sync.Mutex
+	w      io.Writer
+	closed bool
+}
+
+func (b *execWriter) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return 0, errExecReturned
+	}
+	return b.w.Write(p)
+}
+
+func (b *execWriter) close() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.closed = true
 }
 
 // ExitError is a command that ran and failed. It keeps the exit code and stderr
