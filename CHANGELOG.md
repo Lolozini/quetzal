@@ -285,6 +285,23 @@ upgrade.
   schedule's error without the addresses behind it. When an account loses
   `databases`, the server's activity says that it knew their passwords.
 
+**Databases**
+
+- An account opens at most 50 connections at a time, and a server has at most 10
+  databases (`database_limit_reached`). A managed host has a bounded place for
+  temporary files, uses 2 CPUs at most, and starts once its network policy is in
+  place. Each restarts once with the upgrade.
+- The account of a new database has rights on that database alone.
+- A database whose host does not answer when it is deleted, from its page too, is
+  dropped once it does, and counts for its server until then.
+- A new password closes the connections opened with the old one, or says that the
+  host did not allow it (`connectionsKept`). The panel holds nothing else while the
+  host changes it, and refuses a second change meanwhile (`database_rotation_active`).
+- What a host says when it fails is for administrators of database hosts, and the log.
+- The panel, like the servers, connects to an external host at a private or in-cluster
+  address only once a superadmin set or approved it. The name of a host is one line,
+  and its page shows the address servers are given when it is another.
+
 **On the cluster**
 
 - What a game and an install write outside the volume is held to 10Gi each
@@ -301,6 +318,7 @@ upgrade.
 - The chart's admission policies hold the panel's account to less. New value
   `service.externalTrafficPolicy`, for a panel published by a NodePort or a
   LoadBalancer.
+- What a remote cluster answers is held to 64 MiB, and a redirect from it is refused.
 - The wake-on-connect proxy keeps its places for players more strictly, and what the
   controller reads from a game or a cluster is bounded in size and time.
 

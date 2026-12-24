@@ -91,7 +91,8 @@ scripts with an API key, read the two parts about them. Take the database backup
 of [Before you upgrade](#before-you-upgrade).
 
 **During**: the data manager of every server is replaced, which ends the SFTP
-sessions and the file operations under way. Games are not restarted. A server's
+sessions and the file operations under way. Each managed database restarts once, for a few
+seconds. Games are not restarted. A server's
 wake-on-connect proxy that is running keeps its old code until the server next
 sleeps or is restarted.
 
@@ -99,6 +100,8 @@ sleeps or is restarted.
 
 - Look at the first backup of your largest servers: backup Jobs now have
   [limits](#backups-after-0215).
+- Restart a server that keeps its connections to a managed database open, such as
+  TeamSpeak ([Databases](#databases-after-0215)).
 - Restart your games when it suits you: the limit on what they write outside their
   volume applies from their next start.
 - On a remote cluster, apply the manifest of the Clusters page again to get the new
@@ -178,6 +181,34 @@ normal use. What was saved before stays, with this difference:
   32 KiB is refused by a rule that has a regular expression.
 - A variable that an egg writes between quotes in a file patched with the `file`
   parser loses the quotes of that kind in its value, at the server's next start.
+
+### Databases after 0.21.5
+
+- Each managed database restarts once, for a few seconds, on the controller's
+  first pass: restart a game server that keeps its connections open (TeamSpeak)
+  once the database is back.
+- The account of a database has at most 50 connections open at a time; one more
+  is refused with `max_user_connections`. Plugins usually keep 10 each: if a
+  server has many on one database, give some a database of their own. On an
+  external host, an account made before the upgrade gets the limit when its
+  password is rotated.
+- A server has at most 10 databases. One that has more keeps them, and cannot
+  have another until it has fewer than 10.
+- An external host at a private or in-cluster address that a `database-hosts`
+  administrator set is no longer reached by the panel either: it reads
+  unreachable until a superadmin approves the address (**Admin → Database
+  hosts**). Until then databases can be neither created, changed nor dropped
+  there. Hosts registered before 0.21.5 were approved by that upgrade.
+- Changing a database's password closes its connections: the server has to be
+  given the new password before it can reach the database again. On an external
+  host this takes an administrator account that sees every connection and may
+  close them (`PROCESS` and `CONNECTION ADMIN`).
+- A managed host refuses a query whose temporary files pass 512 MiB, or 1.5 GiB
+  for all of them together. Neither counts the tables made with `CREATE
+  TEMPORARY TABLE`, and MariaDB before 11.5 has no such limits: past 2 GiB in
+  all, the node replaces the pod, and the database is away for a few seconds.
+- If a remote cluster's kubeconfig names an address that redirects, put the API
+  server's own address in it.
 
 ### Backups after 0.21.5
 

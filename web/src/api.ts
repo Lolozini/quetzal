@@ -199,6 +199,8 @@ export interface ServerDatabase {
   port?: number;
   hostName?: string;
   password?: string; // only present on create/get/rotate
+  // After a rotation: connections opened with the old password are still there.
+  connectionsKept?: boolean;
   createdAt: string;
   // The database's latest import of an SQL file (listed databases only).
   lastImport?: DatabaseImport;

@@ -371,11 +371,12 @@ export const fr: Record<string, string> = {
   "The game sees every player with the proxy's address: its IP bans and per-address limits, such as Paper's connection throttle, apply to all players at once. Pass the player's address if the game can read it.":
     "Le jeu voit tous les joueurs avec l'adresse du proxy : ses bannissements par IP et ses limites par adresse, comme le connection-throttle de Paper, s'appliquent à tous les joueurs à la fois. Transmettez l'adresse du joueur si le jeu sait la lire.",
   "address not approved": "adresse non approuvée",
-  "Servers reach this host at a private or in-cluster address only once a superadmin approves it.":
-    "Les serveurs n'atteignent cet hôte à une adresse privée ou interne au cluster qu'une fois qu'un superadmin l'a approuvée.",
+  "The panel and the servers reach this host at a private or in-cluster address only once a superadmin approves it.":
+    "Le panel et les serveurs n'atteignent cet hôte à une adresse privée ou interne au cluster qu'une fois qu'un superadmin l'a approuvée.",
+  "servers reach it at": "les serveurs l'atteignent à",
   "Approve address": "Approuver l'adresse",
-  'Let servers given a database on "{name}" reach {address}, even at a private or in-cluster address?':
-    "Permettre aux serveurs qui ont une base sur « {name} » d'atteindre {address}, même à une adresse privée ou interne au cluster ?",
+  'Let the panel, and the servers given a database there, reach {address}, even at a private or in-cluster address? Database host: "{name}"':
+    "Permettre au panel, et aux serveurs qui y ont une base, d'atteindre {address}, même à une adresse privée ou interne au cluster ? Hôte de bases de données : « {name} »",
   Test: "Tester",
   Hide: "Masquer",
   Remove: "Supprimer",
@@ -1093,6 +1094,10 @@ export const fr: Record<string, string> = {
   "a database import of this server is waiting or running; it has to finish, or be cancelled from the databases, first": "Un import de base de données est en attente ou en cours sur ce serveur. Il doit se terminer, ou être annulé depuis les bases de données.",
   "database not found": "Cette base de données est introuvable.",
   "could not provision database": "La base de données n’a pas pu être créée",
+  "a server can have at most {max} databases; delete one first": "Un serveur a au plus {max} bases de données ; supprimez-en une d’abord.",
+  "this database's password is already being changed; try again in a minute": "Le mot de passe de cette base est déjà en cours de changement ; réessayez dans une minute.",
+  "The password was changed, but the database host did not let Quetzal close the connections opened with the old one: they last until they end.":
+    "Le mot de passe est changé, mais l’hôte de bases de données n’a pas laissé Quetzal fermer les connexions ouvertes avec l’ancien : elles durent jusqu’à leur fin.",
   "the database password could not be changed": "Le mot de passe de la base n’a pas pu être changé.",
   "could not fetch egg": "L’egg n’a pas pu être téléchargé",
   "invalid egg": "Egg invalide",

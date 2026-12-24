@@ -44,7 +44,42 @@ const (
 	dbDataVolume   = "data"
 	dbDataPath     = "/var/lib/mysql"
 	dbRootPassword = "MARIADB_ROOT_PASSWORD"
+	dbTmpVolume    = "tmp"
+	dbTmpPath      = "/tmp"
+
+	// Sorts and temporary tables go to a volume of their own, on the node's
+	// disk. MariaDB refuses a query past its own limits, under the size at which
+	// the node evicts the pod; those limits leave out what CREATE TEMPORARY
+	// TABLE makes, which the size of the volume alone holds.
+	dbTmpSize         = "2Gi"
+	dbTmpAllSessions  = "1536M"
+	dbTmpOneSession   = "512M"
+	dbEphemeralBudget = "3Gi" // the temporary volume, the logs and the rest
+	dbCPULimit        = "2"
+
+	// managedDBConnections is how many connections a managed host takes: room
+	// for a server that uses all it may have (models.MaxDatabasesPerServer
+	// accounts of models.MaxDatabaseConnections) and for the others beside it.
+	managedDBConnections = 600
 )
+
+// managedDBArgs are the options a managed MariaDB is started with.
+func managedDBArgs() []string {
+	return []string{
+		// No name lookups for clients: the policy gives the database no DNS
+		// (BuildManagedDBNetworkPolicy). The official image sets it in its own
+		// configuration; this holds for any other image as well.
+		"--skip-name-resolve",
+		fmt.Sprintf("--max-connections=%d", managedDBConnections),
+		// For the accounts made before they had a limit of their own
+		// (dbprovision.Provision). The administrator's is exempt.
+		fmt.Sprintf("--max-user-connections=%d", models.MaxDatabaseConnections),
+		"--tmpdir=" + dbTmpPath,
+		// "loose": MariaDB before 11.5 does not know them, and would not start.
+		"--loose-max-tmp-session-space-usage=" + dbTmpOneSession,
+		"--loose-max-tmp-total-space-usage=" + dbTmpAllSessions,
+	}
+}
 
 // ManagedDBServiceHost returns the in-cluster DNS name servers use to reach a
 // managed host (the address handed to game servers).
@@ -105,12 +140,17 @@ func (r *Reconciler) ReconcileDatabaseHosts(ctx context.Context) error {
 			continue
 		}
 		r.ensureRoleBinding(ctx, ns)
+		// The policy first, as for a server: without it the database would run
+		// open to the cluster, and on.
+		if err := r.ensureManagedDBNetworkPolicy(ctx, h); err != nil {
+			log.Printf("db host %d: its network policy, without which nothing else is applied: %v", h.ID, err)
+			continue
+		}
 		for _, obj := range objs[1:] {
 			if err := r.apply(ctx, obj); err != nil {
 				log.Printf("db host %d: apply %T: %v", h.ID, obj, err)
 			}
 		}
-		r.ensureManagedDBNetworkPolicy(ctx, h)
 	}
 	return r.gcManagedDBNamespaces(ctx, valid)
 }
@@ -119,22 +159,21 @@ func (r *Reconciler) ReconcileDatabaseHosts(ctx context.Context) error {
 // with the servers that hold a database on it. It is rewritten on every resync,
 // so a database added or dropped between two passes is reflected on the next
 // one — the same convergence the servers' own egress rules rely on.
-func (r *Reconciler) ensureManagedDBNetworkPolicy(ctx context.Context, h *models.DatabaseHost) {
+func (r *Reconciler) ensureManagedDBNetworkPolicy(ctx context.Context, h *models.DatabaseHost) error {
 	if r.ControlPlaneNamespace == "" {
 		r.warnOnce("db-netpol-no-namespace",
 			"managed databases are left reachable from anywhere in the cluster: the control plane's own namespace is unknown (POD_NAMESPACE), and a policy without it would block provisioning")
-		return
+		p := BuildManagedDBNetworkPolicy(h, nil)
+		p.Spec.PolicyTypes, p.Spec.Ingress = []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}, nil
+		return r.apply(ctx, p)
 	}
 	namespaces, err := r.Store.ServerNamespacesUsingHost(h.ID)
 	if err != nil {
 		// Rewriting the policy from an incomplete list would cut live servers off
 		// from their database. Leave the last good one in place and retry.
-		log.Printf("db host %d: list server namespaces (its ingress policy is left as it is): %v", h.ID, err)
-		return
+		return fmt.Errorf("list server namespaces: %w", err)
 	}
-	if err := r.apply(ctx, BuildManagedDBNetworkPolicy(h, append(namespaces, r.ControlPlaneNamespace))); err != nil {
-		log.Printf("db host %d: apply ingress policy: %v", h.ID, err)
-	}
+	return r.apply(ctx, BuildManagedDBNetworkPolicy(h, append(namespaces, r.ControlPlaneNamespace)))
 }
 
 // BuildManagedDBNetworkPolicy restricts who may open a connection to a managed
@@ -265,6 +304,7 @@ func buildManagedDB(h *models.DatabaseHost, rootPassword, instanceID string) ([]
 	selector := map[string]string{dbHostLabel: strconv.FormatUint(uint64(h.ID), 10)}
 	replicas := int32(1)
 	noAutomount, noEscalation := false, false
+	tmpSize := resource.MustParse(dbTmpSize)
 
 	namespace := &corev1.Namespace{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
@@ -321,11 +361,7 @@ func buildManagedDB(h *models.DatabaseHost, rootPassword, instanceID string) ([]
 					Containers: []corev1.Container{{
 						Name:  "mariadb",
 						Image: image,
-						// No name lookups for clients: the policy gives the
-						// database no DNS (BuildManagedDBNetworkPolicy). The
-						// official image sets it in its own configuration; this
-						// holds for any other image as well.
-						Args:  []string{"--skip-name-resolve"},
+						Args:  managedDBArgs(),
 						Ports: []corev1.ContainerPort{{Name: "mysql", ContainerPort: ManagedDBPort}},
 						Env: []corev1.EnvVar{{
 							Name: dbRootPassword,
@@ -334,15 +370,25 @@ func buildManagedDB(h *models.DatabaseHost, rootPassword, instanceID string) ([]
 								Key:                  dbRootField,
 							}},
 						}},
-						VolumeMounts:   []corev1.VolumeMount{{Name: dbDataVolume, MountPath: dbDataPath}},
+						VolumeMounts: []corev1.VolumeMount{
+							{Name: dbDataVolume, MountPath: dbDataPath},
+							{Name: dbTmpVolume, MountPath: dbTmpPath},
+						},
 						ReadinessProbe: probe,
 						LivenessProbe:  probe,
 						Resources: corev1.ResourceRequirements{
 							Requests: corev1.ResourceList{
 								corev1.ResourceCPU:    resource.MustParse("50m"),
 								corev1.ResourceMemory: resource.MustParse("256Mi"),
+								// Left out, it would be the limit, and a node short of
+								// disk would not take the pod.
+								corev1.ResourceEphemeralStorage: resource.MustParse("64Mi"),
 							},
-							Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1Gi")},
+							Limits: corev1.ResourceList{
+								corev1.ResourceCPU:              resource.MustParse(dbCPULimit),
+								corev1.ResourceMemory:           resource.MustParse("1Gi"),
+								corev1.ResourceEphemeralStorage: resource.MustParse(dbEphemeralBudget),
+							},
 						},
 						SecurityContext: &corev1.SecurityContext{
 							AllowPrivilegeEscalation: &noEscalation,
@@ -354,6 +400,9 @@ func buildManagedDB(h *models.DatabaseHost, rootPassword, instanceID string) ([]
 						VolumeSource: corev1.VolumeSource{
 							PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: dbDataVolume},
 						},
+					}, {
+						Name:         dbTmpVolume,
+						VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &tmpSize}},
 					}},
 				},
 			},

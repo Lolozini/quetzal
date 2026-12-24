@@ -16,11 +16,13 @@ import (
 	"math/big"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/safefetch"
 )
 
 // Conn describes an admin connection to a database server.
@@ -36,6 +38,9 @@ type Conn struct {
 	TLSMode string
 	// TLSCA is PEM CA certificates that replace the system roots in verify mode.
 	TLSCA string
+	// PublicOnly refuses to connect to a private address or to the cluster's
+	// own: the host's address was not approved by a superadmin.
+	PublicOnly bool
 }
 
 // HostConn returns the admin connection to a registered host. An external host
@@ -49,6 +54,7 @@ func HostConn(h *models.DatabaseHost, password string) Conn {
 	if h.Kind == models.DBHostManaged {
 		c.TLSMode, c.TLSCA = models.DBTLSDisabled, ""
 	}
+	c.PublicOnly = h.Kind != models.DBHostManaged && !h.AddressTrusted
 	return c
 }
 
@@ -60,6 +66,9 @@ var (
 	ErrInvalidRemote = errors.New("dbprovision: invalid remote host pattern")
 	// ErrInvalidPassword rejects a password outside the safe set.
 	ErrInvalidPassword = errors.New("dbprovision: invalid password")
+	// ErrAddressNotApproved refuses to connect to an address that is not
+	// public and that no superadmin approved (Conn.PublicOnly).
+	ErrAddressNotApproved = errors.New("this address is private or in the cluster: a superadmin must approve it first")
 	// ErrInvalidTLSMode rejects a TLS mode that isn't one of models.DBTLS*.
 	ErrInvalidTLSMode = errors.New(`dbprovision: tlsMode must be "verify", "skip-verify" or "disabled"`)
 	// ErrInvalidTLSCA rejects a CA bundle holding no PEM certificate.
@@ -175,6 +184,15 @@ func (c Conn) config(dbName string) (*mysql.Config, error) {
 	cfg.Timeout = 10 * time.Second
 	cfg.ReadTimeout = 10 * time.Second
 	cfg.WriteTimeout = 10 * time.Second
+	if c.PublicOnly {
+		cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := safefetch.SafeDialer().DialContext(ctx, network, addr)
+			if errors.Is(err, safefetch.ErrBlocked) {
+				return nil, ErrAddressNotApproved
+			}
+			return conn, err
+		}
+	}
 	t, err := c.tlsConfig()
 	if err != nil {
 		return nil, err
@@ -229,8 +247,9 @@ func Provision(ctx context.Context, c Conn, dbName, user, remote, password strin
 	defer db.Close()
 	stmts := []string{
 		fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", dbName),
-		fmt.Sprintf("CREATE USER IF NOT EXISTS `%s`@'%s' IDENTIFIED BY '%s'", user, remote, password),
-		fmt.Sprintf("GRANT ALL PRIVILEGES ON `%s`.* TO `%s`@'%s'", dbName, user, remote),
+		fmt.Sprintf("CREATE USER IF NOT EXISTS `%s`@'%s' %s", user, remote, accountOptions(password)),
+		// In a grant, "_" stands for any character, and every name has one.
+		fmt.Sprintf("GRANT ALL PRIVILEGES ON `%s`.* TO `%s`@'%s'", strings.ReplaceAll(dbName, "_", `\_`), user, remote),
 		"FLUSH PRIVILEGES",
 	}
 	for _, q := range stmts {
@@ -256,7 +275,7 @@ func Deprovision(ctx context.Context, c Conn, dbName, user, remote string) error
 	}
 	defer db.Close()
 	var firstErr error
-	for _, q := range []string{
+	for i, q := range []string{
 		fmt.Sprintf("DROP USER IF EXISTS `%s`@'%s'", user, remote),
 		fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", dbName),
 		"FLUSH PRIVILEGES",
@@ -264,11 +283,59 @@ func Deprovision(ctx context.Context, c Conn, dbName, user, remote string) error
 		if _, err := db.ExecContext(ctx, q); err != nil && firstErr == nil {
 			firstErr = err
 		}
+		if i == 0 {
+			// A connection still open could hold a table, and the drop with it.
+			_ = endSessions(ctx, db, user)
+		}
 	}
 	return firstErr
 }
 
-// RotatePassword sets a new password for an existing user.
+// accountOptions is what CREATE USER and ALTER USER say of a server's account.
+// A rotation says it whole, so an account made before a limit gets it then.
+func accountOptions(password string) string {
+	return fmt.Sprintf("IDENTIFIED BY '%s' WITH MAX_USER_CONNECTIONS %d", password, models.MaxDatabaseConnections)
+}
+
+// ErrSessionsOpen means the password was changed, and that connections opened
+// with the old one may still be there.
+var ErrSessionsOpen = errors.New("the password was changed, but the connections already open could not be closed")
+
+// endSessions closes the connections an account has open: the server checks a
+// password at login only.
+func endSessions(ctx context.Context, db *sql.DB, user string) error {
+	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT ID FROM information_schema.PROCESSLIST WHERE USER = '%s'", user))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ids []uint64
+	for rows.Next() {
+		var id uint64
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var firstErr error
+	for _, id := range ids {
+		_, err := db.ExecContext(ctx, fmt.Sprintf("KILL %d", id))
+		var refused *mysql.MySQLError
+		if errors.As(err, &refused) && refused.Number == 1094 { // it ended by itself
+			continue
+		}
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// RotatePassword sets a new password for an existing user and closes the
+// connections opened with the old one, or returns ErrSessionsOpen.
 func RotatePassword(ctx context.Context, c Conn, user, remote, password string) error {
 	if !validIdent(user) {
 		return ErrInvalidName
@@ -284,10 +351,15 @@ func RotatePassword(ctx context.Context, c Conn, user, remote, password string) 
 		return err
 	}
 	defer db.Close()
-	q := fmt.Sprintf("ALTER USER `%s`@'%s' IDENTIFIED BY '%s'", user, remote, password)
+	q := fmt.Sprintf("ALTER USER `%s`@'%s' %s", user, remote, accountOptions(password))
 	if _, err := db.ExecContext(ctx, q); err != nil {
 		return err
 	}
-	_, err = db.ExecContext(ctx, "FLUSH PRIVILEGES")
-	return err
+	if _, err := db.ExecContext(ctx, "FLUSH PRIVILEGES"); err != nil {
+		return err
+	}
+	if err := endSessions(ctx, db, user); err != nil {
+		return fmt.Errorf("%w: %v", ErrSessionsOpen, err)
+	}
+	return nil
 }

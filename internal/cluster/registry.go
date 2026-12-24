@@ -11,13 +11,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -150,6 +152,7 @@ func buildWithTimeout(kubeconfig string, timeout time.Duration) (Clients, error)
 		cfg.QPS = RemoteQPS
 		cfg.Burst = RemoteBurst
 	}
+	cfg.Wrap(func(rt http.RoundTripper) http.RoundTripper { return boundedTransport{rt} })
 	return FromConfig(cfg)
 }
 
@@ -171,7 +174,8 @@ func FromConfig(cfg *rest.Config) (Clients, error) {
 // put a timeout on the shared rest.Config, which is reused for long-lived console
 // log/attach streams.
 func Probe(ctx context.Context, c Clients) (version string, nodes int, err error) {
-	raw, err := c.Clientset.Discovery().RESTClient().Get().AbsPath("/version").DoRaw(ctx)
+	api := c.Clientset.Discovery().RESTClient()
+	raw, err := readAtMost(ctx, api.Get().AbsPath("/version"), 64<<10)
 	if err != nil {
 		return "", 0, loopbackHint(c.Config, err)
 	}
@@ -179,11 +183,49 @@ func Probe(ctx context.Context, c Clients) (version string, nodes int, err error
 		GitVersion string `json:"gitVersion"`
 	}
 	_ = json.Unmarshal(raw, &v)
-	nl, err := c.Clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	return v.GitVersion, countNodes(ctx, api), nil
+}
+
+// nodesPage is how many nodes one page of countNodes holds, and maxNodesPage
+// how much it may weigh: a node that lists its images is some 30 KiB.
+const (
+	nodesPage    = 100
+	maxNodesPage = 8 << 20
+)
+
+// countNodes counts a cluster's nodes, 0 when it may not list them. It decodes
+// none: a short answer can hold items without number, each a large object once
+// decoded.
+func countNodes(ctx context.Context, api rest.Interface) int {
+	raw, err := readAtMost(ctx, api.Get().AbsPath("/api/v1/nodes").
+		Param("limit", strconv.Itoa(nodesPage)).SetHeader("Accept", "application/json"), maxNodesPage)
 	if err != nil {
-		return v.GitVersion, 0, nil // reachable, but can't list nodes (RBAC)
+		return 0
 	}
-	return v.GitVersion, len(nl.Items), nil
+	var list struct {
+		Metadata struct {
+			RemainingItemCount int `json:"remainingItemCount"`
+		} `json:"metadata"`
+		Items []struct{} `json:"items"`
+	}
+	if json.Unmarshal(raw, &list) != nil {
+		return 0
+	}
+	return len(list.Items) + max(list.Metadata.RemainingItemCount, 0)
+}
+
+// readAtMost returns a request's answer, or an error past max bytes.
+func readAtMost(ctx context.Context, req *rest.Request, max int64) ([]byte, error) {
+	body, err := req.Stream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	b, err := io.ReadAll(io.LimitReader(body, max+1))
+	if err == nil && int64(len(b)) > max {
+		err = fmt.Errorf("the cluster's answer is over %d KiB", max>>10)
+	}
+	return b, err
 }
 
 // loopbackHint adds the likely cause to a failure to reach a cluster registered

@@ -73,7 +73,7 @@ export function DatabaseHosts({ isSuperadmin = false }: { isSuperadmin?: boolean
 
   async function approve(h: DatabaseHost) {
     const address = `${h.connectHost || h.host}:${h.connectPort || h.port}`;
-    if (!window.confirm(t('Let servers given a database on "{name}" reach {address}, even at a private or in-cluster address?', { name: h.name, address }))) return;
+    if (!window.confirm(t('Let the panel, and the servers given a database there, reach {address}, even at a private or in-cluster address? Database host: "{name}"', { name: h.name, address }))) return;
     try {
       // The addresses shown are the ones approved: the panel refuses (409)
       // if one has changed since.
@@ -115,7 +115,12 @@ export function DatabaseHosts({ isSuperadmin = false }: { isSuperadmin?: boolean
                 <tr key={h.id}>
                   <td>{h.name}</td>
                   <td>{h.kind === "managed" ? t("managed") : t("external")}</td>
-                  <td><code>{h.host}:{h.port}</code></td>
+                  <td>
+                    <code>{h.host}:{h.port}</code>
+                    {(h.connectHost || h.connectPort > 0) && (
+                      <div className="muted">{t("servers reach it at")} <code>{h.connectHost || h.host}:{h.connectPort || h.port}</code></div>
+                    )}
+                  </td>
                   <td>{h.databases ?? 0}{h.maxDatabases ? ` / ${h.maxDatabases}` : ""}</td>
                   <td>
                     {/* Checked by the controller every few minutes, and at once for an
@@ -128,7 +133,7 @@ export function DatabaseHosts({ isSuperadmin = false }: { isSuperadmin?: boolean
                       <span className="muted">{t("not checked yet")}</span>
                     )}
                     {h.kind === "external" && h.addressTrusted === false && (
-                      <> <span className="badge" title={t("Servers reach this host at a private or in-cluster address only once a superadmin approves it.")}>{t("address not approved")}</span></>
+                      <> <span className="badge" title={t("The panel and the servers reach this host at a private or in-cluster address only once a superadmin approves it.")}>{t("address not approved")}</span></>
                     )}
                   </td>
                   <td style={{ whiteSpace: "nowrap" }}>

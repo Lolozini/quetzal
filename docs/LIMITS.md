@@ -81,6 +81,20 @@ limits and does not raise them (`limits_owner_only`).
 - An archive extracted from the page is written beside its contents first: the
   volume needs room for both.
 
+## Databases
+
+| What | Limit | Refused with |
+|---|---|---|
+| Databases of a server | 10 | `database_limit_reached` |
+| Databases of a host | **setting** of the host | `database_host_full` |
+| Connections open with one database's account | 50 | the database refuses it |
+| Connections open to a managed host | 600 | the database refuses it |
+| Name of a host | 190 characters | `name_too_long` |
+
+A managed host also has 2 CPUs, 1.5 GiB for the temporary files of its queries and
+512 MiB for those of one of them. What the databases of a host hold is
+[not limited](INSTALL.md#security-notes): they share its disk.
+
 ## Schedules and backups
 
 | What | Limit | Refused with |
@@ -133,4 +147,5 @@ talking to, never of a player it is.
 
 - A request has two minutes to arrive, and a file being sent may stop for as long.
 - A connection left idle is closed after two minutes.
+- What a remote cluster answers is read up to 64 MiB.
 - An entry of the activity keeps 4000 characters of its text.

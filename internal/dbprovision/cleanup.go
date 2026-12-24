@@ -17,7 +17,7 @@ type CleanupStore interface {
 	PostponeDatabaseCleanup(id uint, next time.Time, msg string) error
 }
 
-// Cleaner drops the databases deleted servers left on their hosts, and keeps
+// Cleaner drops the databases deleted here and left on their hosts, and keeps
 // trying while a host does not answer.
 type Cleaner struct {
 	Store CleanupStore
@@ -79,7 +79,7 @@ func (c *Cleaner) Drop(ctx context.Context, cleanups []models.DatabaseCleanup) {
 		}
 		failed[d.HostID] = true
 		wait := retryAfter(d.Attempts)
-		log.Printf("drop database %s of deleted server %s: %v; next try in %s", d.DatabaseName, d.Slug, err, wait)
+		log.Printf("drop database %s of server %s: %v; next try in %s", d.DatabaseName, d.Slug, err, wait)
 		if err := c.Store.PostponeDatabaseCleanup(d.ID, c.Now().Add(wait), err.Error()); err != nil {
 			log.Printf("postpone dropping database %s: %v", d.DatabaseName, err)
 		}

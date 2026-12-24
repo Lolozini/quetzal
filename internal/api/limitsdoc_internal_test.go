@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lolozini/quetzal/internal/cluster"
 	"github.com/lolozini/quetzal/internal/models"
 )
 
@@ -36,6 +37,9 @@ func TestLimitsAreDocumentedAsTheyAre(t *testing.T) {
 		n("| Copies, archives and extractions under way on a server | %d for an account, %d in all |", maxFileJobsEach, maxFileJobs),
 		n("| One uploaded file | %d GiB |", maxUploadSize>>30),
 		n("| Name of a file | %d bytes |", maxNameBytes),
+		n("| Databases of a server | %d | `database_limit_reached` |", models.MaxDatabasesPerServer),
+		n("| Connections open with one database's account | %d |", models.MaxDatabaseConnections),
+		n("read up to %d MiB", cluster.MaxResponse>>20),
 		n("| Schedules of a server | %d |", models.MaxSchedulesPerServer),
 		n("| Tasks of a schedule | %d |", models.MaxScheduleTasks),
 		n("| Name of a schedule | %d characters |", models.MaxScheduleNameLen),

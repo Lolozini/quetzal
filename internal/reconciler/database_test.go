@@ -1,11 +1,15 @@
 package reconciler
 
 import (
+	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/quantity"
@@ -225,5 +229,95 @@ func TestAManagedHostStoredOutOfRangeIsStillBuilt(t *testing.T) {
 	// What is no amount at all is still refused.
 	if _, err := buildManagedDB(&models.DatabaseHost{ID: 7, Kind: models.DBHostManaged, StorageSize: "big", Namespace: "quetzal-db-7"}, "pw", "inst"); err == nil {
 		t.Error(`a host stored with "big" was built`)
+	}
+}
+
+// managedDBDeployment is the Deployment of a managed host.
+func managedDBDeployment(t *testing.T) *appsv1.Deployment {
+	t.Helper()
+	objs, err := buildManagedDB(&models.DatabaseHost{ID: 4, Kind: models.DBHostManaged}, "pw", "inst")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range objs {
+		if d, ok := o.(*appsv1.Deployment); ok {
+			return d
+		}
+	}
+	t.Fatal("no Deployment")
+	return nil
+}
+
+// The servers sharing a managed host share its connections: none may take them
+// all, whenever its account was made.
+func TestManagedDBConnectionsAreShared(t *testing.T) {
+	args := managedDBDeployment(t).Spec.Template.Spec.Containers[0].Args
+	for _, want := range []string{"--skip-name-resolve", "--max-connections=600", "--max-user-connections=50"} {
+		if !slices.Contains(args, want) {
+			t.Errorf("args = %q, want %s", args, want)
+		}
+	}
+}
+
+// Queries of one tenant sort and join on the node's disk, which every pod of
+// the node shares: a managed host has a bounded place for that, and a bounded
+// share of the processor.
+func TestManagedDBTemporaryFilesAreBounded(t *testing.T) {
+	pod := managedDBDeployment(t).Spec.Template.Spec
+	c := pod.Containers[0]
+	if c.Resources.Limits.Cpu().IsZero() {
+		t.Error("no CPU limit")
+	}
+	if c.Resources.Limits.StorageEphemeral().IsZero() {
+		t.Error("no limit on the node's disk")
+	}
+	var tmp *corev1.EmptyDirVolumeSource
+	for _, m := range c.VolumeMounts {
+		for _, v := range pod.Volumes {
+			if m.MountPath == "/tmp" && v.Name == m.Name {
+				tmp = v.EmptyDir
+			}
+		}
+	}
+	if tmp == nil || tmp.SizeLimit == nil || tmp.SizeLimit.Cmp(*c.Resources.Limits.StorageEphemeral()) >= 0 {
+		t.Fatalf("/tmp = %+v, want a volume smaller than the container's limit", tmp)
+	}
+	if !slices.Contains(c.Args, "--tmpdir=/tmp") || !slices.Contains(c.Args, "--loose-max-tmp-total-space-usage=1536M") {
+		t.Errorf("args = %q, want temporary files held under the volume's size", c.Args)
+	}
+}
+
+// A managed database runs behind its network policy or not at all.
+func TestAManagedDBWaitsForItsNetworkPolicy(t *testing.T) {
+	st := reconStore(t)
+	h := &models.DatabaseHost{Name: "m", Kind: models.DBHostManaged, StorageSize: "1Gi"}
+	if err := st.CreateDatabaseHost(h, "rootpw"); err != nil {
+		t.Fatal(err)
+	}
+	refused := errors.New("refused")
+	cl := fakeCluster(refuse(func(*networkingv1.NetworkPolicy) error { return refused }))
+	r := newTestReconciler(cl, st)
+	deployed := func() bool {
+		t.Helper()
+		if err := r.ReconcileDatabaseHosts(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		return get(t, cl, h.ManagedNamespace(), ManagedDBServiceName, &appsv1.Deployment{})
+	}
+	r.ControlPlaneNamespace = "quetzal"
+	if deployed() {
+		t.Error("the database was started without its policy")
+	}
+	refused = nil
+	if !deployed() {
+		t.Error("the database was not started once its policy was there")
+	}
+	// Without a namespace to let in, nothing can be said of ingress; egress is
+	// closed all the same.
+	r.ControlPlaneNamespace = ""
+	deployed()
+	var np networkingv1.NetworkPolicy
+	if !get(t, cl, h.ManagedNamespace(), "quetzal-db-ingress", &np) || !slices.Contains(np.Spec.PolicyTypes, networkingv1.PolicyTypeEgress) {
+		t.Errorf("policy = %+v, want egress closed", np.Spec)
 	}
 }

@@ -78,9 +78,9 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
-	req.Name = strings.TrimSpace(req.Name)
-	if req.Name == "" {
-		writeCode(w, http.StatusBadRequest, "name_required", "name is required")
+	name, err := cleanServerName(req.Name)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	kind := req.Kind
@@ -93,7 +93,7 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 	}
 
 	h := &models.DatabaseHost{
-		Name: req.Name, Kind: kind,
+		Name: name, Kind: kind,
 		ConnectHost: strings.TrimSpace(req.ConnectHost), ConnectPort: req.ConnectPort,
 		MaxDatabases: req.MaxDatabases,
 	}
@@ -235,7 +235,12 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if n := strings.TrimSpace(req.Name); n != "" {
+	if n := strings.TrimSpace(req.Name); n != "" && n != h.Name {
+		n, err := cleanServerName(n)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
 		h.Name = n
 	}
 	detail := h.Name // for the audit log
@@ -439,7 +444,7 @@ func (s *Server) handleListServerDatabaseHosts(w http.ResponseWriter, r *http.Re
 	}
 	out := make([]map[string]any, 0, len(hs))
 	for i := range hs {
-		n, _ := s.Store.CountDatabasesOnHost(hs[i].ID)
+		n, _ := s.Store.DatabaseSlotsUsed(hs[i].ID)
 		out = append(out, map[string]any{
 			"id":   hs[i].ID,
 			"name": hs[i].Name,
@@ -492,7 +497,10 @@ func (s *Server) handleCreateServerDatabase(w http.ResponseWriter, r *http.Reque
 	// Commit the reservation first, so every replica counts it while the
 	// remote operation is in flight (and after an uncertain remote failure).
 	if err := s.Store.CreateServerDatabase(d, password); err != nil {
-		if errors.Is(err, store.ErrDatabaseHostFull) {
+		if errors.Is(err, store.ErrTooManyDatabases) {
+			writeErr(w, http.StatusConflict, apierr.Newf("database_limit_reached", apierr.Params{"max": models.MaxDatabasesPerServer},
+				"a server can have at most %d databases; delete one first", models.MaxDatabasesPerServer))
+		} else if errors.Is(err, store.ErrDatabaseHostFull) {
 			writeErr(w, http.StatusConflict, err)
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
@@ -510,15 +518,15 @@ func (s *Server) handleCreateServerDatabase(w http.ResponseWriter, r *http.Reque
 		defer cleanupCancel()
 		cleanupErr := deprovisionDatabase(cleanupCtx, conn, d.DatabaseName, d.Username, d.Remote)
 		if cleanupErr != nil {
-			writeErr(w, http.StatusBadGateway, apierr.Newf("database_provision_failed", apierr.Params{"detail": err.Error()},
-				"could not provision database: %v; cleanup failed: %v; database reservation %d retained", err, cleanupErr, d.ID))
+			writeErr(w, http.StatusBadGateway, databaseHostError(r, apierr.New("database_provision_failed", "could not provision database"),
+				fmt.Errorf("%w; cleanup failed: %v; database reservation %d retained", err, cleanupErr, d.ID)))
 			return
 		}
 		if cleanupErr := s.Store.DeleteServerDatabase(d.ID); cleanupErr != nil {
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("could not release database reservation %d: %v", d.ID, cleanupErr))
 			return
 		}
-		writeErr(w, http.StatusBadGateway, apierr.Detail("database_provision_failed", "could not provision database", err))
+		writeErr(w, http.StatusBadGateway, databaseHostError(r, apierr.New("database_provision_failed", "could not provision database"), err))
 		return
 	}
 	s.audit(r, srv.ID, "database.create", d.DatabaseName)
@@ -566,6 +574,7 @@ func (s *Server) handleRotateServerDatabase(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	password := dbprovision.GeneratePassword()
+	connectionsKept := false
 	err = s.Store.RotateServerDatabasePassword(d.ID, password, func(current *models.ServerDatabase, next string) error {
 		ctx := r.Context()
 		if next != password {
@@ -573,11 +582,19 @@ func (s *Server) handleRotateServerDatabase(w http.ResponseWriter, r *http.Reque
 		}
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		return rotateDatabasePassword(ctx, conn, current.Username, current.Remote, next)
+		err := rotateDatabasePassword(ctx, conn, current.Username, current.Remote, next)
+		if errors.Is(err, dbprovision.ErrSessionsOpen) {
+			log.Printf("database %s: %v", current.DatabaseName, err)
+			connectionsKept = true
+			return nil
+		}
+		return err
 	})
 	if err != nil {
-		if errors.Is(err, store.ErrDatabaseRotationRemote) {
-			writeErr(w, http.StatusBadGateway, err)
+		if errors.Is(err, store.ErrDatabaseRotationActive) {
+			writeErr(w, http.StatusConflict, err)
+		} else if errors.Is(err, store.ErrDatabaseRotationRemote) {
+			writeErr(w, http.StatusBadGateway, databaseHostError(r, apierr.New("database_rotation_failed", "could not rotate database password"), err))
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}
@@ -586,6 +603,9 @@ func (s *Server) handleRotateServerDatabase(w http.ResponseWriter, r *http.Reque
 	s.audit(r, srv.ID, "database.rotate", d.DatabaseName)
 	resp := s.databaseView(d, true)
 	resp["password"] = password
+	if connectionsKept {
+		resp["connectionsKept"] = true
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -605,23 +625,18 @@ func (s *Server) handleDeleteServerDatabase(w http.ResponseWriter, r *http.Reque
 		writeCode(w, http.StatusConflict, "database_import_active", "an import into this database is waiting or running; cancel it, or wait for it to finish")
 		return
 	}
-	if host, err := s.Store.GetDatabaseHost(d.HostID); err == nil {
-		if conn, err := s.adminConn(host); err == nil {
-			ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-			defer cancel()
-			// Best-effort drop; the row is removed regardless so the panel stays
-			// consistent even if the host is temporarily unreachable.
-			_ = dbprovision.Deprovision(ctx, conn, d.DatabaseName, d.Username, d.Remote)
-		}
+	left, err := s.Store.QueueDatabaseDrop(d.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeCode(w, http.StatusNotFound, "database_not_found", "database not found")
+		return
 	}
-	if err := s.Store.DeleteServerDatabase(d.ID); err != nil {
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := s.Store.DeleteDatabaseImports(d.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
+	// Dropped at once if the host answers, whether or not the client waits;
+	// the controller keeps trying otherwise.
+	s.databaseCleaner().Drop(context.WithoutCancel(r.Context()), []models.DatabaseCleanup{*left})
 	s.audit(r, srv.ID, "database.delete", d.DatabaseName)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -635,12 +650,28 @@ func (s *Server) dropServerDatabases(ctx context.Context, slug string) {
 		log.Printf("delete server %s: its databases are left to the controller: %v", slug, err)
 		return
 	}
+	s.databaseCleaner().Drop(ctx, left)
+}
+
+func (s *Server) databaseCleaner() *dbprovision.Cleaner {
 	c := dbprovision.NewCleaner(s.Store)
 	c.Deprovision = deprovisionDatabase
-	c.Drop(ctx, left)
+	return c
 }
 
 // ---- helpers ----
+
+// databaseHostError is said, with what a database host answered when it failed
+// after it for the administrators of database hosts alone: that names its
+// administration address and account. The log has it.
+func databaseHostError(r *http.Request, said *apierr.Error, err error) error {
+	detail := strings.TrimPrefix(err.Error(), said.Message+": ")
+	log.Printf("%s: %s", said.Message, detail)
+	if userFrom(r.Context()).HasAdminPerm(models.AdminPermDatabaseHosts) {
+		return &apierr.Error{Code: said.Code, Message: said.Message + ": " + detail, Params: apierr.Params{"detail": detail}}
+	}
+	return said
+}
 
 // adminConn builds an admin connection to a host, decrypting its password.
 func (s *Server) adminConn(h *models.DatabaseHost) (dbprovision.Conn, error) {

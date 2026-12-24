@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/lolozini/quetzal/internal/models"
@@ -112,5 +113,32 @@ func TestOnlyASuperadminsDatabaseHostAddressesAreTrusted(t *testing.T) {
 	patch(admin, ours.ID, map[string]any{"host": "192.168.1.50", "port": 3306, "connectHost": "x.monitoring.svc", "connectPort": 9090, "maxDatabases": 5, "approveAddress": true})
 	if !trusted(ours.ID) {
 		t.Error("a superadmin's approval did not trust the addresses")
+	}
+}
+
+// A host's name is one line of text: it is shown beside the address a
+// superadmin approves.
+func TestADatabaseHostsNameIsOneLine(t *testing.T) {
+	ts, admin, st, apiSrv, _ := newTestServerFull(t)
+	apiSrv.CheckDatabaseHost = func(context.Context, *models.DatabaseHost) {}
+	post(t, admin, ts.URL+"/api/setup", map[string]string{"username": "admin", "password": "supersecret"}).Body.Close()
+	body := func(name string) map[string]any {
+		return map[string]any{"name": name, "kind": "external", "host": "192.168.1.50", "port": 3306, "adminUser": "root", "adminPassword": "pw"}
+	}
+	post(t, admin, ts.URL+"/api/database-hosts", body("fine")).Body.Close()
+	hosts, err := st.ListDatabaseHosts()
+	if err != nil || len(hosts) != 1 {
+		t.Fatalf("hosts = %v (%v)", hosts, err)
+	}
+	for _, name := range []string{"db.example.com:3306\n\n\nsee below", strings.Repeat("x", 191)} {
+		for _, r := range []*http.Response{
+			post(t, admin, ts.URL+"/api/database-hosts", body(name)),
+			doPatch(t, admin, ts.URL+"/api/database-hosts/"+itoa(hosts[0].ID), map[string]any{"name": name}),
+		} {
+			r.Body.Close()
+			if r.StatusCode != http.StatusBadRequest {
+				t.Errorf("a name of %d characters = %d, want 400", len(name), r.StatusCode)
+			}
+		}
 	}
 }
