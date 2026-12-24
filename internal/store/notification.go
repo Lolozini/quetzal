@@ -30,9 +30,13 @@ func ChannelLimit(serverID uint) int {
 	return models.MaxChannelsPerServer
 }
 
+// settingGlobalChannels is the row the creations of global channels queue on.
+const settingGlobalChannels = "notify.channels.global"
+
 // CreateChannel stores a channel, encrypting its config map into ConfigEnc,
 // unless there are ChannelLimit of them. The server's row serializes the count
-// across API replicas, as in CreateSchedule.
+// across API replicas, as in CreateSchedule; global channels have no server,
+// and a setting of their own does it.
 func (s *Store) CreateChannel(c *models.NotificationChannel, config map[string]string) error {
 	enc, err := s.SealSecrets(config)
 	if err != nil {
@@ -40,9 +44,23 @@ func (s *Store) CreateChannel(c *models.NotificationChannel, config map[string]s
 	}
 	c.ConfigEnc = enc
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		var srv []models.Server
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", c.ServerID).Find(&srv).Error; err != nil {
-			return err
+		if c.ServerID == 0 {
+			// Written first, then read under a lock, as in recordSchema: there
+			// is no row to lock until one request has made it.
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
+				Create(&models.Setting{Key: settingGlobalChannels}).Error; err != nil {
+				return err
+			}
+			var row models.Setting
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("key = ?", settingGlobalChannels).First(&row).Error; err != nil {
+				return err
+			}
+		} else {
+			var srv []models.Server
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", c.ServerID).Find(&srv).Error; err != nil {
+				return err
+			}
 		}
 		var n int64
 		if err := tx.Model(&models.NotificationChannel{}).Where("server_id = ?", c.ServerID).Count(&n).Error; err != nil {
