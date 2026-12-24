@@ -674,6 +674,32 @@ func (s *Server) requireOwnerOrAdmin(w http.ResponseWriter, r *http.Request) (*m
 	return nil, false
 }
 
+// sharing runs change, which gives someone access to a server, while the caller
+// may still do so: they own the server or administer it, and it is not suspended.
+// The server is held meanwhile, so that it does not change hands.
+func (s *Server) sharing(r *http.Request, serverID uint, change func(tx *store.Store, srv *models.Server) error) error {
+	return s.Store.AsCaller(callerOf(r), nil, func(tx *store.Store, caller *models.User) error {
+		srv, err := tx.HoldServer(serverID)
+		if errors.Is(err, store.ErrNotFound) {
+			return errServerNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if admin := caller.HasAdminPerm(models.AdminPermServers); !admin {
+			if srv.OwnerID != caller.ID {
+				return errServerNotFound
+			}
+			if srv.Suspended() {
+				return &httpErr{http.StatusConflict, apierr.New("server_suspended", "server is suspended by an administrator")}
+			}
+		}
+		return change(tx, srv)
+	})
+}
+
+var errServerNotFound = &httpErr{http.StatusNotFound, apierr.New("server_not_found", "server not found")}
+
 func (s *Server) handleListAccess(w http.ResponseWriter, r *http.Request) {
 	srv, ok := s.requireOwnerOrAdmin(w, r)
 	if !ok {
@@ -746,8 +772,13 @@ func (s *Server) handleGrantAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	known := s.passwordsKnown(srv.ID, target.ID, perms)
-	if err := s.Store.GrantAccess(srv.ID, target.ID, perms); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.sharing(r, srv.ID, func(tx *store.Store, now *models.Server) error {
+		if target.ID == now.OwnerID {
+			return &httpErr{http.StatusBadRequest, apierr.New("user_already_owner", "user already owns this server")}
+		}
+		return tx.GrantAccess(now.ID, target.ID, perms)
+	}); err != nil {
+		writeRefusal(w, err)
 		return
 	}
 	s.audit(r, srv.ID, "access.grant", target.Username+": "+strings.Join(perms, ",")+known)

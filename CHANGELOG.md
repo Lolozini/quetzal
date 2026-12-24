@@ -205,6 +205,8 @@ releases may include breaking changes).
 - When an account loses `databases` on a server, its access withdrawn or the
   account deleted, the server's activity and the panel say that it could read
   the databases' passwords, which stay valid until they are rotated.
+- Access to a server is given, and someone invited to it, only if the caller
+  still owns or administers it when that is written, and it is not suspended.
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)

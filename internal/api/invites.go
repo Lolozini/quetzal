@@ -152,8 +152,10 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 		ServerID: srv.ID, Email: email, Permissions: perms, InvitedBy: u.ID,
 		TokenHash: hashToken(token), ExpiresAt: time.Now().Add(inviteTTL),
 	}
-	if err := s.Store.SetServerInvite(inv); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.sharing(r, srv.ID, func(tx *store.Store, _ *models.Server) error {
+		return tx.SetServerInvite(inv)
+	}); err != nil {
+		writeRefusal(w, err)
 		return
 	}
 	// Sent before answering, unlike a password reset's: the inviter knows the
