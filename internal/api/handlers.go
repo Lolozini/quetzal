@@ -1576,9 +1576,9 @@ func (s *Server) handleReinstallServer(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.ReinstallServer(srv.ID, store.ServerReinstall{
 		TemplateID: target.ID, TemplateVersion: target.Version, Image: image,
 		Env: env, SecretEnvEnc: secretEnc, Install: installs, Wipe: req.WipeData, Keep: keep,
-		DropStartup: dropStartup,
+		DropStartup: dropStartup, EvenSuspended: u.HasAdminPerm(models.AdminPermServers),
 	}); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writePowerError(w, err)
 		return
 	}
 	detail := fmt.Sprintf("wipeData=%v", req.WipeData)
@@ -2105,10 +2105,12 @@ func (s *Server) handlePower(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"action": req.Action, "result": "accepted"})
 }
 
-// writePowerError answers a change of power state the server's row did not
-// allow: it is read again when the change is written.
+// writePowerError answers a change the server's power state or a transfer did
+// not allow: its row is read again when the change is written.
 func writePowerError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeCode(w, http.StatusNotFound, "server_not_found", "server not found")
 	case errors.Is(err, store.ErrServerSuspended):
 		writeCode(w, http.StatusConflict, "server_suspended", "server is suspended by an administrator")
 	case errors.Is(err, store.ErrServerNotSuspended):

@@ -350,6 +350,7 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		Phase:         models.BackupPending,
 		SourceID:      src.ID,
 		WithDatabases: req.Databases && len(src.Databases) > 0,
+		EvenSuspended: userFrom(r.Context()).HasAdminPerm(models.AdminPermServers),
 	}
 	// A restore overwrites the data volume in place. If the server is running, its
 	// pod and the restore Job would mount the same volume read-write at the same
@@ -357,6 +358,9 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	// stopped server first, mirroring Pterodactyl/Pelican; the store checks it
 	// under the same lock as a start, which is refused while the restore waits.
 	switch err := s.Store.CreateRestore(b); {
+	case errors.Is(err, store.ErrServerSuspended), errors.Is(err, store.ErrTransferActive):
+		writePowerError(w, err)
+		return
 	case errors.Is(err, store.ErrServerRunning):
 		writeCode(w, http.StatusConflict, "server_running_restore", "stop the server before restoring (a live restore would corrupt the data volume)")
 		return

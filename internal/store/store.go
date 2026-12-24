@@ -913,6 +913,9 @@ type ServerReinstall struct {
 	Keep []string
 	// DropStartup takes the server back to its template's startup command.
 	DropStartup bool
+	// EvenSuspended lets the reinstall through on a suspended server, for an
+	// administrator (ErrServerSuspended otherwise).
+	EvenSuspended bool
 }
 
 // ReinstallServer applies a reinstall in one transaction. The controller must
@@ -920,6 +923,16 @@ type ServerReinstall struct {
 // the new game on files nobody installed for it -- nor the reverse.
 func (s *Store) ReinstallServer(id uint, r ServerReinstall) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		srv, err := lockServer(tx, id)
+		if err != nil {
+			return err
+		}
+		if srv.DesiredState == models.StateSuspended && !r.EvenSuspended {
+			return ErrServerSuspended
+		}
+		if srv.Transfer != nil {
+			return ErrTransferActive
+		}
 		// Struct-shaped, with the columns named, so Env goes through its JSON
 		// serializer and a false InstallWipe is still written.
 		wipe := r.Install && r.Wipe
@@ -1451,7 +1464,8 @@ func (s *Store) CreateBackup(b *models.Backup) error {
 // already waiting or running is ErrRestoreActive: a second one would only
 // replace the first, whichever finished last. A database import waiting or
 // running is ErrDatabaseImportActive: the restore would load the same
-// database under it.
+// database under it. A suspended server is ErrServerSuspended, unless the
+// operation says otherwise (models.Backup.EvenSuspended).
 func (s *Store) CreateRestore(b *models.Backup) error {
 	return s.createWhileStopped(b)
 }
@@ -1472,6 +1486,12 @@ func (s *Store) createWhileStopped(b *models.Backup) error {
 		}
 		if srv.DesiredState == models.StateRunning {
 			return ErrServerRunning
+		}
+		if srv.DesiredState == models.StateSuspended && !b.EvenSuspended {
+			return ErrServerSuspended
+		}
+		if srv.Transfer != nil {
+			return ErrTransferActive
 		}
 		if err := offlineOperationActive(tx, b.ServerID); err != nil {
 			return err

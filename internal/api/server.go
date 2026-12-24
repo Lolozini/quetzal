@@ -5,6 +5,7 @@ package api
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -525,21 +526,69 @@ const userCtxKey ctxKey = "user"
 
 func (s *Server) auth(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		user, err := s.currentUser(r)
-		if err != nil {
-			writeCode(w, http.StatusUnauthorized, "authentication_required", "authentication required")
+		user, ok := s.admit(w, r, true)
+		if !ok {
 			return
 		}
-		// A panel that requires a second factor must not be usable without one.
-		// The session stays valid so the account can enrol; everything else is
-		// refused with a code the UI turns into an enrolment prompt.
-		if s.twoFactorMissing(user) && !twoFactorExempt(r.URL.Path) {
-			writeCode(w, http.StatusForbidden, "two_factor_enrollment_required", "this panel requires two-factor authentication — enable it in Account to continue")
+		// Whoever sends a request decides when its body ends. It is received
+		// first and the account read again, so that what the handler checks --
+		// the account, its rights, the server -- is as of the whole request.
+		waited, err := receiveBody(r)
+		if err != nil {
+			writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 			return
+		}
+		if waited {
+			if user, ok = s.admit(w, r, false); !ok {
+				return
+			}
 		}
 		ctx := context.WithValue(r.Context(), userCtxKey, user)
 		next(w, r.WithContext(ctx))
 	})
+}
+
+// admit returns the account a request comes from, or answers it when it may not
+// go further. recordUse is resolveCurrentUser's.
+func (s *Server) admit(w http.ResponseWriter, r *http.Request, recordUse bool) (*models.User, bool) {
+	user, err := s.resolveCurrentUser(r, recordUse)
+	if err != nil {
+		writeCode(w, http.StatusUnauthorized, "authentication_required", "authentication required")
+		return nil, false
+	}
+	// A panel that requires a second factor must not be usable without one.
+	// The session stays valid so the account can enrol; everything else is
+	// refused with a code the UI turns into an enrolment prompt.
+	if s.twoFactorMissing(user) && !twoFactorExempt(r.URL.Path) {
+		writeCode(w, http.StatusForbidden, "two_factor_enrollment_required", "this panel requires two-factor authentication — enable it in Account to continue")
+		return nil, false
+	}
+	return user, true
+}
+
+// streamedBodies are the routes whose body is a file, passed on as it comes.
+var streamedBodies = map[string]bool{
+	"PUT /api/servers/{id}/files/content":  true,
+	"POST /api/servers/{id}/files/extract": true,
+	"PUT /api/servers/{id}/uploads/{uid}":  true,
+}
+
+// receiveBody reads a request's body into memory, for its handler to read from
+// there, and reports whether there was one to wait for. Past what any handler
+// takes, the rest is left where it is: the handler refuses it.
+func receiveBody(r *http.Request) (bool, error) {
+	if r.Body == nil || r.Body == http.NoBody || streamedBodies[r.Pattern] {
+		return false, nil
+	}
+	b, err := io.ReadAll(io.LimitReader(r.Body, maxTemplateBody+1))
+	if err != nil {
+		return true, err
+	}
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(b), r.Body), r.Body}
+	return true, nil
 }
 
 // sessionAuth is auth for what only a signed-in person may do: an API key is refused.

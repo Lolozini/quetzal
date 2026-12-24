@@ -100,6 +100,10 @@ releases may include breaking changes).
 - A suspension ends when an administrator lifts it, and no other way: a start or
   a stop, from a request or a schedule, is decided on the server's state at the
   moment it is written.
+- What a request may do is decided once its body has arrived, for every route
+  but those that stream a file: the account, its rights and the server are read
+  then. A reinstall, a restore and a database import also check, in the
+  transaction that queues them, that the server was not suspended meanwhile.
 - A server's variable holds at most 32 KiB, and all of them 128 KiB together
   (`variable_too_large`, `variables_too_large`): beyond, its pod no longer fits
   in what Kubernetes stores. A server already over keeps running; its variables
