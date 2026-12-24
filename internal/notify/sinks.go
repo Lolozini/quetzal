@@ -74,7 +74,7 @@ func parseRetryAfter(v string, now time.Time) time.Duration {
 // serverLabel is the friendly server name for a notification: the display name,
 // falling back to the slug (empty for panel-wide events).
 func serverLabel(name, slug string) string {
-	if s := strings.TrimSpace(name); s != "" {
+	if s := strings.TrimSpace(oneLine(name)); s != "" {
 		return s
 	}
 	return slug
@@ -100,7 +100,7 @@ func stripSlug(msg, slug string) string {
 // eventUser is the actor for a notification, "system" for controller events.
 func eventUser(e models.Event) string {
 	if e.Username != "" {
-		return e.Username
+		return oneLine(e.Username)
 	}
 	return "system"
 }
@@ -135,10 +135,10 @@ func deliverDiscord(ctx context.Context, client *http.Client, cfg map[string]str
 // keyed to severity so trouble stands out.
 func discordEmbed(e models.Event, name, slug string) map[string]any {
 	fields := make([]map[string]any, 0, 2)
-	if label := clip(serverLabel(name, slug), maxEventName); label != "" {
+	if label := discordText(serverLabel(name, slug), maxEventName); label != "" {
 		fields = append(fields, map[string]any{"name": "Server", "value": label, "inline": true})
 	}
-	fields = append(fields, map[string]any{"name": "User", "value": clip(eventUser(e), maxEventName), "inline": true})
+	fields = append(fields, map[string]any{"name": "User", "value": discordText(eventUser(e), maxEventName), "inline": true})
 	embed := map[string]any{
 		"title":     models.EventTitle(e.Type),
 		"color":     discordColor(e.Type),
@@ -148,7 +148,7 @@ func discordEmbed(e models.Event, name, slug string) map[string]any {
 		"footer": map[string]any{"text": e.Type},
 	}
 	if msg := eventText(e, slug); msg != "" {
-		embed["description"] = msg
+		embed["description"] = discordText(msg, maxEventText)
 	}
 	return map[string]any{"embeds": []map[string]any{embed}}
 }

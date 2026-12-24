@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 
 	"github.com/lolozini/quetzal/internal/models"
@@ -15,10 +16,11 @@ import (
 const (
 	maxEventText = 4096
 	maxEventName = 256 // a server's or an account's
+	maxErrorText = 500 // why a delivery failed
 )
 
 // clippedMark ends a text that was cut.
-const clippedMark = "… (cut; the panel's activity log has the rest)"
+const clippedMark = "… cut here: the panel's activity log has the rest"
 
 // clip cuts s to max characters, counted in UTF-16 as Discord may.
 func clip(s string, max int) string {
@@ -37,9 +39,45 @@ func clip(s string, max int) string {
 	return s
 }
 
+// oneLine puts s on a single line: line breaks and other control characters
+// become spaces. The names and the errors in an event come from whoever wrote
+// them, and are shown as one value among the others.
+func oneLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
 // eventText is the message of an event, as a channel people read is sent it.
 func eventText(e models.Event, slug string) string {
-	return clip(stripSlug(e.Message, slug), maxEventText)
+	msg := stripSlug(e.Message, slug)
+	if e.Type != heldSummaryType { // the dispatcher's own, a line for each kind
+		msg = oneLine(msg)
+	}
+	return clip(msg, maxEventText)
+}
+
+// discordEscaper makes Discord show a text as it is, where it would read
+// Markdown in it: a link under other words, a heading, a mention.
+var discordEscaper = strings.NewReplacer(
+	`\`, `\\`, `*`, `\*`, `_`, `\_`, `~`, `\~`, "`", "\\`", `|`, `\|`,
+	`[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`, `<`, `\<`, `>`, `\>`, `#`, `\#`,
+)
+
+// discordText is s for an embed, max characters of it at most once escaped.
+func discordText(s string, max int) string {
+	if out := discordEscaper.Replace(s); len(out) <= max {
+		return out
+	}
+	// Cut before escaping, or an escape could lose the character it is for.
+	for room := max; ; room -= max / 64 {
+		if out := discordEscaper.Replace(clip(s, room)); len(utf16.Encode([]rune(out))) <= max {
+			return out
+		}
+	}
 }
 
 // refusesOneEvent reports whether a delivery failed for what this event says

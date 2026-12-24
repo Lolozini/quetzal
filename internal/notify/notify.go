@@ -384,7 +384,14 @@ func retryable(err error) bool {
 // describe renders a delivery error for the panel. A transport error from
 // net/http carries the request URL, and for a Discord or webhook channel the URL
 // is the secret -- the API masks it everywhere else -- so it is cut out here.
+//
+// The rest may be what a mail server answered, over several lines if it likes:
+// it is one line, in the log as in the panel.
 func describe(err error) string {
+	return clip(oneLine(withoutURL(err)), maxErrorText)
+}
+
+func withoutURL(err error) string {
 	var ue *url.Error
 	if errors.As(err, &ue) {
 		msg := ue.Err.Error()

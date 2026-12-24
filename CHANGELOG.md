@@ -98,6 +98,9 @@ releases may include breaking changes).
   of being refused; one that a Discord channel or a webhook does refuse for
   what it says (400, 413, 422) no longer costs that channel the events after
   it. A mail's lines longer than SMTP allows are encoded.
+- The text of an event is shown as it is in Discord and in mails: on one line,
+  and with no Markdown read in it. A file named `my_big_map` lost its
+  underscores in Discord.
 
 ### Security
 
