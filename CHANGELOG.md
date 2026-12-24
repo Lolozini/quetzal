@@ -116,6 +116,8 @@ releases may include breaking changes).
 - The setup log is read up to 1 MiB for each step.
 - An archive whose hard links are chained backwards more than 100 deep is
   refused: each took a pass over all of them.
+- The collection of abandoned uploads no longer waits for a server that is down
+  once for each of its uploads, with the other servers' behind it.
 
 ### Security
 

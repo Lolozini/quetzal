@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -374,6 +375,12 @@ func (s *Server) removeUploadTemp(ctx context.Context, cs kubernetes.Interface, 
 // cannot be reached is kept before it is forgotten anyway.
 const uploadGiveUp = 7 * 24 * time.Hour
 
+// uploadPodWait is how long the collection looks for a server's data manager.
+// A variable for the tests.
+var uploadPodWait = 5 * time.Second
+
+var errNoDataPod = errors.New("the server's files cannot be reached")
+
 // CollectUploads removes the uploads left alone past their expiry, temporary
 // file first. A server whose files cannot be reached right now keeps its
 // uploads for the next pass, for a week at most.
@@ -383,15 +390,24 @@ func (s *Server) CollectUploads(ctx context.Context) {
 		log.Printf("upload gc: %v", err)
 		return
 	}
+	// A server that could not be reached is not asked again for each of its
+	// uploads: the others' wait behind them.
+	unreachable := map[uint]bool{}
 	for i := range ups {
 		up := &ups[i]
+		if unreachable[up.ServerID] && time.Since(up.ExpiresAt) <= uploadGiveUp {
+			continue
+		}
 		srv, err := s.Store.GetServer(up.ServerID)
 		if errors.Is(err, store.ErrNotFound) {
 			_ = s.Store.DeleteUpload(up.ID)
 			continue
 		}
-		if err == nil {
+		if err == nil && unreachable[up.ServerID] {
+			err = errNoDataPod
+		} else if err == nil {
 			err = s.collectUpload(ctx, srv, up)
+			unreachable[up.ServerID] = errors.Is(err, errNoDataPod)
 		}
 		switch {
 		case err == nil:
@@ -412,9 +428,12 @@ func (s *Server) collectUpload(ctx context.Context, srv *models.Server, up *mode
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	pod, err := s.dataPodName(ctx, cs, srv.Namespace, srv.Slug)
+	// A data manager that is down is not waited for: there is a next pass.
+	look, stop := context.WithTimeout(ctx, uploadPodWait)
+	defer stop()
+	pod, err := s.dataPodName(look, cs, srv.Namespace, srv.Slug)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %v", errNoDataPod, err)
 	}
 	return s.removeUploadTemp(ctx, cs, cfg, srv.Namespace, pod, s.dataRoot(srv), up)
 }
