@@ -127,6 +127,8 @@ releases may include breaking changes).
 - Behind a proxy in front of the Ingress, the sign-in limits can count each
   client apart: `trustedHops` in the chart (`QUETZAL_TRUSTED_HOPS`) says how many
   proxies add to `X-Forwarded-For`. It is 1 unless set, as before.
+- On PostgreSQL, sign-in attempts that are the first for their account or
+  address and arrive together are all counted.
 
 ### Security
 

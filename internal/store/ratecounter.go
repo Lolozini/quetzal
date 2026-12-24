@@ -25,14 +25,21 @@ func (s *Store) RateAllow(key string, limit int, window time.Duration, now time.
 	now = now.Truncate(time.Microsecond)
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var c models.RateCounter
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("key = ?", key).First(&c).Error
-		switch {
-		case errors.Is(err, gorm.ErrRecordNotFound):
-			c = models.RateCounter{Key: key, Count: 1, ResetAt: now.Add(window)}
-			allowed, resetAt = true, c.ResetAt
-			return tx.Create(&c).Error
-		case err != nil:
+		read := func() error {
+			return tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("key = ?", key).First(&c).Error
+		}
+		err := read()
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			// The key's first attempt. There was no row to lock, so another one
+			// may be making it too: whichever is second waits here for the
+			// first, and both then count on the one row.
+			fresh := models.RateCounter{Key: key, ResetAt: now.Add(window)}
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&fresh).Error; err != nil {
+				return err
+			}
+			err = read()
+		}
+		if err != nil {
 			return err
 		}
 		if now.After(c.ResetAt) { // the window rolled over

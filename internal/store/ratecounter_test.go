@@ -1,6 +1,9 @@
 package store
 
 import (
+	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -85,5 +88,36 @@ func TestRateGCDropsRolledOverWindows(t *testing.T) {
 	s.db.Table("rate_counters").Count(&n)
 	if n != 1 {
 		t.Errorf("after GC there are %d counters, want only the live one", n)
+	}
+}
+
+// First attempts made together count like any others.
+func TestFirstAttemptsTogetherAreAllCounted(t *testing.T) {
+	s := newTestStore(t)
+	const attempts, limit = 16, 5
+	now := time.Now()
+	for round := range 5 {
+		start := make(chan struct{})
+		var allowed atomic.Int32
+		var wg sync.WaitGroup
+		for range attempts {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				ok, _, err := s.RateAllow(fmt.Sprint("key", round), limit, time.Minute, now)
+				if err != nil {
+					t.Errorf("an attempt was not counted: %v", err)
+				}
+				if ok {
+					allowed.Add(1)
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+		if n := allowed.Load(); n != limit {
+			t.Errorf("%d attempts allowed, want %d", n, limit)
+		}
 	}
 }
