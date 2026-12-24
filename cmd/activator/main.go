@@ -92,16 +92,34 @@ const (
 	maxPending = 64
 )
 
+// acceptPause waits after an error that does not end a listener (no file
+// descriptor or memory left for now), longer each time up to a second, and
+// reports whether to go on: a closed listener is done. The caller resets n once
+// an attempt succeeds.
+func acceptPause(err error, n *int) bool {
+	if errors.Is(err, net.ErrClosed) {
+		return false
+	}
+	if *n == 0 {
+		log.Printf("activator: %v; trying again", err)
+	}
+	time.Sleep(min(5*time.Millisecond<<min(*n, 8), time.Second))
+	*n++
+	return true
+}
+
 func dropListen(ln net.Listener, port string, w *waker, gate wakeGate) {
 	var reading pending
+	failed := 0
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
-			if errors.Is(err, net.ErrClosed) {
+			if !acceptPause(err, &failed) {
 				return
 			}
 			continue
 		}
+		failed = 0
 		switch {
 		case !gate.minecraft():
 			// Each connection is looked at in the background: a port scan wakes

@@ -169,11 +169,16 @@ func runProxy() {
 // ---- TCP ----
 
 func (p *proxy) serveTCP(ln net.Listener, backendAddr, port string) {
+	failed := 0
 	for {
 		c, err := ln.Accept()
 		if err != nil {
-			return
+			if !acceptPause(err, &failed) {
+				return
+			}
+			continue
 		}
+		failed = 0
 		ip := sourceIP(c.RemoteAddr())
 		tc := p.admitTCP(c, ip, time.Now())
 		if tc == nil {
@@ -871,11 +876,16 @@ func (p *proxy) serveUDP(pc *net.UDPConn, backendAddr string) {
 	var raddr *net.UDPAddr
 	var resolved time.Time
 	buf := make([]byte, 64*1024)
+	failed := 0
 	for {
 		n, caddr, err := pc.ReadFromUDP(buf)
 		if err != nil {
-			return
+			if !acceptPause(err, &failed) {
+				return
+			}
+			continue
 		}
+		failed = 0
 		key := udpKey{pc, caddr.String()}
 		kind := classifyUDP(buf[:n])
 		now := time.Now()
