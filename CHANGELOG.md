@@ -105,6 +105,8 @@ releases may include breaking changes).
   the whole reason, with the addresses, is in the apiserver's log. A global
   channel shows it as before. A webhook or mail server whose name does not exist
   is not tried again.
+- The notification channel routes answer 404 for a server or a channel that the
+  account may not see, as the others do, in place of 403.
 
 ### Security
 

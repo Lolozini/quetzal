@@ -101,20 +101,24 @@ type channelPatch struct {
 }
 
 // authorizeChannelScope gates access by the channel's scope: global channels are
-// admin-only; server-scoped ones require PermSettings on that server.
-func (s *Server) authorizeChannelScope(w http.ResponseWriter, r *http.Request, serverID uint) bool {
+// admin-only; server-scoped ones require PermSettings on that server. A server
+// the caller may not see is answered like one that does not exist, with notFound.
+func (s *Server) authorizeChannelScope(w http.ResponseWriter, r *http.Request, serverID uint, notFound func()) bool {
 	if serverID == 0 {
 		return s.requireAdminPerm(w, r, models.AdminPermNotifications)
 	}
+	u := userFrom(r.Context())
 	srv, err := s.Store.GetServer(serverID)
-	if err != nil {
-		writeCode(w, http.StatusNotFound, "server_not_found", "server not found")
-		return false
-	}
-	if u := userFrom(r.Context()); s.can(u, srv, models.PermSettings) {
+	switch {
+	case err != nil:
+		notFound()
+	case s.can(u, srv, models.PermSettings):
 		return !refuseSuspended(w, u, srv)
+	case s.can(u, srv, models.PermView):
+		writeCode(w, http.StatusForbidden, "permission_denied", "insufficient permissions")
+	default:
+		notFound()
 	}
-	writeCode(w, http.StatusForbidden, "permission_denied", "insufficient permissions")
 	return false
 }
 
@@ -252,7 +256,9 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "channel_type_unknown", "unknown channel type")
 		return
 	}
-	if !s.authorizeChannelScope(w, r, req.ServerID) {
+	if !s.authorizeChannelScope(w, r, req.ServerID, func() {
+		writeCode(w, http.StatusNotFound, "server_not_found", "server not found")
+	}) {
 		return
 	}
 	if err := cmp.Or(checkChannelName(strings.TrimSpace(req.Name)), checkChannelSettings(req.Type, req.Config)); err != nil {
@@ -331,12 +337,14 @@ func (s *Server) lookupChannel(w http.ResponseWriter, r *http.Request) (*models.
 		writeCode(w, http.StatusBadRequest, "invalid_id", "invalid id")
 		return nil, false
 	}
+	notFound := func() { writeCode(w, http.StatusNotFound, "channel_not_found", "channel not found") }
 	c, err := s.Store.GetChannel(id)
-	if err != nil {
-		writeCode(w, http.StatusNotFound, "channel_not_found", "channel not found")
+	// An account that administers nothing learns nothing of global channels.
+	if err != nil || (c.ServerID == 0 && !userFrom(r.Context()).IsAnyAdmin()) {
+		notFound()
 		return nil, false
 	}
-	if !s.authorizeChannelScope(w, r, c.ServerID) {
+	if !s.authorizeChannelScope(w, r, c.ServerID, notFound) {
 		return nil, false
 	}
 	return c, true
