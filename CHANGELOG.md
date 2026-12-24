@@ -80,6 +80,12 @@ releases may include breaking changes).
   says so.
 - A server without a port, a chat bot's, can be created from the panel: the form
   asked for an in-cluster exposure and did not show the menu that sets it.
+- Notifications no longer wait for one another: each global channel, and the
+  channels of each server together, are delivered to apart from the rest. One
+  receiver slow to answer delayed the notifications of the whole panel. A
+  server's channels that stay more than half an hour behind skip to the present,
+  and say so in the panel. A restart no longer sends a channel again
+  what it had already received.
 
 ### Security
 

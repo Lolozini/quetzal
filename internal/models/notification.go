@@ -205,6 +205,12 @@ type NotificationChannel struct {
 	LastError      string     `gorm:"size:512" json:"lastError,omitempty"`
 	LastErrorAt    *time.Time `json:"lastErrorAt,omitempty"`
 	LastDeliveryAt *time.Time `json:"lastDeliveryAt,omitempty"`
+
+	// LastEventID is the last event the dispatcher was done with for this
+	// channel. The outbox cursor stays behind the slowest channel, and this is
+	// what keeps the others from getting again, after a restart, what lies
+	// between the two.
+	LastEventID uint `gorm:"not null;default:0" json:"-"`
 }
 
 // EventList is a channel's event allow-list, stored as a JSON array. It carries

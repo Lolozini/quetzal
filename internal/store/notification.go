@@ -104,22 +104,27 @@ func (s *Store) EnabledChannels() ([]models.NotificationChannel, error) {
 // given up on (which extends it). UpdateColumns rather than Updates, so that
 // delivery traffic does not move the channel's UpdatedAt -- that stamp says
 // when somebody last changed the channel.
-func (s *Store) RecordChannelResult(id uint, at time.Time, errMsg string) error {
+//
+// eventID is the event the channel is done with, so that it does not get it
+// again; 0 for a delivery that is not an event's, such as a test.
+func (s *Store) RecordChannelResult(id, eventID uint, at time.Time, errMsg string) error {
 	q := s.db.Model(&models.NotificationChannel{}).Where("id = ?", id)
+	cols := map[string]any{}
+	if eventID != 0 {
+		cols["last_event_id"] = eventID
+	}
 	if errMsg == "" {
-		return q.UpdateColumns(map[string]any{
-			"failure_streak":   0,
-			"last_delivery_at": at,
-		}).Error
+		cols["failure_streak"] = 0
+		cols["last_delivery_at"] = at
+		return q.UpdateColumns(cols).Error
 	}
 	if r := []rune(errMsg); len(r) > 500 {
 		errMsg = string(r[:500]) + "…"
 	}
-	return q.UpdateColumns(map[string]any{
-		"failure_streak": gorm.Expr("failure_streak + 1"),
-		"last_error":     errMsg,
-		"last_error_at":  at,
-	}).Error
+	cols["failure_streak"] = gorm.Expr("failure_streak + 1")
+	cols["last_error"] = errMsg
+	cols["last_error_at"] = at
+	return q.UpdateColumns(cols).Error
 }
 
 // DeleteChannel removes a channel.

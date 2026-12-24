@@ -414,7 +414,7 @@ func send(ctx context.Context, cfg map[string]string, to []string, m Mail, trust
 	}
 	// net/smtp takes no context, so bound the whole conversation with a socket
 	// deadline. Without it a server that accepts the connection then stalls would
-	// block the single dispatcher goroutine forever, wedging all notifications.
+	// block its lane forever.
 	dl, hasDeadline := ctx.Deadline()
 	if hasDeadline {
 		_ = conn.SetDeadline(dl)

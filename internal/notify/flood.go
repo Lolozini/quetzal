@@ -188,12 +188,11 @@ func (g *floodGuard) admit(c *models.NotificationChannel, e models.Event, owner 
 	return false
 }
 
-// due takes the held counts of the channels whose summary is due, and drops
-// those of channels no longer enabled. The caller sends each summary and,
-// when that fails, hands the counts back with restore.
-func (g *floodGuard) due(channels []models.NotificationChannel, now time.Time) map[uint]*held {
+// sweep forgets what is held for channels no longer enabled, and the buckets
+// that have refilled: those say nothing a fresh one would not.
+func (g *floodGuard) sweep(channels []models.NotificationChannel, now time.Time) {
 	if g == nil {
-		return nil
+		return
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -201,22 +200,11 @@ func (g *floodGuard) due(channels []models.NotificationChannel, now time.Time) m
 	for _, c := range channels {
 		enabled[c.ID] = true
 	}
-	var out map[uint]*held
-	for id, h := range g.held {
+	for id := range g.held {
 		if !enabled[id] {
 			delete(g.held, id)
-			continue
 		}
-		if now.Sub(h.since) < floodSummaryEvery {
-			continue
-		}
-		if out == nil {
-			out = map[uint]*held{}
-		}
-		out[id] = h
-		delete(g.held, id)
 	}
-	// A bucket that has refilled says nothing a fresh one would not.
 	for k, b := range g.sources {
 		if b.level(floodPerSource, now) >= floodPerSource {
 			delete(g.sources, k)
@@ -227,7 +215,35 @@ func (g *floodGuard) due(channels []models.NotificationChannel, now time.Time) m
 			delete(g.channels, id)
 		}
 	}
-	return out
+}
+
+// due reports whether a channel's summary is due, any channel's for id 0.
+func (g *floodGuard) due(id uint, now time.Time) bool {
+	if g == nil {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for held, h := range g.held {
+		if (id == 0 || id == held) && now.Sub(h.since) >= floodSummaryEvery {
+			return true
+		}
+	}
+	return false
+}
+
+// take hands over the held counts of a channel whose summary is due, nil when
+// it is not. The caller sends the summary and, when that fails, hands the
+// counts back with restore.
+func (g *floodGuard) take(id uint, now time.Time) *held {
+	if !g.due(id, now) {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	h := g.held[id]
+	delete(g.held, id)
+	return h
 }
 
 // restore puts back the counts of a summary that could not be sent, to be
@@ -296,38 +312,23 @@ func (d *Dispatcher) summary(h *held, now time.Time) models.Event {
 	return models.Event{CreatedAt: now, Type: heldSummaryType, Message: b.String()}
 }
 
-// sendHeld delivers the summaries that are due. It stops when the lease goes
-// to another replica, handing back what it did not send.
-func (d *Dispatcher) sendHeld(ctx context.Context, channels []models.NotificationChannel) {
+// sendHeld delivers a channel's summary if it is due. It reports false when the
+// lease went to another replica or the dispatcher is stopping.
+func (d *Dispatcher) sendHeld(ctx context.Context, term uint64, c *models.NotificationChannel, cfg map[string]string) bool {
 	now := d.clock()
-	due := d.flood.due(channels, now)
-	if len(due) == 0 {
-		return
+	h := d.flood.take(c.ID, now)
+	if h == nil {
+		return true
 	}
-	for i := range channels {
-		c := channels[i]
-		h := due[c.ID]
-		if h == nil {
-			continue
-		}
-		delete(due, c.ID)
-		if ctx.Err() != nil || !d.holds() {
-			d.flood.restore(c.ID, h, now)
-			continue
-		}
-		cfg, err := d.Store.ChannelConfig(&c)
-		if err != nil {
-			d.Logger.Printf("notify: channel %d config: %v", c.ID, err)
-			d.flood.restore(c.ID, h, now)
-			continue
-		}
-		if err := d.deliverWithRetry(ctx, &c, cfg, d.summary(h, now), "", ""); err != nil {
-			d.flood.restore(c.ID, h, now)
-			if !errors.Is(err, errLeaseLost) && ctx.Err() == nil {
-				d.record(c.ID, 0, describe(err))
-			}
-			continue
-		}
+	err := d.deliverWithRetry(ctx, term, c, cfg, d.summary(h, now), "", "")
+	if err == nil {
 		d.record(c.ID, 0, "")
+		return true
 	}
+	d.flood.restore(c.ID, h, now)
+	if errors.Is(err, errLeaseLost) || ctx.Err() != nil {
+		return false
+	}
+	d.record(c.ID, 0, describe(err))
+	return true
 }

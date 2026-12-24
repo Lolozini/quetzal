@@ -183,6 +183,7 @@ notification_channels.id integer
 notification_channels.last_delivery_at datetime
 notification_channels.last_error text
 notification_channels.last_error_at datetime
+notification_channels.last_event_id integer
 notification_channels.name text
 notification_channels.server_id integer
 notification_channels.type text

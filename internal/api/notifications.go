@@ -437,7 +437,7 @@ func (s *Server) handleTestChannel(w http.ResponseWriter, r *http.Request) {
 	// A test that gets through proves the channel works again -- typically just
 	// after its URL was fixed -- so the failure it was showing is cleared now
 	// rather than at the next real event, which may be days away.
-	if err := s.Store.RecordChannelResult(c.ID, time.Now(), ""); err != nil {
+	if err := s.Store.RecordChannelResult(c.ID, 0, time.Now(), ""); err != nil {
 		log.Printf("notify: channel %d: record test delivery: %v", c.ID, err)
 	}
 	w.WriteHeader(http.StatusNoContent)
