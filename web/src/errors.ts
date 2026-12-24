@@ -219,6 +219,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   task_action_invalid: (t, p) => t("Task {task} has an invalid action.", p),
   task_action_unknown: (t, p) => t("Unknown task action: {action}.", p),
   task_command_required: (t, p) => t("Task {task} needs a command.", p),
+  task_command_too_long: (t, p) => t("Task {task}: the command is longer than {max} characters.", p),
   task_delay_invalid: (t, p) => t("Task {task}: the delay must be between 0 and {max} seconds.", p),
   task_permission_missing: (t, p) => t("Scheduling the action {action} needs the {permission} permission on this server.", p),
   task_required: (t) => t("at least one task is required"),

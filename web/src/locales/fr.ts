@@ -1158,6 +1158,7 @@ export const fr: Record<string, string> = {
   "Task {task} has an invalid action.": "L’action de la tâche {task} est invalide.",
   "Unknown task action: {action}.": "Action de tâche inconnue : {action}.",
   "Task {task} needs a command.": "La tâche {task} nécessite une commande.",
+  "Task {task}: the command is longer than {max} characters.": "Tâche {task} : la commande dépasse {max} caractères.",
   "Task {task}: the delay must be between 0 and {max} seconds.": "Tâche {task} : le délai doit être compris entre 0 et {max} secondes.",
   "Scheduling the action {action} needs the {permission} permission on this server.": "Planifier l’action {action} nécessite la permission {permission} sur ce serveur.",
   "Too many tasks: the maximum is {max}.": "Trop de tâches : le maximum est {max}.",

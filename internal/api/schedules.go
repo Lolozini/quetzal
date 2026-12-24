@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/models"
@@ -71,6 +72,9 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tasks, err := validateSchedule(req)
+	if err == nil {
+		err = checkScheduleTexts(req.Name, req.Cron, tasks)
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -153,6 +157,10 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		req.KeepLast = *patch.KeepLast
 	}
 	tasks, err := validateSchedule(req)
+	// One saved before these limits can still be disabled as it is.
+	if err == nil && (req.Enabled || req.Name != sc.Name || req.Cron != sc.Cron || !sameChain(sc.TaskChain(), tasks)) {
+		err = checkScheduleTexts(req.Name, req.Cron, tasks)
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -352,6 +360,23 @@ func validateSchedule(req scheduleRequest) ([]models.ScheduleTask, error) {
 		}
 	}
 	return tasks, nil
+}
+
+// checkScheduleTexts bounds what a schedule stores as text.
+func checkScheduleTexts(name, cron string, tasks []models.ScheduleTask) error {
+	if utf8.RuneCountInString(name) > models.MaxScheduleNameLen {
+		return apierr.Newf("name_too_long", apierr.Params{"max": models.MaxScheduleNameLen}, "name is longer than %d characters", models.MaxScheduleNameLen)
+	}
+	if utf8.RuneCountInString(cron) > models.MaxScheduleCronLen {
+		return apierr.Detail("cron_invalid", "invalid cron expression", fmt.Errorf("it is longer than %d characters", models.MaxScheduleCronLen))
+	}
+	for i, t := range tasks {
+		if utf8.RuneCountInString(t.Payload) > models.MaxScheduleCommandLen {
+			return apierr.Newf("task_command_too_long", apierr.Params{"task": i + 1, "max": models.MaxScheduleCommandLen},
+				"task %d: the command is longer than %d characters", i+1, models.MaxScheduleCommandLen)
+		}
+	}
+	return nil
 }
 
 // summarizeTasks renders a chain for audit/log lines.

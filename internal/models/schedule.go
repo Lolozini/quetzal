@@ -28,6 +28,15 @@ const MaxSchedulesPerServer = 50
 // MaxScheduleKeepLast bounds Schedule.KeepLast: a year of nightly backups.
 const MaxScheduleKeepLast = 365
 
+// Limits on a schedule's texts, in characters: far more than a name, a cron
+// expression or a console command needs. The controller reads the schedules of
+// every server, and each run writes the name to the audit log and the activity.
+const (
+	MaxScheduleNameLen    = 190
+	MaxScheduleCronLen    = 256
+	MaxScheduleCommandLen = 4096
+)
+
 // ScheduleTask is one step in a schedule's chain. Tasks run in order; TimeOffset
 // is how long to wait before this task (after the previous one), enabling
 // patterns like "warn players → wait → stop → wait → backup → start". A failing

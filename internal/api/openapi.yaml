@@ -2985,6 +2985,7 @@ components:
         - task_action_invalid
         - task_action_unknown
         - task_command_required
+        - task_command_too_long
         - task_delay_invalid
         - task_permission_missing
         - task_required
