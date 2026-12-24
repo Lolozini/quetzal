@@ -266,6 +266,9 @@ export interface TemplateVariable {
   envVariable: string;
   type: string;
   default?: string;
+  // The template has a default this account is not shown: left blank, it applies.
+  hasDefault?: boolean;
+  viewable?: boolean;
   required?: boolean;
   options?: string[];
   editable: boolean;
@@ -299,7 +302,9 @@ export interface Template {
   // The egg hands the game its allocation (SERVER_PORT): the game listens on
   // the primary port it is given, which the create form asks for.
   allocatedPort?: boolean;
+  // The script is given to those who manage templates; hasInstall to everyone.
   install?: { image?: string; entrypoint?: string; script?: string };
+  hasInstall?: boolean;
   features?: string[];
   // How a sleeping server tells a player from a scanner: "minecraft", "any",
   // or unset (Minecraft for templates with the "eula" feature).

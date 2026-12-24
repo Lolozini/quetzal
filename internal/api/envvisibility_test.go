@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+
+	"github.com/lolozini/quetzal/internal/models"
 )
 
 // An imported egg's credential variables (an RCON password, a Steam login) are
@@ -20,8 +22,12 @@ func TestOnlyThoseWhoMayChangeTheEnvironmentReadIt(t *testing.T) {
 	bob := loginAs(t, ts.URL, "bob", "bobpw1234")
 	carol := loginAs(t, ts.URL, "carol", "carolpw12")
 
+	if _, err := st.UpsertTemplate(&models.Template{Slug: "rcon", Name: "RCON", Images: []models.TemplateImage{{Ref: "alpine:3", Default: true}},
+		Variables: []models.TemplateVariable{{EnvVariable: "RCON_PASS", Viewable: true, Editable: true}}}); err != nil {
+		t.Fatal(err)
+	}
 	var created struct{ ID uint }
-	r := post(t, alice, ts.URL+"/api/servers", map[string]any{"name": "alice srv", "template": "generic-process", "memory": "512Mi"})
+	r := post(t, alice, ts.URL+"/api/servers", map[string]any{"name": "alice srv", "template": "rcon", "memory": "512Mi"})
 	if r.StatusCode != http.StatusCreated {
 		t.Fatalf("create = %d", r.StatusCode)
 	}

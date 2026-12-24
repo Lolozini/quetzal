@@ -137,6 +137,11 @@ releases may include breaking changes).
     it gets the panel's default. An image chosen by a superadmin is written in
     the audit log. Nor does it move a host that holds databases to another
     address.
+- The default of a template variable that is secret or not viewable, and the
+  template's install script, are given only to accounts with the `templates`
+  permission; others read `hasDefault` and `hasInstall`, and a variable left
+  blank keeps the value it has. The owner of a server no longer reads the
+  value of a variable its template marks as not viewable.
 
 ## [0.21.5] - 2026-12-12
 

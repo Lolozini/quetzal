@@ -304,15 +304,8 @@ func (s *Server) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// Suggest ports from port-like variables for templates that declare none, so
-	// the create form can pre-fill the per-server ports editor.
 	for i := range ts {
-		if len(ts[i].Ports) == 0 {
-			ts[i].SuggestedPorts = models.DetectPorts(&ts[i])
-			ts[i].AllocatedPort = ts[i].UsesAllocation()
-		}
-		// What a clean reinstall offers to keep, the game's default included.
-		ts[i].EffectiveKeep = ts[i].EffectiveReinstallKeep()
+		ts[i] = templateFor(userFrom(r.Context()), ts[i])
 	}
 	writeJSON(w, http.StatusOK, ts)
 }
@@ -338,9 +331,12 @@ func (s *Server) handleListServers(w http.ResponseWriter, r *http.Request) {
 	// The environment only for those who may change it, and a crashed server's
 	// log line only for the readers who hold its console (the owner, the
 	// servers' administrators and the subusers given it), as viewOf answers.
+	shown := s.shownVariables()
 	for i := range srvs {
 		if !s.can(u, &srvs[i], models.PermSettings) {
 			srvs[i].Env = nil
+		} else if !u.HasAdminPerm(models.AdminPermServers) {
+			srvs[i].Env = shownEnv(srvs[i].Env, shown(srvs[i].TemplateID))
 		}
 		if srvs[i].Status.CrashLog != "" && !s.can(u, &srvs[i], models.PermConsole) {
 			srvs[i].Status.CrashLog = ""
@@ -417,7 +413,7 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	env, err := resolveEnv(tmpl, req.Env)
+	env, err := resolveEnv(tmpl, withoutHiddenBlanks(tmpl, req.Env, userFrom(r.Context()).HasAdminPerm(models.AdminPermTemplates)))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -910,7 +906,7 @@ func (s *Server) updateServerEnv(r *http.Request, srv *models.Server, reqEnv map
 	for k, v := range currentSecret {
 		current[k] = v
 	}
-	merged, verr := resolveEnvUpdate(tmpl, current, reqEnv)
+	merged, verr := resolveEnvUpdate(tmpl, current, withoutHiddenBlanks(tmpl, reqEnv, userFrom(r.Context()).HasAdminPerm(models.AdminPermServers)))
 	if verr != nil {
 		return &httpErr{http.StatusBadRequest, verr}
 	}
@@ -979,6 +975,23 @@ func resolveEnvSwitch(tmpl *models.Template, current, reqEnv map[string]string) 
 	reset = slices.DeleteFunc(reset, func(k string) bool { _, set := reqEnv[k]; return set })
 	slices.Sort(reset)
 	return env, reset, nil
+}
+
+// dropRevealed removes from env the variables from does not show its servers'
+// owners and to does, and returns their names.
+func dropRevealed(env map[string]string, from, to *models.Template) []string {
+	shownBefore := map[string]bool{}
+	for _, v := range from.Variables {
+		shownBefore[v.EnvVariable] = !v.Hidden()
+	}
+	var dropped []string
+	for _, v := range to.Variables {
+		if _, set := env[v.EnvVariable]; set && !v.Hidden() && !shownBefore[v.EnvVariable] {
+			delete(env, v.EnvVariable)
+			dropped = append(dropped, v.EnvVariable)
+		}
+	}
+	return dropped
 }
 
 // resolveEnvUpdate is resolveEnv's sibling for edits: it seeds from the server's
@@ -1544,11 +1557,22 @@ func (s *Server) handleReinstallServer(w http.ResponseWriter, r *http.Request) {
 		for k, v := range secrets {
 			cur[k] = v
 		}
-		resolved, rs, err := resolveEnvSwitch(target, cur, req.Env)
+		// A value the current template hides does not move to one that shows it.
+		var kept []string
+		if !u.HasAdminPerm(models.AdminPermServers) {
+			kept = dropRevealed(cur, current, target)
+		}
+		resolved, rs, err := resolveEnvSwitch(target, cur, withoutHiddenBlanks(target, req.Env, u.HasAdminPerm(models.AdminPermTemplates)))
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
+		for _, k := range kept {
+			if _, set := req.Env[k]; !set {
+				rs = append(rs, k)
+			}
+		}
+		slices.Sort(rs)
 		reset = rs
 		// Split by the new template's idea of what is secret, as at creation.
 		plain, secret := map[string]string{}, map[string]string{}

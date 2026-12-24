@@ -3465,7 +3465,14 @@ components:
         description: { type: string }
         envVariable: { type: string }
         type: { type: string }
-        default: { type: string }
+        default:
+          type: string
+          description: >-
+            Left out for an account without the templates permission when the
+            variable is secret or not viewable; hasDefault then says there is
+            one, and leaving the variable blank keeps it.
+        hasDefault: { type: boolean, readOnly: true }
+        viewable: { type: boolean }
         required: { type: boolean }
         options:
           type: array
@@ -3529,6 +3536,12 @@ components:
             the egg hands the game its allocation (SERVER_PORT in its startup,
             server.build.default.port in its config files), so the game listens
             on the primary port its server is given, which no variable holds.
+        hasInstall:
+          type: boolean
+          readOnly: true
+          description: >-
+            Computed: the template has an install script. The script itself is
+            given to accounts with the templates permission only.
         reinstallKeep:
           type: array
           items: { type: string }

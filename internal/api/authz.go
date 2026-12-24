@@ -38,6 +38,10 @@ func (s *Server) viewOf(u *models.User, srv *models.Server) serverView {
 	perms := s.permissionsOn(u, srv)
 	if !slices.Contains(perms, models.PermSettings) {
 		srv = withoutEnv(srv)
+	} else if !u.HasAdminPerm(models.AdminPermServers) {
+		cp := *srv
+		cp.Env = shownEnv(srv.Env, s.shownVariables()(srv.TemplateID))
+		srv = &cp
 	}
 	if srv.Status.CrashLog != "" && !slices.Contains(perms, models.PermConsole) {
 		srv = withoutCrashLog(srv)
@@ -53,6 +57,39 @@ func withoutEnv(srv *models.Server) *models.Server {
 	cp := *srv
 	cp.Env = nil
 	return &cp
+}
+
+// shownVariables returns the names of the variables a template shows its
+// servers' owners, by template, each template read once.
+func (s *Server) shownVariables() func(templateID uint) map[string]bool {
+	seen := map[uint]map[string]bool{}
+	return func(id uint) map[string]bool {
+		if shown, ok := seen[id]; ok {
+			return shown
+		}
+		shown := map[string]bool{}
+		if t, err := s.Store.GetTemplate(id); err == nil {
+			for _, v := range t.Variables {
+				if !v.Hidden() {
+					shown[v.EnvVariable] = true
+				}
+			}
+		}
+		seen[id] = shown
+		return shown
+	}
+}
+
+// shownEnv is the part of env that shown names. A variable the template no
+// longer declares is left out: nothing says any more whether it was hidden.
+func shownEnv(env map[string]string, shown map[string]bool) map[string]string {
+	out := map[string]string{}
+	for k, v := range env {
+		if shown[k] {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // withoutCrashLog is srv without the line of its game's log that its status

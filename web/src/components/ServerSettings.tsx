@@ -320,12 +320,12 @@ function Reinstall({ server, current, onSaved, canSwitch }: { server: Server; cu
 
   const target = templates.find((x) => x.slug === slug) ?? current;
   const switching = target.slug !== current.slug;
-  const installs = !!target.install?.script;
+  const installs = !!target.hasInstall;
   // The variables the switch cannot fill on its own: required by the new
   // template, without a default. The rest carry over or take their defaults,
   // and can be edited afterwards like any other.
   const needed = switching
-    ? (target.variables ?? []).filter((v) => v.editable && v.required && !(v.default ?? "").trim())
+    ? (target.variables ?? []).filter((v) => v.editable && v.required && !v.hasDefault && !(v.default ?? "").trim())
     : [];
 
   function pick(next: string) {
@@ -338,10 +338,10 @@ function Reinstall({ server, current, onSaved, canSwitch }: { server: Server; cu
     setImage(offered ? server.image : (images.find((i) => i.default) ?? images[0])?.ref ?? "");
     const v: Record<string, string> = {};
     for (const nv of x.variables ?? []) {
-      if (nv.editable && nv.required && !(nv.default ?? "").trim()) v[nv.envVariable] = nv.secret ? "" : server.env?.[nv.envVariable] ?? "";
+      if (nv.editable && nv.required && !nv.hasDefault && !(nv.default ?? "").trim()) v[nv.envVariable] = nv.secret ? "" : server.env?.[nv.envVariable] ?? "";
     }
     setValues(v);
-    if (!x.install?.script) setMode("keep");
+    if (!x.hasInstall) setMode("keep");
     setKeepText(offeredKeep(x).join("\n"));
   }
 
@@ -519,6 +519,9 @@ function Reinstall({ server, current, onSaved, canSwitch }: { server: Server; cu
   );
 }
 
+// isHidden mirrors TemplateVariable.Hidden: its value is not shown.
+const isHidden = (v: TemplateVariable) => !!v.secret || v.viewable === false;
+
 function Variables({
   serverId,
   vars,
@@ -573,13 +576,14 @@ function Variables({
           {v.description && <p id={`${fieldId}-variable-help-${v.envVariable}`} className="muted" style={{ margin: "2px 0" }}>{v.description}</p>}
           {v.type === "enum" && v.options?.length ? (
             <select aria-describedby={!!v.description ? `${fieldId}-variable-help-${v.envVariable}` : undefined} id={`${fieldId}-variable-${v.envVariable}`} value={values[v.envVariable]} onChange={(e) => setValues({ ...values, [v.envVariable]: e.target.value })}>
+              {!values[v.envVariable] && isHidden(v) && <option value="">{t("•••••• (leave blank to keep)")}</option>}
               {v.options.map((o) => <option key={o} value={o}>{o}</option>)}
             </select>
           ) : (
             <input aria-describedby={!!v.description ? `${fieldId}-variable-help-${v.envVariable}` : undefined} id={`${fieldId}-variable-${v.envVariable}`}
               type={v.secret ? "password" : "text"}
               value={values[v.envVariable]}
-              placeholder={v.secret ? t("•••••• (leave blank to keep)") : v.default}
+              placeholder={isHidden(v) ? t("•••••• (leave blank to keep)") : v.default}
               autoComplete={v.secret ? "new-password" : "off"}
               onChange={(e) => setValues({ ...values, [v.envVariable]: e.target.value })}
             />

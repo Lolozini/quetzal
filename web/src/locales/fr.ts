@@ -301,6 +301,7 @@ export const fr: Record<string, string> = {
   "Port {port} usually greets in plain text and offers STARTTLS: choose STARTTLS.":
     "Le port {port} répond en général en clair et propose STARTTLS : choisissez STARTTLS.",
   "Panel public URL (for reset links)": "URL publique du panel (pour les liens de réinitialisation)",
+  "The template's own (not shown)": "Celle du modèle (non affichée)",
   "•••••• (leave blank to keep)": "•••••• (laisser vide pour garder)",
   Saved: "Enregistré",
   "Saved.": "Enregistré.",

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"path"
 	"strings"
@@ -19,20 +20,47 @@ import (
 const maxTemplateBody = 2 << 20 // 2 MiB
 
 // handleGetTemplate returns one template by slug (any authenticated user, like
-// the list — used by the create and edit screens).
+// the list — used by the create and edit screens), as templateFor shows it.
 func (s *Server) handleGetTemplate(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.lookupTemplate(w, r)
 	if !ok {
 		return
 	}
+	writeJSON(w, http.StatusOK, templateFor(userFrom(r.Context()), *t))
+}
+
+// templateFor is a template as u reads it, with what the panel's forms need
+// computed. Whole for those who manage templates, else models.Template.ForUsers.
+func templateFor(u *models.User, t models.Template) models.Template {
 	// Pre-fill hint for the create form: when the template declares no ports
 	// (imported eggs), suggest ports inferred from its port-like variables.
 	if len(t.Ports) == 0 {
-		t.SuggestedPorts = models.DetectPorts(t)
+		t.SuggestedPorts = models.DetectPorts(&t)
 		t.AllocatedPort = t.UsesAllocation()
 	}
+	// What a clean reinstall offers to keep, the game's default included.
 	t.EffectiveKeep = t.EffectiveReinstallKeep()
-	writeJSON(w, http.StatusOK, t)
+	t.HasInstall = t.Install != nil && strings.TrimSpace(t.Install.Script) != ""
+	if !u.HasAdminPerm(models.AdminPermTemplates) {
+		t = t.ForUsers()
+	}
+	return t
+}
+
+// withoutHiddenBlanks is the variables a request sets, less the blank ones the
+// caller is not shown: they could not see there was a value to keep. sees says
+// they are shown it.
+func withoutHiddenBlanks(t *models.Template, env map[string]string, sees bool) map[string]string {
+	if sees {
+		return env
+	}
+	out := maps.Clone(env)
+	for _, v := range t.Variables {
+		if v.Hidden() && strings.TrimSpace(out[v.EnvVariable]) == "" {
+			delete(out, v.EnvVariable)
+		}
+	}
+	return out
 }
 
 // handleImportEgg imports a Pterodactyl/Pelican egg JSON as a template (admin).
@@ -161,7 +189,7 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.ReinstallKeep = keep
-	t.EffectiveKeep = nil // computed for the panel, never stored
+	t.ClearComputed()
 	// Pin identity + creation time to the existing row (Save writes every column,
 	// so a hand-edited body that omits createdAt would otherwise zero it);
 	// everything else comes from the payload.

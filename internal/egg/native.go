@@ -109,7 +109,7 @@ func fromNative(data []byte) (*models.Template, error) {
 		return nil, fmt.Errorf("reinstallKeep: %w", err)
 	}
 	t.ReinstallKeep = keep
-	t.EffectiveKeep = nil // computed by the panel, never imported
+	t.ClearComputed()
 	// An export always carries these; a hand-edited document may not, and a
 	// template with no image or no console cannot run a server.
 	if len(t.Images) == 0 {

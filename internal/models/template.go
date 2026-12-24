@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -99,6 +100,9 @@ type Template struct {
 	// AllocatedPort, computed like SuggestedPorts, says the game listens on the
 	// port its server is given (UsesAllocation): the create form asks for it.
 	AllocatedPort bool `gorm:"-" json:"allocatedPort,omitempty"`
+	// HasInstall, computed too, says the template has an install script: a
+	// reader who does not manage templates gets that instead of the script.
+	HasInstall bool `gorm:"-" json:"hasInstall,omitempty"`
 
 	// SecurityContext defaults for the workload (overridable per server).
 	SecurityContext SecurityContext `gorm:"serializer:json" json:"securityContext"`
@@ -301,6 +305,39 @@ type TemplateVariable struct {
 	// Secret marks the value as sensitive: it is stored encrypted, materialized
 	// into a Kubernetes Secret, and never returned by the API.
 	Secret bool `json:"secret,omitempty"`
+	// HasDefault, computed by the API and never stored, stands in for a default
+	// its reader is not shown (Hidden).
+	HasDefault bool `json:"hasDefault,omitempty"`
+}
+
+// Hidden reports whether the variable's value is kept from those who use the
+// template without managing it.
+func (v TemplateVariable) Hidden() bool { return v.Secret || !v.Viewable }
+
+// ForUsers is the template as an account that does not manage templates reads
+// it: hidden defaults are only said to exist, and so is the install script.
+func (t Template) ForUsers() Template {
+	t.Variables = slices.Clone(t.Variables)
+	for i, v := range t.Variables {
+		if v.Hidden() && v.Default != "" {
+			t.Variables[i].Default, t.Variables[i].HasDefault = "", true
+		}
+	}
+	if t.Install != nil {
+		in := *t.Install
+		in.Script = ""
+		t.Install = &in
+	}
+	return t
+}
+
+// ClearComputed drops what the API adds to a template for the panel, from one
+// sent back to be stored.
+func (t *Template) ClearComputed() {
+	t.EffectiveKeep, t.HasInstall = nil, false
+	for i := range t.Variables {
+		t.Variables[i].HasDefault = false
+	}
 }
 
 // ConfigFileParser enumerates the supported file parsers (egg config.files).
