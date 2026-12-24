@@ -80,6 +80,9 @@ releases may include breaking changes).
   says so.
 - A server without a port, a chat bot's, can be created from the panel: the form
   asked for an in-cluster exposure and did not show the menu that sets it.
+- A `$` in `.quetzalignore`, or in the path of an SQL file to import, is a
+  character of the file's name. Kubernetes and restic took it for the start of a
+  variable.
 
 ### Security
 

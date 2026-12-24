@@ -85,6 +85,13 @@ const (
 	excludesEnv  = "QUETZAL_EXCLUDES"
 )
 
+// literalEnv is an environment variable whose container reads value as it is
+// written here. Kubernetes expands $(NAME) in a variable's value and turns $$
+// into $, so text that is not the panel's own goes through this.
+func literalEnv(name, value string) corev1.EnvVar {
+	return corev1.EnvVar{Name: name, Value: strings.ReplaceAll(value, "$", "$$")}
+}
+
 // repoOnly reports whether the operation touches only the restic repository, and
 // so needs no data volume, no node placement and no co-location.
 func (p Params) repoOnly() bool { return p.Forget || p.Purge }
@@ -439,7 +446,7 @@ func podSpec(p Params, script string) corev1.PodSpec {
 		VolumeMounts: mounts,
 	}
 	if p.Excludes != "" {
-		restic.Env = []corev1.EnvVar{{Name: excludesEnv, Value: p.Excludes}}
+		restic.Env = []corev1.EnvVar{literalEnv(excludesEnv, p.Excludes)}
 	}
 
 	switch {

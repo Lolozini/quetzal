@@ -210,7 +210,7 @@ func importContainer(p Params, mounts []corev1.VolumeMount) corev1.Container {
 		wipe = "true"
 	}
 	env := append(dbEnv(p, 0, db),
-		corev1.EnvVar{Name: "IMPORT_PATH", Value: p.ImportPath},
+		literalEnv("IMPORT_PATH", p.ImportPath),
 		corev1.EnvVar{Name: "IMPORT_WIPE", Value: wipe},
 	)
 	return bashContainer(importContainerName, db.Image, importScript, env, mounts)
