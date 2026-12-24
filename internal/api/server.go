@@ -640,11 +640,13 @@ func viaAPIKey(r *http.Request) bool {
 // key, as scripts do, is unchanged.
 func adminStandingNeedsSession(w http.ResponseWriter, r *http.Request) bool {
 	if viaAPIKey(r) {
-		writeCode(w, http.StatusForbidden, "session_required_admin", "this needs a signed-in session: an API key cannot change who administers the panel, their credentials, or the panel's mail and sign-in settings")
+		writeRefusal(w, errSessionRequiredAdmin)
 		return false
 	}
 	return true
 }
+
+var errSessionRequiredAdmin = &httpErr{http.StatusForbidden, apierr.New("session_required_admin", "this needs a signed-in session: an API key cannot change who administers the panel, their credentials, or the panel's mail and sign-in settings")}
 
 func userFrom(ctx context.Context) *models.User {
 	u, _ := ctx.Value(userCtxKey).(*models.User)

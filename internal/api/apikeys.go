@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/store"
 )
 
 const apiKeyPrefix = "qk_"
@@ -34,6 +35,19 @@ func sessionHash(r *http.Request) string {
 		return ""
 	}
 	return hashToken(tok)
+}
+
+// callerOf is the account a request comes from, with what it came with, for the
+// store to check again as it writes.
+func callerOf(r *http.Request) store.Caller {
+	c := store.Caller{Session: sessionHash(r)}
+	if u := userFrom(r.Context()); u != nil {
+		c.UserID = u.ID
+	}
+	if viaAPIKey(r) {
+		c.APIKey = hashToken(tokenFromRequest(r))
+	}
+	return c
 }
 
 func (s *Server) handleListAPIKeys(w http.ResponseWriter, r *http.Request) {

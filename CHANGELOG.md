@@ -172,6 +172,11 @@ releases may include breaking changes).
 - The stored password of the mail server is kept for the server it was given
   for: with another host, port, TLS mode or username, it is to be typed in again
   (`smtp_password_required`).
+- What an administrator changes of an account (its password, address, quotas,
+  standing, role or second factor), creates or deletes is decided on both
+  accounts as they are at the moment it is written, and only while the
+  administrator's session or key lasts. A field that a request leaves out keeps
+  the value it has then.
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)
