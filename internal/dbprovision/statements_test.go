@@ -200,6 +200,41 @@ func TestAGrantNamesOneDatabase(t *testing.T) {
 	}
 }
 
+// A MySQL with partial_revokes on reads the name in a grant as it is written:
+// escaped, it would be the name of no database, and the account refused its own.
+func TestAGrantNamesOneDatabaseWherePartialRevokesIsOn(t *testing.T) {
+	s := newStatementServer(t)
+	s.answer = func(q string) ([]string, bool) {
+		if q == "SELECT @@partial_revokes" {
+			return []string{"1"}, true
+		}
+		return nil, false
+	}
+	if err := Provision(context.Background(), s.conn, "s1_abc", "u1_abc", "%", "password1"); err != nil {
+		t.Fatal(err)
+	}
+	want := "GRANT ALL PRIVILEGES ON `s1_abc`.* TO `u1_abc`@'%'"
+	if got := s.has("GRANT"); len(got) != 1 || got[0] != want {
+		t.Errorf("granted %q, want %q", got, want)
+	}
+	// Off, or unknown to the server: escaped.
+	for _, answer := range []func(string) ([]string, bool){
+		func(q string) ([]string, bool) { return []string{"0"}, q == "SELECT @@partial_revokes" },
+		nil,
+	} {
+		s := newStatementServer(t)
+		s.answer = answer
+		s.fail = func(q string) bool { return answer == nil && q == "SELECT @@partial_revokes" }
+		if err := Provision(context.Background(), s.conn, "s1_abc", "u1_abc", "%", "password1"); err != nil {
+			t.Fatal(err)
+		}
+		want := "GRANT ALL PRIVILEGES ON `s1\\_abc`.* TO `u1_abc`@'%'"
+		if got := s.has("GRANT"); len(got) != 1 || got[0] != want {
+			t.Errorf("granted %q, want %q", got, want)
+		}
+	}
+}
+
 // The panel itself connects to a private address only once a superadmin
 // approved it, as the servers do.
 func TestAnAddressNobodyApprovedMustBePublic(t *testing.T) {

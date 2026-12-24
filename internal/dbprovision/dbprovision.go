@@ -248,8 +248,7 @@ func Provision(ctx context.Context, c Conn, dbName, user, remote, password strin
 	stmts := []string{
 		fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", dbName),
 		fmt.Sprintf("CREATE USER IF NOT EXISTS `%s`@'%s' %s", user, remote, accountOptions(password)),
-		// In a grant, "_" stands for any character, and every name has one.
-		fmt.Sprintf("GRANT ALL PRIVILEGES ON `%s`.* TO `%s`@'%s'", strings.ReplaceAll(dbName, "_", `\_`), user, remote),
+		fmt.Sprintf("GRANT ALL PRIVILEGES ON `%s`.* TO `%s`@'%s'", grantName(ctx, db, dbName), user, remote),
 		"FLUSH PRIVILEGES",
 	}
 	for _, q := range stmts {
@@ -258,6 +257,19 @@ func Provision(ctx context.Context, c Conn, dbName, user, remote, password strin
 		}
 	}
 	return nil
+}
+
+// grantName is a database's name as a grant on it says it. In a grant, "_"
+// stands for any character, and every name has one: it is escaped. A MySQL
+// with partial_revokes on reads names as they are written, and the escape
+// there would name a database that does not exist.
+func grantName(ctx context.Context, db *sql.DB, dbName string) string {
+	var literal bool
+	// MariaDB and MySQL before 8.0.16 do not know the variable.
+	if err := db.QueryRowContext(ctx, "SELECT @@partial_revokes").Scan(&literal); err == nil && literal {
+		return dbName
+	}
+	return strings.ReplaceAll(dbName, "_", `\_`)
 }
 
 // Deprovision drops the user and the database (best-effort: it tries both even
