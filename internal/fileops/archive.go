@@ -497,8 +497,16 @@ func (x *archiveExtractor) extractTar(file *os.File, format string) (err error) 
 	}
 }
 
+// maxLinkRounds bounds how many times finish goes over the hard links that wait
+// for their target. A tar lists a target before its links, so one is the rule; a
+// chain written backwards takes one for each of its links.
+const maxLinkRounds = 100
+
 func (x *archiveExtractor) finish() error {
-	for len(x.links) != 0 {
+	for round := 0; len(x.links) != 0; round++ {
+		if round == maxLinkRounds {
+			return bad("archive hardlinks are chained too deep: more than %d in a row", maxLinkRounds)
+		}
 		pending := x.links[:0]
 		progress := false
 		for _, link := range x.links {

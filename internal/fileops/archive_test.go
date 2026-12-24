@@ -608,3 +608,37 @@ func TestArchivePreservesAbsoluteInternalLinks(t *testing.T) {
 		})
 	}
 }
+
+// Hard links are taken in any order, but a chain written backwards, which costs
+// a pass over all of them for each link, only up to a length.
+func TestABackwardsChainOfHardLinksIsBounded(t *testing.T) {
+	extract := func(links int) error {
+		var b bytes.Buffer
+		tw := tar.NewWriter(&b)
+		for i := links; i > 0; i-- {
+			target := "f0"
+			if i > 1 {
+				target = fmt.Sprintf("f%d", i-1)
+			}
+			if err := tw.WriteHeader(&tar.Header{Name: fmt.Sprintf("f%d", i), Linkname: target, Typeflag: tar.TypeLink}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: "f0", Typeflag: tar.TypeReg, Mode: 0o644}); err != nil {
+			t.Fatal(err)
+		}
+		_ = tw.Close()
+		dir := t.TempDir()
+		var stderr bytes.Buffer
+		if code := Run([]string{dir, "extract", dir, "tar"}, &b, io.Discard, &stderr); code != 0 {
+			return fmt.Errorf("exit %d: %s", code, stderr.String())
+		}
+		return nil
+	}
+	if err := extract(50); err != nil {
+		t.Errorf("a short chain: %v", err)
+	}
+	if err := extract(maxLinkRounds + 50); err == nil || !strings.Contains(err.Error(), "chained too deep") {
+		t.Errorf("a long chain: %v, want a refusal that says why", err)
+	}
+}
