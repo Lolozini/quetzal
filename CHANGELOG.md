@@ -88,6 +88,9 @@ releases may include breaking changes).
   of that name is not waited on nor taken for a missing list, and a list that is
   not UTF-8 text no longer keeps the server's backups waiting on PostgreSQL: the
   backup copies every file and says why.
+- `.quetzalignore` speaks of the server's files alone: a pattern with `..`, which
+  could leave the database dumps out, is refused, and the backup copies every
+  file.
 - A backup, a restore or an import whose error holds bytes that are not text
   ends as failed; on PostgreSQL it stayed running.
 

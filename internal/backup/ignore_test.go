@@ -368,3 +368,21 @@ func TestAnOperationEndsOnAnyMessage(t *testing.T) {
 		t.Errorf("backup = %s, message %q", got.Phase, got.Message)
 	}
 }
+
+// A pattern stays under the server's files: one that would leave them is
+// refused for a new backup, and still read for the restore of an older one.
+func TestAPatternStaysUnderTheServersFiles(t *testing.T) {
+	for _, p := range []string{"../dumps", "/../dumps", "!../dumps", "a/../../dumps", "..", "../", "a/.."} {
+		if got, err := ResticExcludes(p, mountPath); err == nil {
+			t.Errorf("%q became %q", p, got)
+		}
+		if _, err := ResticExcludes(p, ""); err != nil {
+			t.Errorf("restoring a backup that left out %q: %v", p, err)
+		}
+	}
+	for _, p := range []string{"..old", "a/...", "v1..2/"} {
+		if _, err := ResticExcludes(p, mountPath); err != nil {
+			t.Errorf("%q: %v", p, err)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -52,8 +53,9 @@ const (
 //
 // It refuses what Wings refuses -- a list over 32 KiB, over 256 patterns, a
 // pattern with more than 16 wildcards -- and a pattern restic could not read.
-// A new backup's list must also be text; one already applied to a backup reads
-// as it did then, or that backup could not be restored.
+// A new backup's list must also be text, with no .. in a pattern: git gives it
+// no meaning, and restic would leave root through it. A list already applied to
+// a backup reads as it did then, or that backup could not be restored.
 func ResticExcludes(list, root string) (string, error) {
 	if len(list) > maxIgnoreBytes {
 		return "", fmt.Errorf("it is larger than %d KiB", maxIgnoreBytes/1024)
@@ -84,6 +86,9 @@ func ResticExcludes(list, root string) (string, error) {
 			return "", fmt.Errorf("line %d has more than %d wildcards", i+1, maxIgnoreWildcards)
 		}
 		p = strings.TrimRight(p, "/")
+		if root != "" && slices.Contains(strings.Split(p, "/"), "..") {
+			return "", fmt.Errorf("line %d: a pattern cannot hold \"..\"", i+1)
+		}
 		anchored := strings.Contains(p, "/")
 		p = strings.TrimLeft(p, "/")
 		if p == "" {
