@@ -3031,6 +3031,7 @@ components:
         - two_factor_already_enabled
         - two_factor_code_invalid
         - two_factor_enrollment_required
+        - two_factor_locked
         - two_factor_not_enabled
         - two_factor_not_started
         - two_factor_own_account

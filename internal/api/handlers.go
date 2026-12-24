@@ -238,7 +238,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]bool{"twoFactorRequired": true})
 			return
 		}
+		if wait, ok := s.allowTwoFactor(r, u); !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(wait))
+			writeCode(w, http.StatusTooManyRequests, "two_factor_locked", "too many wrong two-factor codes: new browsers are refused for this account for some days. Sign in from one that signed in before, or ask an administrator to reset two-factor authentication")
+			return
+		}
 		if !s.verifyTwoFactor(u, req.Code) {
+			// Whoever this is has the password.
+			s.audit(r, 0, "2fa.failed", u.Username)
 			writeErrWith(w, http.StatusUnauthorized, apierr.New("two_factor_code_invalid", "invalid two-factor code"),
 				map[string]any{"twoFactorRequired": true})
 			return
@@ -253,6 +260,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// to it between two volleys to clear the count that holds back their
 	// guesses at everyone else's.
 	limiter.Reset(key)
+	if u.TOTPEnabled {
+		s.resetTwoFactor(r, u)
+	}
 	writeJSON(w, http.StatusOK, u)
 }
 

@@ -148,6 +148,11 @@ releases may include breaking changes).
   `scratchLimit` of the chart changes the limit, or removes it. A game stopped
   for it says so in its status and its activity. A running server gets the
   limit at its next start.
+- Two-factor codes given with the right password are counted until one is
+  accepted: after 30 wrong ones in a week, or 100 in a month whatever becomes
+  of the password, new browsers are refused for that account
+  (`two_factor_locked`). A browser that signed in before has a count of its
+  own. Each wrong code is in the audit log (`2fa.failed`).
 
 ## [0.21.5] - 2026-12-12
 

@@ -946,6 +946,8 @@ export const fr: Record<string, string> = {
   "you already own this server": "Vous êtes déjà propriétaire de ce serveur.",
   "already configured": "Le panneau est déjà configuré.",
   "the setup code is missing or wrong: the panel prints it in its log (kubectl logs deploy/quetzal -c apiserver)": "Le code d’installation est absent ou incorrect. Retrouvez-le dans le journal du panneau (kubectl logs deploy/quetzal -c apiserver).",
+  "Too many wrong two-factor codes: new browsers are refused for this account for some days. Sign in from one that signed in before, or ask an administrator to reset two-factor authentication.": "Trop de codes à deux facteurs erronés : les nouveaux navigateurs sont refusés pour ce compte pendant quelques jours. Connectez-vous depuis un navigateur déjà utilisé, ou demandez à un administrateur de réinitialiser la double authentification.",
+  "Variable {variable} goes into the startup command as it is, where a space, a *, ? or [, or a dash at the start would change the command: setting it so takes the files permission.": "La variable {variable} entre telle quelle dans la commande de démarrage, où une espace, un *, ? ou [, ou un tiret au début changerait la commande : la régler ainsi demande la permission sur les fichiers.",
   "too many requests, slow down": "Trop de requêtes. Veuillez patienter avant de réessayer.",
   "password service busy; retry shortly": "Le service de mots de passe est occupé. Réessayez dans un instant.",
   "cross-origin request blocked": "Requête bloquée car son origine ne correspond pas à celle du panneau.",

@@ -254,6 +254,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   two_factor_already_enabled: (t) => t("two-factor authentication is already enabled"),
   two_factor_code_invalid: (t) => t("invalid code"),
   two_factor_enrollment_required: (t) => t("this panel requires two-factor authentication — enable it in Account to continue"),
+  two_factor_locked: (t) => t("Too many wrong two-factor codes: new browsers are refused for this account for some days. Sign in from one that signed in before, or ask an administrator to reset two-factor authentication."),
   two_factor_not_enabled: (t) => t("two-factor authentication is not enabled"),
   two_factor_not_started: (t) => t("start enrollment first"),
   two_factor_own_account: (t) => t("switch off your own two-factor authentication from your account page"),

@@ -99,7 +99,7 @@ var EventTypes = []string{
 	"access.grant", "access.revoke", "access.invite", "access.invite-revoke",
 	"user.create", "user.update", "user.delete", "user.email", "user.password",
 	"user.password-reset", "user.adminrole",
-	"2fa.enable", "2fa.disable", "2fa.admin-reset", "settings.require-2fa", "settings.invite-signup",
+	"2fa.enable", "2fa.disable", "2fa.admin-reset", "2fa.failed", "settings.require-2fa", "settings.invite-signup",
 	"adminrole.create", "adminrole.update", "adminrole.delete",
 	"apikey.create", "apikey.delete", "sshkey.add", "sshkey.delete",
 	"cluster.create", "cluster.update", "cluster.delete",
