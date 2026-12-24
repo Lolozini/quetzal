@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 
 	"k8s.io/client-go/tools/remotecommand"
 )
@@ -70,5 +71,31 @@ func TestTheExecWaitsForAWriteUnderWay(t *testing.T) {
 	}
 	if !ended.Load() {
 		t.Error("run returned while the caller's writer was in use")
+	}
+}
+
+// What a failed command says is kept up to a limit, cut between characters.
+func TestAFailedCommandsWordsAreBounded(t *testing.T) {
+	said := func(text string) string {
+		exec := fakeExecutor(func(_ context.Context, o remotecommand.StreamOptions) error {
+			for part := range strings.SplitAfterSeq(text, " ") {
+				if n, err := io.WriteString(o.Stderr, part); n != len(part) || err != nil {
+					t.Errorf("write = %d, %v", n, err)
+				}
+			}
+			return errors.New("exit 4")
+		})
+		var ex *ExitError
+		if err := run(context.Background(), exec, nil, io.Discard); !errors.As(err, &ex) {
+			t.Fatalf("err = %v", err)
+		}
+		return ex.Stderr
+	}
+	if got := said("no such file\n"); got != "no such file" {
+		t.Errorf("a short text = %q", got)
+	}
+	got := said("bad name " + strings.Repeat("é", 1<<20))
+	if len(got) > maxStderr+len("…") || !utf8.ValidString(got) || !strings.HasPrefix(got, "bad name éé") {
+		t.Errorf("a long text is kept to %d bytes, valid: %v", len(got), utf8.ValidString(got))
 	}
 }

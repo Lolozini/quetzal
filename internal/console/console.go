@@ -9,7 +9,6 @@
 package console
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -452,7 +451,7 @@ func Exec(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, ns, po
 // the error text, after run has returned.
 func run(ctx context.Context, executor remotecommand.Executor, stdin io.Reader, stdout io.Writer) error {
 	out := &execWriter{w: stdout}
-	var text bytes.Buffer
+	var text headBuffer
 	stderr := &execWriter{w: &text}
 	err := executor.StreamWithContext(ctx, remotecommand.StreamOptions{
 		Stdin:  stdin,
@@ -465,6 +464,28 @@ func run(ctx context.Context, executor remotecommand.Executor, stdin io.Reader, 
 		return &ExitError{Err: err, Stderr: strings.TrimSpace(text.String())}
 	}
 	return nil
+}
+
+// maxStderr is how much of what a command says on its way to failing is kept.
+// It is a sentence or two; a name it quotes, out of an archive for one, can be
+// megabytes long.
+const maxStderr = 8 << 10
+
+// headBuffer keeps the first maxStderr bytes written to it, as valid text.
+type headBuffer struct{ b []byte }
+
+func (h *headBuffer) Write(p []byte) (int, error) {
+	if room := maxStderr - len(h.b); room > 0 {
+		h.b = append(h.b, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
+
+func (h *headBuffer) String() string {
+	if len(h.b) < maxStderr {
+		return string(h.b)
+	}
+	return strings.ToValidUTF8(string(h.b), "") + "…"
 }
 
 var errExecReturned = errors.New("the command's output is no longer read")

@@ -99,6 +99,7 @@ releases may include breaking changes).
   by the game for one: it waited for the pipe's other end and never came back.
 - An SFTP session ends when the account it signed in as loses its access, even if
   the same key is another account's too.
+- What a failed file operation says is kept up to 8 KiB.
 
 ### Security
 
