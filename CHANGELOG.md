@@ -91,6 +91,8 @@ releases may include breaking changes).
 - `.quetzalignore` speaks of the server's files alone: a pattern with `..`, which
   could leave the database dumps out, is refused, and the backup copies every
   file.
+- A restore writes the install marker anew, whatever the backup holds under that
+  name.
 - A backup, a restore or an import whose error holds bytes that are not text
   ends as failed; on PostgreSQL it stayed running.
 
