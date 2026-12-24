@@ -181,6 +181,11 @@ func (r *Reconciler) ReconcileServer(ctx context.Context, id uint) error {
 	if err != nil {
 		return err
 	}
+	// A cancelled transfer deletes what the target cluster was given and goes
+	// back once it is gone, which it never is if every pass makes it again.
+	if t := srv.Transfer; t != nil && t.Cancelled && srv.ClusterID == t.TargetCluster {
+		return nil
+	}
 	tmpl, err := r.Store.GetTemplate(srv.TemplateID)
 	if err != nil {
 		return fmt.Errorf("server %s: template: %w", srv.Slug, err)

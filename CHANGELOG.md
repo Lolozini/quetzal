@@ -47,6 +47,13 @@ releases may include breaking changes).
   had these images loaded by tag, without a registry, needs them by digest or
   images of its own: see [INSTALL.md](docs/INSTALL.md#backup-target-s3).
 
+### Fixed
+
+- Cancelling the transfer of a server to another cluster ends, also once the files
+  are being restored there. The controller made the server's namespace again on
+  that cluster as fast as the cancellation deleted it: the server could stay "being
+  transferred" for good, refusing every action.
+
 ## [0.22.0] - 2026-12-24
 
 This release bounds what an account, a server or a request may take, and leaves to
