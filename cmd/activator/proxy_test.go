@@ -120,7 +120,7 @@ func TestProxyUDP(t *testing.T) {
 	if err != nil || string(buf[:n]) != "pong" {
 		t.Fatalf("echo through udp proxy = %q, %v", string(buf[:n]), err)
 	}
-	if atomic.LoadInt32(&wakes) != 1 {
+	if !waitFor(func() bool { return atomic.LoadInt32(&wakes) == 1 }, 2*time.Second) {
 		t.Errorf("udp wakes = %d, want 1", atomic.LoadInt32(&wakes))
 	}
 	if p.activity.count() != 1 {

@@ -234,7 +234,7 @@ func (p *proxy) handleMinecraft(tc *tcpConn, backendAddr string) {
 		return
 	}
 	if !h.joining() {
-		pipe(client, be, nil, tc)
+		pipe(client, be, nil, tc) // a server list's answer is no game
 		return
 	}
 	p.activity.inc()
@@ -324,15 +324,21 @@ func dialBackend(ctx context.Context, addr string, timeout time.Duration) (net.C
 
 // pipe copies between a client and the server until either side closes,
 // then closes both, reporting every chunk that moves in either direction as
-// activity, and on tc when the server last sent.
+// activity, and on tc when the server last sent. With no act the connection is
+// not a player's: what the server answers it does not keep its place in a full
+// table.
 func pipe(client, server net.Conn, act *activity, tc *tcpConn) {
+	served := tc
+	if act == nil {
+		served = nil
+	}
 	a, b := client, server
 	done := make(chan struct{}, 2)
 	cp := func(dst, src net.Conn, served *tcpConn) {
 		_, _ = io.Copy(dst, touchReader{r: src, act: act, served: served})
 		done <- struct{}{}
 	}
-	go cp(a, b, tc)
+	go cp(a, b, served)
 	go cp(b, a, nil)
 	<-done
 	_ = a.Close()
@@ -369,8 +375,8 @@ type tcpConn struct {
 	// waiting for the server stops at once.
 	ctx    context.Context
 	cancel context.CancelFunc
-	// lastServer is when the server last sent on it (Unix nanoseconds), 0
-	// until it has.
+	// lastServer is when the server last sent a player something on it (Unix
+	// nanoseconds), 0 until it has.
 	lastServer atomic.Int64
 	// gaveWay is set when it gave its place to a newcomer, which took its slot;
 	// gaveCount when the newcomer took its address's count as well.

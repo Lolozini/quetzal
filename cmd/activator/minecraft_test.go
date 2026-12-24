@@ -467,3 +467,45 @@ func TestStatusIsJSON(t *testing.T) {
 		t.Errorf("status %q", js)
 	}
 }
+
+// Answers to a server list, or on a port that is not the game's, prove no game:
+// those connections give their place in a full table, while a player's keeps it.
+func TestAnsweredListsDoNotHoldPlaces(t *testing.T) {
+	be := startEcho(t).Addr().String()
+	for _, other := range []bool{false, true} {
+		w, _ := countingWaker()
+		p := &proxy{waker: w, activity: &activity{}, dialBudget: time.Second,
+			gate: wakeGate{protocol: "minecraft", gamePort: "25565"}, tcpConnLimit: 3}
+		game, _ := listen(t)
+		go p.serveTCP(game, be, "25565")
+		rcon, _ := listen(t)
+		go p.serveTCP(rcon, be, "25575")
+		addr, rconAddr := game.Addr().String(), rcon.Addr().String()
+		open := func(from, to string, b []byte) (net.Conn, bool) {
+			c := dialFrom(t, from, to)
+			_, _ = c.Write(b)
+			_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+			n, err := c.Read(make([]byte, 512))
+			return c, err == nil && n > 0
+		}
+		player, ok := open("127.0.0.1", addr, mcHandshakeBytes(767, "x", 25565, 2))
+		if !ok {
+			t.Fatal("the player was not carried")
+		}
+		for range 2 {
+			to, b := addr, mcHandshakeBytes(767, "x", 25565, 1)
+			if other {
+				to, b = rconAddr, []byte("auth")
+			}
+			if _, ok := open("127.0.0.1", to, b); !ok {
+				t.Fatal("a connection under the limit was not carried")
+			}
+		}
+		if _, ok := open("127.0.0.2", addr, mcHandshakeBytes(767, "x", 25565, 2)); !ok {
+			t.Errorf("other port %v: answered connections that are no player's kept one out", other)
+		}
+		if !served(player) {
+			t.Errorf("other port %v: the player's connection was cut", other)
+		}
+	}
+}
