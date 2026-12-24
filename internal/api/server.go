@@ -632,13 +632,15 @@ func viaAPIKey(r *http.Request) bool {
 }
 
 // adminStandingNeedsSession refuses an API key what would hand an account
-// administrator standing, or the credentials of an account that has it. A
+// administrator standing, or the credentials of an account that has it: the
+// panel's mail relay and public address, which reset links go through, and its
+// two-factor policy included. A
 // key, leaked, could otherwise make a superadmin of its own or take one over,
 // a login that outlives the key's revocation; managing ordinary accounts by
 // key, as scripts do, is unchanged.
 func adminStandingNeedsSession(w http.ResponseWriter, r *http.Request) bool {
 	if viaAPIKey(r) {
-		writeCode(w, http.StatusForbidden, "session_required_admin", "this needs a signed-in session: an API key cannot give an account administrator standing, or change the credentials of one that has it")
+		writeCode(w, http.StatusForbidden, "session_required_admin", "this needs a signed-in session: an API key cannot change who administers the panel, their credentials, or the panel's mail and sign-in settings")
 		return false
 	}
 	return true

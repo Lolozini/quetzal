@@ -461,6 +461,7 @@ paths:
       tags: [Servers]
       summary: Set who must hold a second factor, and whether invitations create accounts (superadmin)
       description: >
+        Needs a signed-in session: an API key gets 403.
         Changes the fields it names and leaves the others. Accounts the policy
         covers keep their session but reach only `/api/me`, the enrolment
         endpoints and logout until they have a second factor, and their API
@@ -579,7 +580,10 @@ paths:
     put:
       tags: [Email]
       summary: Update system SMTP settings + public URL (admin)
-      description: An empty host clears the SMTP config; a blank password keeps the stored one.
+      description: >-
+        Needs a signed-in session: an API key gets 403. An empty host clears the
+        SMTP config; a blank password keeps the stored one while host, port, tls
+        and username stay the same, and is refused otherwise.
       requestBody:
         required: true
         content:
@@ -2995,6 +2999,7 @@ components:
         - session_required_admin
         - setup_code_invalid
         - sftp_unreadable
+        - smtp_password_required
         - ssh_key_invalid
         - ssh_key_limit
         - ssh_key_taken

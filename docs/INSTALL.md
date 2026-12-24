@@ -606,7 +606,8 @@ schedules when you take a permission away.
 is no per-key scope today, so a key minted by an admin is an admin key. What decides
 who owns the account needs a signed-in session: a key cannot change the account's
 address, change its password, set up or switch off two-factor, or make and delete API
-keys and SFTP keys (403). A session changing the address is asked for the
+keys and SFTP keys (403). Nor can a superadmin's key change what decides it for
+every account: admin standing and roles, the email settings and the security settings. A session changing the address is asked for the
 password, and the two-factor code if the account has one, and the old address is
 mailed a notice. A password reset, the way an account is taken back, also deletes the
 account's API keys and SFTP keys. Treat a key as the account's other credential

@@ -57,9 +57,10 @@ type emailSettingsRequest struct {
 // is a password reset link. A scoped admin who could repoint it -- or repoint
 // only the public URL the link is built from -- could ask for the superadmin's
 // reset and take the account. Reading these settings stays delegated; they come
-// back with the password redacted.
+// back with the password redacted. And a signed-in session, for the same
+// reason: an API key does not decide who owns an account.
 func (s *Server) handleSetEmailSettings(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
+	if !s.requireAdmin(w, r) || !adminStandingNeedsSession(w, r) {
 		return
 	}
 	var req emailSettingsRequest
@@ -67,11 +68,11 @@ func (s *Server) handleSetEmailSettings(w http.ResponseWriter, r *http.Request) 
 		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
-	if err := s.Store.SetSetting(store.SettingPublicURL, strings.TrimSpace(req.PublicURL)); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
 	if strings.TrimSpace(req.Host) == "" {
+		if err := s.Store.SetSetting(store.SettingPublicURL, strings.TrimSpace(req.PublicURL)); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 		if err := s.Store.SetSMTPConfig(nil); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -98,21 +99,36 @@ func (s *Server) handleSetEmailSettings(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	// Preserve the stored password when the form leaves it blank.
-	password := req.Password
-	if password == "" {
-		if existing, _ := s.Store.GetSMTPConfig(); existing != nil {
-			password = existing["password"]
-		}
-	}
 	cfg := map[string]string{
 		"host":     strings.TrimSpace(req.Host),
 		"port":     strings.TrimSpace(req.Port),
 		"username": strings.TrimSpace(req.Username),
-		"password": password,
+		"password": req.Password,
 		"from":     strings.TrimSpace(req.From),
 		"replyTo":  strings.TrimSpace(req.ReplyTo),
 		"tls":      strings.TrimSpace(req.TLS),
+	}
+	// The form leaves the password blank to keep the stored one, which is kept
+	// for the server and the account it was given for, and no other.
+	if cfg["password"] == "" {
+		stored, err := s.Store.GetSMTPConfig()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not read email settings")
+			return
+		}
+		if stored["password"] != "" && cfg["username"] != "" {
+			for _, k := range []string{"host", "port", "username", "tls"} {
+				if cfg[k] != stored[k] {
+					writeCode(w, http.StatusBadRequest, "smtp_password_required", "enter the mail server's password again: it is kept only while the server, its port, its TLS mode and the username stay the same")
+					return
+				}
+			}
+			cfg["password"] = stored["password"]
+		}
+	}
+	if err := s.Store.SetSetting(store.SettingPublicURL, strings.TrimSpace(req.PublicURL)); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	if err := s.Store.SetSMTPConfig(cfg); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

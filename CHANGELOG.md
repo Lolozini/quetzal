@@ -166,6 +166,12 @@ releases may include breaking changes).
 - A node port the cluster refuses because another of the panel's servers has not
   let go of it yet goes back to the pool. One held by a Service outside Quetzal
   is set aside, and so stay those set aside before the upgrade.
+- The email settings and the security settings are changed from a signed-in
+  session: an API key gets 403 (`session_required_admin`), as for the rest of
+  what decides who owns an account.
+- The stored password of the mail server is kept for the server it was given
+  for: with another host, port, TLS mode or username, it is to be typed in again
+  (`smtp_password_required`).
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)
