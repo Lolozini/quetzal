@@ -103,6 +103,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   files_starting: (t) => t("file management is temporarily unavailable (the data manager is starting, or a restore is in progress)"),
   files_too_many: (t, p) => t("At most {max} files at once.", p),
   files_unavailable: (t, p) => withDetail(t, t("file management is unavailable"), p),
+  files_unreachable: (t) => t("this server's files could not be reached; try again, and tell an administrator if it goes on"),
   hibernation_address_limit_invalid: (t, p) => t("The limit per address must be between 0 (the default) and {max}.", p),
   if_exists_invalid: (t) => t("ifExists must be \"replace\" or \"copy\""),
   image_not_offered: (t) => t("image is not one of the template's"),

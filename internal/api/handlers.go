@@ -2248,7 +2248,7 @@ func (s *Server) handleInstallLog(w http.ResponseWriter, r *http.Request) {
 	}
 	pod, err := cs.CoreV1().Pods(srv.Namespace).Get(r.Context(), podName, metav1.GetOptions{})
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, apierr.Detail("pod_unreadable", "could not read the pod", err))
+		writeCode(w, http.StatusBadGateway, "pod_unreadable", kubeNotice("could not read the pod", err))
 		return
 	}
 	type step struct {
@@ -2281,7 +2281,7 @@ func (s *Server) handleInstallLog(w http.ResponseWriter, r *http.Request) {
 		st := step{Step: name}
 		st.State, st.Message = describeContainerState(states[name])
 		if out, err := console.ContainerLog(r.Context(), cs, srv.Namespace, podName, name, installLogTail); err != nil {
-			st.Err = err.Error()
+			st.Err = kubeNotice("could not read its log", err)
 		} else {
 			st.Log = out
 		}

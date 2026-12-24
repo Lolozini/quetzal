@@ -111,6 +111,8 @@ releases may include breaking changes).
   server's activity ("failed, may be partly done"), as is one whose client left
   before the end: what it had done showed nowhere. Copies, archives and
   extractions now run to their end when the page that asked for them is closed.
+- A file operation or a setup log that could not reach a server's pod says that
+  (`files_unreachable`), and leaves the connection's error to the panel's log.
 
 ### Security
 

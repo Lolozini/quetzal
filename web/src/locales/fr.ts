@@ -1084,6 +1084,7 @@ export const fr: Record<string, string> = {
   "you already have {max} file operations under way; wait for one to end": "Vous avez déjà {max} opérations sur des fichiers en cours ; attendez que l’une se termine.",
   "too many copies, archives or extractions under way on this server: at most {max} for an account and {total} in all; wait for one to end": "Trop de copies, d’archives ou d’extractions en cours sur ce serveur : {max} au plus par compte et {total} en tout ; attendez que l’une se termine.",
   "you already have {max} consoles open; close some, then reload this page": "Vous avez déjà {max} consoles ouvertes ; fermez-en, puis rechargez cette page.",
+  "this server's files could not be reached; try again, and tell an administrator if it goes on": "Les fichiers de ce serveur n’ont pas pu être joints ; réessayez, et prévenez un administrateur si cela dure.",
   "{name} is given twice.": "{name} est indiqué deux fois.",
   "Invalid file name: {name}.": "Nom de fichier invalide : {name}.",
   "no files given": "Aucun fichier n’est indiqué.",

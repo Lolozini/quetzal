@@ -2870,6 +2870,7 @@ components:
         - files_starting
         - files_too_many
         - files_unavailable
+        - files_unreachable
         - forbidden
         - hibernation_address_limit_invalid
         - if_exists_invalid

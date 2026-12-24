@@ -16,6 +16,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -256,8 +257,28 @@ func writeFileOpError(w http.ResponseWriter, what string, err error) {
 			writeError(w, http.StatusNotFound, ex.Stderr)
 			return
 		}
+		if ex.Code() > 0 && ex.Stderr != "" {
+			writeError(w, http.StatusBadGateway, what+": "+ex.Stderr)
+			return
+		}
 	}
-	writeError(w, http.StatusBadGateway, what+": "+err.Error())
+	// The helper did not get to say anything: what is left is about the way to
+	// it, and names the cluster's or the node's address.
+	log.Printf("files: %s: %v", what, err)
+	writeErr(w, http.StatusBadGateway, apierr.Newf("files_unreachable", nil,
+		"%s: this server's files could not be reached; try again, and tell an administrator if it goes on", what))
+}
+
+// kubeNotice is what a user is told of err, an answer of Kubernetes about one of
+// their server's objects. That the object is not there, or not ready for the
+// request, is theirs to know. Any other error names addresses of the cluster, and
+// is left to the log.
+func kubeNotice(what string, err error) string {
+	if apierrors.IsBadRequest(err) || apierrors.IsNotFound(err) {
+		return what + ": " + err.Error()
+	}
+	log.Printf("%s: %v", what, err)
+	return what + "; the panel's log says why"
 }
 
 // countingWriter tracks how many bytes have reached the client, which is what
