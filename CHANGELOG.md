@@ -133,7 +133,8 @@ releases may include breaking changes).
 - An operation on a server's files asks again, before it acts and while it runs,
   whether its account may touch them, as the console and SFTP do. It ends with
   `file_access_changed` (409) once the access is withdrawn or the server is
-  suspended, restored or moved. An archive or a file of unknown length whose
+  suspended, restored or moved, and with `file_access_unchecked` (503) when the
+  database has not answered for two minutes. An archive or a file of unknown length whose
   sending breaks off is dropped; what had arrived of it was kept.
 - Connections to SFTP that never sign in no longer keep the others out: past 64,
   a new one takes the place of an older one. A directory is read as the client

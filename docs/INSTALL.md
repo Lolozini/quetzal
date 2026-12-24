@@ -596,6 +596,26 @@ would hold back before you save it. You need a second factor yourself before you
 can require one. Changing the policy is superadmin-only, for the same reason as
 the mail relay — it decides who gets in.
 
+**Locked out by wrong two-factor codes.** Thirty wrong codes in a week, or a hundred
+in a month, given with the right password, close an account to browsers that never
+signed in to it (`two_factor_locked`), for up to a week or a month. Recovery codes
+are refused as well. Sessions already open go on, and a browser that signed in
+before has a count of its own. The ways back in:
+
+- sign in from a browser that signed in before;
+- have another administrator clear the account's two-factor, from its page in
+  Admin → Users: a superadmin, if the account has admin standing;
+- set a new password by mail, when the panel can send any: the week's count starts
+  again, not the month's;
+- for a lone superadmin with none of these, clear the counts in the panel's
+  database. They cover every account, and nothing needs a restart:
+
+  ```sql
+  DELETE FROM rate_counters WHERE key LIKE '2fa%';
+  ```
+
+Whoever gave those codes had the password: change it once you are in.
+
 **Changing a password ends the account's other sessions.** Both the self-service
 change and an admin reset, keeping only the client that asked. It is the thing
 people do when they believe a session was stolen, so it has to be the thing that

@@ -76,6 +76,8 @@ limits and does not raise them (`limits_owner_only`).
   listing. A copy, a move, a deletion, an archive or an extraction is checked just
   before it starts, and then runs to its end: the place it takes among the six is
   free only then.
+- One that streams goes on through a restart of the panel's database, for up to two
+  minutes without an answer from it (`file_access_unchecked`).
 - An archive extracted from the page is written beside its contents first: the
   volume needs room for both.
 
