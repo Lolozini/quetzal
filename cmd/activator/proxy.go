@@ -219,7 +219,12 @@ func (p *proxy) handleMinecraft(tc *tcpConn, backendAddr string) {
 	}
 	_ = client.SetReadDeadline(time.Time{})
 	if h.joining() {
-		p.waker.trigger()
+		// Aside, as for UDP: the callback may take seconds to answer, and the
+		// player waiting for it held a place a newcomer could take when the
+		// table is full -- the server woke, and the player was cut off instead
+		// of being told to come back. The waker's cooldown lets one through at
+		// a time.
+		go p.waker.trigger()
 	}
 	be, err := dialBackend(tc.ctx, backendAddr, backendDial)
 	if err != nil {

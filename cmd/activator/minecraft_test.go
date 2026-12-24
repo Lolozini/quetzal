@@ -408,9 +408,7 @@ func TestProxyWhileTheServerSleeps(t *testing.T) {
 		t.Errorf("disconnect reason %q", reason)
 	}
 	_ = c.Close()
-	if wakes.Load() != 1 {
-		t.Errorf("%d wakes, want the player's one", wakes.Load())
-	}
+	eventually(t, func() bool { return wakes.Load() == 1 }) // the player's one
 }
 
 func TestProxyWhileTheServerIsUp(t *testing.T) {

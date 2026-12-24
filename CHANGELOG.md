@@ -101,6 +101,9 @@ releases may include breaking changes).
   proxy does: players behind a load balancer or a filter share one address.
 - A wake callback that the panel is slow to answer no longer holds up the UDP
   traffic of a server, and one it refuses is tried again at the next connection.
+  Nor does it keep the Minecraft player who wakes a server waiting: in proxy
+  mode with every connection taken, that player could be cut off instead of
+  being told to come back in a minute.
 - The proxy goes on with a port after a passing error of the system, such as no
   file descriptor left. The port stayed closed until the pod restarted.
 - With PostgreSQL, a file whose name is not valid UTF-8 is recorded in the
