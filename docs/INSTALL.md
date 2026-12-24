@@ -502,6 +502,13 @@ servers*): a proxy and the servers behind it, which then need not be exposed.
 Only someone who may change both servers can link them, on one cluster, and a
 server reached this way still admits nothing but its game ports.
 
+**The databases of a host share its disk.** MariaDB and MySQL have no size limit
+for one database, so a server that fills the volume of a managed host (1 GiB
+unless you chose otherwise) or the disk of an external one stops the writes of
+the others. Give a host only to servers whose owners you trust with that, or one
+host each; size it with room to spare, and watch how full it is. The connections,
+the temporary files and the number of databases of a server do have limits.
+
 **The `templates` admin permission is the powerful one.** An install script runs
 as root, because that is what Pterodactyl egg scripts expect (they run `apt` and
 `apk`), and Wings does the same. It keeps the capabilities package managers need
