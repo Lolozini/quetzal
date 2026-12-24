@@ -180,6 +180,10 @@ spec:
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE", "DELETE"]
         resources: ["namespaces"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["services"]
   matchConditions:
     - name: only-the-control-plane
       expression: request.userInfo.username == 'system:serviceaccount:` + RemoteNamespace + `:` + RemoteServiceAccount + `'
@@ -208,6 +212,12 @@ spec:
           (!('pod-security.kubernetes.io/enforce-version' in object.metadata.labels) ||
             object.metadata.labels['pod-security.kubernetes.io/enforce-version'] == 'latest'))
       message: Quetzal's namespaces must enforce Pod Security baseline or restricted, at its latest version
+    - expression: >-
+        request.resource.resource != 'services' ||
+        !has(object.spec.externalIPs) || size(object.spec.externalIPs) == 0 ||
+        (request.operation == 'UPDATE' && has(oldObject.spec.externalIPs) &&
+          object.spec.externalIPs == oldObject.spec.externalIPs)
+      message: Quetzal's Services may not claim external IPs
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

@@ -87,6 +87,25 @@ spec:
         variables.containers.all(c, !has(c.ports) ||
           c.ports.all(p, !has(p.hostPort) || p.hostPort == 0))
       message: Quetzal's Jobs in its own namespace may not take a port on the node
+    # The kubelet sends these itself, from the node.
+    - expression: >-
+        variables.containers.all(c,
+          (!has(c.livenessProbe) || (
+            (!has(c.livenessProbe.httpGet) || !has(c.livenessProbe.httpGet.host) || c.livenessProbe.httpGet.host == '') &&
+            (!has(c.livenessProbe.tcpSocket) || !has(c.livenessProbe.tcpSocket.host) || c.livenessProbe.tcpSocket.host == ''))) &&
+          (!has(c.readinessProbe) || (
+            (!has(c.readinessProbe.httpGet) || !has(c.readinessProbe.httpGet.host) || c.readinessProbe.httpGet.host == '') &&
+            (!has(c.readinessProbe.tcpSocket) || !has(c.readinessProbe.tcpSocket.host) || c.readinessProbe.tcpSocket.host == ''))) &&
+          (!has(c.startupProbe) || (
+            (!has(c.startupProbe.httpGet) || !has(c.startupProbe.httpGet.host) || c.startupProbe.httpGet.host == '') &&
+            (!has(c.startupProbe.tcpSocket) || !has(c.startupProbe.tcpSocket.host) || c.startupProbe.tcpSocket.host == ''))) &&
+          (!has(c.lifecycle) || !has(c.lifecycle.postStart) || (
+            (!has(c.lifecycle.postStart.httpGet) || !has(c.lifecycle.postStart.httpGet.host) || c.lifecycle.postStart.httpGet.host == '') &&
+            (!has(c.lifecycle.postStart.tcpSocket) || !has(c.lifecycle.postStart.tcpSocket.host) || c.lifecycle.postStart.tcpSocket.host == ''))) &&
+          (!has(c.lifecycle) || !has(c.lifecycle.preStop) || (
+            (!has(c.lifecycle.preStop.httpGet) || !has(c.lifecycle.preStop.httpGet.host) || c.lifecycle.preStop.httpGet.host == '') &&
+            (!has(c.lifecycle.preStop.tcpSocket) || !has(c.lifecycle.preStop.tcpSocket.host) || c.lifecycle.preStop.tcpSocket.host == ''))))
+      message: Quetzal's Jobs in its own namespace may not name a host in a probe or a lifecycle hook
     - expression: >-
         !has(object.spec.template.metadata) || !has(object.spec.template.metadata.annotations) ||
         object.spec.template.metadata.annotations.all(k,
@@ -102,4 +121,43 @@ metadata:
     {{- include "quetzal.labels" . | nindent 4 }}
 spec:
   policyName: {{ include "quetzal.fullname" . }}-own-namespace-workloads
+  validationActions: [Deny]
+---
+# The Job reads the backup target's keys from a Secret the panel writes next to
+# it, one for each deleted server. The right to write Secrets here covers every
+# other one of the namespace, the encryption key's included, and RBAC cannot
+# name those to come: this holds the account to its own.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "quetzal.fullname" . }}-own-namespace-secrets
+  labels:
+    {{- include "quetzal.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["secrets"]
+  matchConditions:
+    - name: only-the-control-plane-in-its-namespace
+      expression: >-
+        request.namespace == '{{ .Release.Namespace }}' &&
+        request.userInfo.username ==
+        'system:serviceaccount:{{ .Release.Namespace }}:{{ include "quetzal.serviceAccountName" . }}'
+  validations:
+    - expression: >-
+        (request.operation == 'DELETE' ? oldObject : object).metadata.name.startsWith('quetzal-backup-creds-')
+      message: Quetzal may only write the Secrets of its backup purges in its own namespace
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "quetzal.fullname" . }}-own-namespace-secrets
+  labels:
+    {{- include "quetzal.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "quetzal.fullname" . }}-own-namespace-secrets
   validationActions: [Deny]

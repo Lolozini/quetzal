@@ -9,6 +9,11 @@ Port-forward the panel:
 
 then open http://localhost:8080/
 {{- end }}
+{{- if and (ne .Values.service.type "ClusterIP") (ne .Values.service.externalTrafficPolicy "Local") }}
+
+The panel's Service may hide its visitors' addresses, and sign-in attempts are
+then counted for all of them together: see service.externalTrafficPolicy.
+{{- end }}
 
 On first visit you will create the admin account (setup wizard). It asks for
 a setup code, which the panel prints in its log until the account exists:

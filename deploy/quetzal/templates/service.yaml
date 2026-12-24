@@ -7,6 +7,12 @@ metadata:
     {{- include "quetzal.labels" . | nindent 4 }}
 spec:
   type: {{ .Values.service.type }}
+  {{- with .Values.service.externalTrafficPolicy }}
+  {{- if eq $.Values.service.type "ClusterIP" }}
+  {{- fail "service.externalTrafficPolicy applies to a NodePort or a LoadBalancer service" }}
+  {{- end }}
+  externalTrafficPolicy: {{ . }}
+  {{- end }}
   selector:
     {{- include "quetzal.selectorLabels" . | nindent 4 }}
   ports:
