@@ -50,7 +50,8 @@ func main() {
 		if err != nil {
 			log.Fatalf("QUETZAL_DB_DUMP_KEEP: %v", err)
 		}
-		to, err := store.DumpPanel(dbDriver, dbDSN, dir, env("QUETZAL_DB_DUMP_NAME", "quetzal"), keep, time.Now())
+		// QUETZAL_DB_DUMP_FROM is where pg_dump wrote, for a PostgreSQL database.
+		to, err := store.DumpPanel(dbDriver, dbDSN, env("QUETZAL_DB_DUMP_FROM", ""), dir, env("QUETZAL_DB_DUMP_NAME", "quetzal"), keep, time.Now())
 		if err != nil {
 			log.Fatalf("copy the database: %v", err)
 		}

@@ -101,6 +101,11 @@ jobs:
             --set databaseBackup.existingClaim=my-dumps --show-only templates/databasebackup.yaml)"
           echo "$bk" | grep -q 'claimName: "my-dumps"' || fail databaseBackup.existingClaim
           ! echo "$bk" | grep -q hunter2 || fail "the password is in the CronJob"
+          # pg_dump writes in the pod, never in the volume, where another run or a
+          # reader would meet a half-written file under a name they know.
+          echo "$bk" | grep -q -- '--file=/tmp/panel.dump' || fail "pg_dump does not write in the pod's own space"
+          ! echo "$bk" | grep -q -- '--file=/backup' || fail "pg_dump writes in the copies' volume"
+          echo "$bk" | grep -q 'QUETZAL_DB_DUMP_FROM' || fail "the panel's image is not told where pg_dump wrote"
           [ "$(echo "$bk" | grep -c 'app.kubernetes.io/name: quetzal$')" = 1 ] || fail "the backup's pod carries the panel's labels"
           ! helm template quetzal deploy/quetzal --set databaseBackup.enabled=true >/dev/null 2>&1 \
             || fail "databaseBackup accepted with no claim to write to"

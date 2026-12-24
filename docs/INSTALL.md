@@ -444,7 +444,9 @@ kubectl -n quetzal create job --from=cronjob/quetzal-db-backup db-first
 - **SQLite** is copied by the panel's image, to a `.db` file. The pod runs on
   the panel's node, where the volume is attached, so not while the panel is
   stopped.
-- **PostgreSQL** is dumped by `pg_dump`, to a `.dump` file. `pg_dump` refuses a
+- **PostgreSQL** is dumped by `pg_dump`, to a `.dump` file. It is written in
+  the pod first, so the node needs room for one copy, and reaches the volume
+  whole. `pg_dump` refuses a
   server of a later major version than its own: on such a server, name a newer
   image in `databaseBackup.postgresImage`. The connection has to be given field by
   field (`db.host`), not as a DSN, which `pg_dump` would show on its command line,
@@ -453,7 +455,11 @@ kubectl -n quetzal create job --from=cronjob/quetzal-db-backup db-first
 A claim of the default storage class is often on the disk the database is on. To
 survive the loss of that disk, make it on other storage, such as an NFS share, or
 copy the files elsewhere. What fails shows
-as a failed Job (`kubectl -n quetzal get jobs`), not in the panel.
+as a failed Job (`kubectl -n quetzal get jobs`), not in the panel. A copy that
+fails, on a full volume for one, leaves the earlier ones as they were and
+nothing of its own; an old copy is only deleted once a newer one is whole, so
+a full volume stays full until you make room. A copy taken by hand while the
+nightly one runs is safe: each is whole, under its own name.
 
 **Keep the encryption key too**, somewhere else: the S3 keys, passwords and 2FA
 secrets in a copy cannot be read without it. It is the `quetzal-secretkey`
