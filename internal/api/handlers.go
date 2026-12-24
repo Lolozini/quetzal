@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -2516,41 +2517,125 @@ func (s *Server) handleServerStats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// addIOStats augments resp with rxBytes/txBytes (cumulative) and data-volume
-// disk usage, read from the running pod. Errors are swallowed by design.
-//
-// Disk is reported as actual usage of the data volume (du) against the PVC's
-// declared size — NOT df: on local-path (hostPath-backed) PVCs df reports the
-// whole host filesystem, not the per-server volume. du is walked at most once
-// per diskUsageTTL (cached), so the 4s stats poll stays cheap; net counters are
-// still read every poll.
-func (s *Server) addIOStats(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, srv *models.Server, pod string, resp map[string]any) {
-	ioCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	root := s.dataRoot(srv)
+// ioSample is one reading of a server's network counters and of the size of its
+// files, taken from its running pod.
+type ioSample struct {
+	ok       bool
+	rx, tx   int64
+	disk     int64
+	diskRead bool
+}
 
 	used, fresh := s.cachedDiskUsage(srv.ID)
 	script := `cat /proc/net/dev 2>/dev/null`
 	if !fresh {
 		script += `; echo "@@DU@@"; du -sk "$1" 2>/dev/null`
 	}
-	var out strings.Builder
-	if err := console.Exec(ioCtx, cs, cfg, srv.Namespace, pod, []string{"sh", "-c", script, "_", root}, nil, &out); err != nil {
-		return
+	out := &cappedText{max: maxIOStats}
+	if err := s.podExec(ctx, cs, cfg, srv.Namespace, pod, []string{"sh", "-c", script, "_", s.dataRoot(srv)}, nil, out); err != nil {
+		return ioSample{}
 	}
 	netPart, duPart, hasDU := strings.Cut(out.String(), "@@DU@@")
-	rx, tx := stats.ParseNetDev([]byte(netPart))
-	resp["rxBytes"] = rx
-	resp["txBytes"] = tx
-
+	got := ioSample{ok: true, disk: used, diskRead: fresh}
+	got.rx, got.tx = stats.ParseNetDev([]byte(netPart))
 	if !fresh && hasDU {
 		if u := stats.ParseDuUsed([]byte(duPart)); u >= 0 {
+// ioReading is a reading under way: done is closed once sample is there.
+type ioReading struct {
+	done   chan struct{}
+	sample ioSample
+}
+
+const (
+	// ioStatsTimeout bounds a reading, and maxIOStats what it may answer: a line
+	// for each network interface, and one for the files. Both commands run in
+	// the game's container, which has the last word on what they print.
+	ioStatsTimeout = 5 * time.Second
+	maxIOStats     = 64 << 10
+)
+
+// readIO takes a reading of a server, or waits for the one under way: however
+// many ask at once, one command runs in its container.
+func (s *Server) readIO(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, srv *models.Server, pod string) ioSample {
+	s.ioReadingsMu.Lock()
+	rd := s.ioReadings[srv.ID]
+	if rd == nil {
+		rd = &ioReading{done: make(chan struct{})}
+		if s.ioReadings == nil {
+			s.ioReadings = map[uint]*ioReading{}
+		}
+		s.ioReadings[srv.ID] = rd
+		// It outlives a request that leaves: others may be waiting for it.
+		go func() {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ioStatsTimeout)
+			defer cancel()
+			defer func() {
+				s.ioReadingsMu.Lock()
+				delete(s.ioReadings, srv.ID)
+				s.ioReadingsMu.Unlock()
+				close(rd.done)
+			}()
+			rd.sample = s.sampleIO(ctx, cs, cfg, srv, pod)
+		}()
+	}
+	s.ioReadingsMu.Unlock()
+	select {
+	case <-rd.done:
+		return rd.sample
+	case <-ctx.Done():
+		return ioSample{}
+	}
+}
+
+// sampleIO runs the reading's command. du is walked at most once per
+// diskUsageTTL (cached), so the 4s stats poll stays cheap; net counters are
+// still read every poll.
+func (s *Server) sampleIO(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, srv *models.Server, pod string) ioSample {
 			used, fresh = u, true
 			s.setDiskUsage(srv.ID, u)
 		}
 	}
-	if fresh {
-		resp["diskUsedBytes"] = used
+	return got
+}
+
+// cappedText is a buffer that refuses to hold more than max bytes, which ends
+// the command writing to it. A command cut short by its context may still be
+// writing when its caller reads.
+type cappedText struct {
+	mu  sync.Mutex
+	b   strings.Builder
+	max int
+}
+
+func (c *cappedText) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.b.Len()+len(p) > c.max {
+		return 0, errors.New("the command says too much")
+	}
+	return c.b.Write(p)
+}
+
+func (c *cappedText) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.b.String()
+}
+
+// addIOStats augments resp with rxBytes/txBytes (cumulative) and data-volume
+// disk usage, read from the running pod. Errors are swallowed by design.
+//
+// Disk is reported as actual usage of the data volume (du) against the PVC's
+// declared size — NOT df: on local-path (hostPath-backed) PVCs df reports the
+// whole host filesystem, not the per-server volume.
+func (s *Server) addIOStats(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, srv *models.Server, pod string, resp map[string]any) {
+	got := s.readIO(ctx, cs, cfg, srv, pod)
+	if !got.ok {
+		return
+	}
+	resp["rxBytes"], resp["txBytes"] = got.rx, got.tx
+	if got.diskRead {
+		resp["diskUsedBytes"] = got.disk
 		// Total = the PVC's declared size (there is no per-volume quota to read on
 		// local-path). Omitted when unparseable, so the UI just hides the bar.
 		if q, err := quantity.Parse(srv.Storage.Size); err == nil && q.Value() > 0 {

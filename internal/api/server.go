@@ -144,6 +144,10 @@ type Server struct {
 	diskUsageMu sync.Mutex
 	diskUsage   map[uint]diskSample
 
+	// ioReadingsMu guards ioReadings, the stats readings under way by server.
+	ioReadingsMu sync.Mutex
+	ioReadings   map[uint]*ioReading
+
 	// nodeAddrMu guards nodeAddr, a per-cluster cache of the detected node
 	// address so repeated lookups (the SFTP panel polls while a port is being
 	// provisioned) don't list every node in the cluster each time.
