@@ -27,7 +27,7 @@ test-postgres: ## Run unit tests on PostgreSQL
 # Docker as their Jobs run them. MARIADB picks the server's image (default: the
 # release the panel deploys), MARIADB_CLIENT the scripts' (default: the same).
 test-mariadb: ## Run the database scripts against MariaDB in Docker
-	QUETZAL_TEST_MARIADB=$${MARIADB:-1} QUETZAL_TEST_MARIADB_CLIENT=$${MARIADB_CLIENT:-} go test -count=1 -run TestDatabaseScriptsAgainstMariaDB ./internal/backup/
+	QUETZAL_TEST_MARIADB=$${MARIADB:-1} QUETZAL_TEST_MARIADB_CLIENT=$${MARIADB_CLIENT:-} go test -count=1 -run AgainstMariaDB ./internal/backup/
 
 lint: fmt-check vet ## gofmt check + go vet
 

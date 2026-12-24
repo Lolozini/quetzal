@@ -21,6 +21,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/lolozini/quetzal/internal/cluster"
+	"github.com/lolozini/quetzal/internal/dbprovision"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/reconciler"
 	"github.com/lolozini/quetzal/internal/store"
@@ -511,9 +512,14 @@ func (m *Manager) operationDatabases(srv *models.Server, b *models.Backup) ([]Da
 		if host.Kind == models.DBHostManaged && strings.TrimSpace(host.Image) != "" {
 			image = host.Image
 		}
+		tls := dbprovision.HostConn(host, "")
+		if tls.TLSMode == "" {
+			tls.TLSMode = models.DBTLSVerify
+		}
 		out = append(out, DatabaseParams{
 			Name: d.DatabaseName, Host: host.ClientHost(), Port: host.ClientPort(),
 			User: d.Username, Password: pw, Image: image,
+			TLSMode: tls.TLSMode, TLSCA: tls.TLSCA,
 		})
 	}
 	return out, nil

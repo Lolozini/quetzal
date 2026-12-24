@@ -359,8 +359,10 @@ backup Job, in the server's namespace, with the server's own database account,
 and use the MariaDB client tools of an image: a managed host's own image, and
 `mariadb:12.3` for an external host — mirror it for a cluster that cannot pull
 from Docker Hub, and run a managed host on the mirror. They reach the database
-at the address handed to servers (the host's connect address), with TLS when
-the database offers it. A database that cannot be dumped fails the backup, and
+at the address handed to servers (the host's connect address), under the host's
+own TLS setting: with a certificate that is verified, and so has to name the
+connect address, unless the host is set to accept any or to go without TLS; a
+managed host is inside the cluster and is not checked. A database that cannot be dumped fails the backup, and
 the message names it: a backup that skipped it would read as one that has it.
 Importing an SQL file into a database runs the same way, without needing a
 backup target.

@@ -98,6 +98,10 @@ releases may include breaking changes).
 
 ### Security
 
+- The Jobs that back up, restore and import reach an external database host
+  under its TLS setting: one set to verify certificates, the default, is
+  verified there too. Its certificate has to name the connect address: read
+  [Backups after 0.21.5](docs/UPGRADE.md#backups-after-0215).
 - The Jobs that back up, restore and import have memory, CPU and disk
   [limits](docs/INSTALL.md#backup-target-s3): 4 GiB for `restic`, 2 GiB for a
   step on a database, 50 GiB for the dumps of a server's databases. An operation

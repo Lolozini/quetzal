@@ -109,6 +109,12 @@ what its holders set: the clusters (the audit log's `cluster.create` and
   They had none. A server past one of them is no longer backed up, and the
   backup's message says why: look at the first backups after the upgrade if you
   have databases of tens of gigabytes or volumes of many millions of files.
+- A backup, a restore and an import reach the databases of an external host
+  under the host's TLS setting, where they checked no certificate. For a host
+  set to verify, the default, the certificate has to name the **connect
+  address** too, when it is not the administration one; otherwise the backups of
+  the servers with a database there fail with a TLS error. Take a backup of one
+  after the upgrade.
 
 ## Upgrade with Helm
 

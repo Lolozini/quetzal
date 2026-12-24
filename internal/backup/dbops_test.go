@@ -336,3 +336,32 @@ func TestOnlyTheOperationsOfItsClustersAreTaken(t *testing.T) {
 	}
 	jobOf(t, cs, "quetzal-backup-"+strconv.Itoa(int(mine.ID)))
 }
+
+// A Job reaches a database under its host's TLS setting: verified by default,
+// and unchecked for a managed host, inside the cluster.
+func TestAJobFollowsItsDatabaseHostsTLS(t *testing.T) {
+	m, st, srv, dbs, _ := dbFixture(t, true, "s1_a")
+	host, err := st.GetDatabaseHost(dbs[0].HostID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ kind, mode, ca, wantMode, wantCA string }{
+		{string(models.DBHostExternal), "", "", models.DBTLSVerify, ""},
+		{string(models.DBHostExternal), models.DBTLSVerify, "PEM", models.DBTLSVerify, "PEM"},
+		{string(models.DBHostExternal), models.DBTLSSkipVerify, "", models.DBTLSSkipVerify, ""},
+		{string(models.DBHostExternal), models.DBTLSDisabled, "", models.DBTLSDisabled, ""},
+		{string(models.DBHostManaged), "", "", models.DBTLSDisabled, ""},
+	} {
+		if err := st.DB().Model(host).Updates(map[string]any{"kind": c.kind, "tls_mode": c.mode, "tls_ca": c.ca}).Error; err != nil {
+			t.Fatal(err)
+		}
+		got, err := m.operationDatabases(srv, &models.Backup{ServerID: srv.ID, Direction: models.DirBackup})
+		if err != nil || len(got) != 1 {
+			t.Fatalf("databases: %v, %v", got, err)
+		}
+		env := envOf(BuildJob(Params{Direction: models.DirBackup, Databases: got}).Spec.Template.Spec.InitContainers[0])
+		if env["DB_TLS"].Value != c.wantMode || env["DB_TLS_CA"].Value != c.wantCA {
+			t.Errorf("%s host set to %q: the Job has %q, CA %q", c.kind, c.mode, env["DB_TLS"].Value, env["DB_TLS_CA"].Value)
+		}
+	}
+}
