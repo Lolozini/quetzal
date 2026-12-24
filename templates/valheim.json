@@ -10,7 +10,7 @@
   "variables": [
     { "name": "Server Name", "envVariable": "SERVER_NAME", "type": "string", "default": "Quetzal Valheim", "viewable": true, "editable": true },
     { "name": "World Name", "envVariable": "WORLD_NAME", "type": "string", "default": "Dedicated", "viewable": true, "editable": true },
-    { "name": "Password", "description": "Server password (min 5 chars).", "envVariable": "SERVER_PASS", "type": "string", "default": "changeme", "required": true, "viewable": true, "editable": true }
+    { "name": "Password", "description": "Server password (min 5 chars).", "envVariable": "SERVER_PASS", "type": "string", "rules": "required|string|min:5", "required": true, "viewable": true, "editable": true }
   ],
   "startup": "",
   "stopCommand": "",
