@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/store"
 )
 
@@ -58,7 +59,7 @@ func TestASuspensionCallsOffWhatWaits(t *testing.T) {
 			if got.Phase != models.BackupRunning {
 				t.Errorf("the running backup is %s", got.Phase)
 			}
-		} else if got.Phase != models.BackupFailed || got.Message != store.SuspendedMessage || got.CompletedAt == nil {
+		} else if got.Phase != models.BackupFailed || got.Message != store.SuspendedMessage.String() || got.CompletedAt == nil {
 			t.Errorf("%s = %s, %q", name, got.Phase, got.Message)
 		}
 	}
@@ -95,8 +96,10 @@ func TestTheBackupListFollowsThePermissions(t *testing.T) {
 	admin, base, id, st := backupsOf(t)
 	host, _, _ := strings.Cut(base, "/api/")
 	for _, b := range []*models.Backup{
-		{Phase: models.BackupFailed, Message: "database s1_a could not be dumped: db-error"},
-		{Phase: models.BackupSucceeded, Ignored: "/ignored-path/", Message: "every file was copied: .quetzalignore was not applied: line 1: ignore-line"},
+		{Phase: models.BackupFailed, Message: "database s1_a could not be dumped: db-error",
+			Notes: note.Of(note.Newf("database_not_dumped", note.Params{"database": "s1_a", "detail": "db-error in a note"}, "x"))},
+		{Phase: models.BackupSucceeded, Ignored: "/ignored-path/", Message: "every file was copied: .quetzalignore was not applied: line 1: ignore-line",
+			Notes: note.Of(note.Newf("ignore_file_invalid", note.Params{"file": ".quetzalignore", "detail": "ignore-line in a note"}, "x"))},
 	} {
 		b.ServerID, b.Direction = id, models.DirBackup
 		if err := st.CreateBackup(b); err != nil {
@@ -121,7 +124,8 @@ func TestTheBackupListFollowsThePermissions(t *testing.T) {
 		}
 		body, _ := io.ReadAll(r.Body)
 		r.Body.Close()
-		for word, want := range map[string]bool{"could not be dumped": true, "db-error": c.database, "ignored-path": c.files, "ignore-line": c.files} {
+		for word, want := range map[string]bool{"could not be dumped": true, `"code":"database_not_dumped"`: true,
+			"db-error": c.database, "db-error in a note": c.database, "ignore-line in a note": c.files, "ignored-path": c.files, "ignore-line": c.files} {
 			if got := strings.Contains(string(body), word); got != want {
 				t.Errorf("%s reads %q: %v, want %v", name, word, got, want)
 			}

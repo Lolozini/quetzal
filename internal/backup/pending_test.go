@@ -117,7 +117,7 @@ func TestAPendingOperationIsClaimedBeforeItsJob(t *testing.T) {
 	if ok, _ := st.CancelPendingBackup(b.ID); ok {
 		t.Error("a running restore was cancelled")
 	}
-	if ok, _ := st.ClaimBackup(b.ID, "again", "", nil, "", "", "", 0); ok {
+	if ok, _ := st.ClaimBackup(b.ID, "again", "", nil, "", nil, "", 0); ok {
 		t.Error("a running restore was taken up a second time")
 	}
 }

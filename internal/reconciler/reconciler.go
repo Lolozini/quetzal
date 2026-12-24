@@ -30,6 +30,7 @@ import (
 	"github.com/lolozini/quetzal/internal/authkeys"
 	"github.com/lolozini/quetzal/internal/crypto"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/startup"
 	"github.com/lolozini/quetzal/internal/store"
 )
@@ -201,12 +202,12 @@ func (r *Reconciler) ReconcileServer(ctx context.Context, id uint) error {
 	// last went through -- "Stopped", next to a game that was running, while
 	// the controller's log was the only place to say its Service was refused.
 	if err := r.ensureObjects(ctx, srv, tmpl); err != nil {
-		if stErr := r.writeStatus(ctx, srv, tmpl, joinNotice(pinned, failureNotice(err))); stErr != nil {
+		if stErr := r.writeStatus(ctx, srv, tmpl, note.Of(pinned, failureNotice(err))); stErr != nil {
 			log.Printf("server %s: status: %v", srv.Slug, stErr)
 		}
 		return err
 	}
-	return r.writeStatus(ctx, srv, tmpl, pinned)
+	return r.writeStatus(ctx, srv, tmpl, note.Of(pinned))
 }
 
 // renderedTemplate is the template a server's pods are made from, and a notice
@@ -217,13 +218,13 @@ func (r *Reconciler) ReconcileServer(ctx context.Context, id uint) error {
 // restart, hibernation, a crash, a change to its own settings -- or when it is
 // reinstalled. A version kept nowhere (the server predates revisions, and runs
 // the current one already) is taken at once.
-func (r *Reconciler) renderedTemplate(ctx context.Context, srv *models.Server, cur *models.Template) (*models.Template, string) {
+func (r *Reconciler) renderedTemplate(ctx context.Context, srv *models.Server, cur *models.Template) (*models.Template, note.Note) {
 	if srv.TemplateVersion == cur.Version {
-		return cur, ""
+		return cur, note.Note{}
 	}
 	if srv.Replicas() > 0 {
 		if old, err := r.Store.GetTemplateRevision(cur.ID, srv.TemplateVersion); err == nil && r.keepsRunning(ctx, srv, old) {
-			return old, fmt.Sprintf("its template was updated (version %d): the server takes it at its next restart", cur.Version)
+			return old, note.Newf("template_updated", note.Params{"version": cur.Version}, "its template was updated (version %d): the server takes it at its next restart", cur.Version)
 		}
 	}
 	if err := r.Store.SetServerTemplateVersion(srv.ID, cur.ID, cur.Version); err != nil {
@@ -231,7 +232,7 @@ func (r *Reconciler) renderedTemplate(ctx context.Context, srv *models.Server, c
 	} else {
 		srv.TemplateVersion = cur.Version
 	}
-	return cur, ""
+	return cur, note.Note{}
 }
 
 // keepsRunning reports whether the server's game is up on a pod that old, the
@@ -454,7 +455,7 @@ func failed(step string, err error) error { return &stepError{step: step, err: e
 // through. What the API server answered is about the object and is shown; any
 // other error is not -- a connection error names the cluster's address, which
 // anyone allowed to see the server would read -- and is left to the log.
-func failureNotice(err error) string {
+func failureNotice(err error) note.Note {
 	step := "objects"
 	var se *stepError
 	if errors.As(err, &se) {
@@ -464,18 +465,18 @@ func failureNotice(err error) string {
 	if errors.As(err, &status) {
 		if msg := status.Status().Message; msg != "" {
 			if step == stepStop {
-				return "Kubernetes refused to stop this server's game, which may still be running: " + msg
+				return note.Newf("stop_refused", note.Params{"detail": msg}, "Kubernetes refused to stop this server's game, which may still be running: %s", msg)
 			}
-			return fmt.Sprintf("Kubernetes refused this server's %s: %s", step, msg)
+			return note.Newf("object_refused", note.Params{"object": step, "detail": msg}, "Kubernetes refused this server's %s: %s", step, msg)
 		}
 	}
 	if step == stepStop {
-		return "this server's game could not be stopped and may still be running; the controller retries and logs why"
+		return note.New("stop_failed", "this server's game could not be stopped and may still be running; the controller retries and logs why")
 	}
 	if errors.Is(err, store.ErrNoFreeNodePort) {
-		return fmt.Sprintf("no node port is left for this server's %s; an administrator can widen the panel's range, or free some", step)
+		return note.Newf("node_ports_exhausted", note.Params{"object": step}, "no node port is left for this server's %s; an administrator can widen the panel's range, or free some", step)
 	}
-	return fmt.Sprintf("this server's %s could not be put in place; the controller retries and logs why", step)
+	return note.Newf("object_failed", note.Params{"object": step}, "this server's %s could not be put in place; the controller retries and logs why", step)
 }
 
 // needsGracefulStop reports whether a server's game should be sent its stop
@@ -651,16 +652,20 @@ func (r *Reconciler) reportOrphans(orphans []*corev1.Namespace, managed int, ref
 	if len(names) > 10 {
 		shown = strings.Join(names[:10], ", ") + fmt.Sprintf(" and %d more", len(names)-10)
 	}
+	p := note.Params{"count": len(names), "total": managed, "names": names[:min(len(names), 10)], "more": max(len(names)-10, 0)}
 	msg := fmt.Sprintf("%d of %d namespaces have no server in the database (%s). ", len(names), managed, shown)
 	switch {
 	case refused:
+		p["outcome"] = "kept"
 		msg += "That is too many to delete on its own, so none is deleted: if the database was restored from a backup, or is not the one these servers were made in, they are not orphans. Delete the namespaces by hand once you are sure."
 	case grace > 0:
+		p["outcome"], p["delay"] = "waiting", grace.String()
 		msg += fmt.Sprintf("Each is deleted, volume included, after %s unless its server comes back. If the database was just restored from a backup, stop the controller and check before then.", grace)
 	default:
+		p["outcome"] = "deleted"
 		msg += "They are being deleted, volumes included."
 	}
-	_ = r.Store.AddEvent(&models.Event{Type: models.EventNamespaceOrphaned, Message: msg})
+	_ = r.Store.AddEvent(&models.Event{Type: models.EventNamespaceOrphaned, Message: msg, Notes: note.Of(note.Newf("namespaces_orphaned", p, "%s", msg))})
 }
 
 // DefaultOrphanGrace is how long a namespace has to be seen without a server row
@@ -1269,31 +1274,32 @@ func secretDataEqual(data map[string][]byte, want map[string]string) bool {
 // updateStatus reads the workload + pods and writes an observed status to the DB,
 // including crash detection.
 func (r *Reconciler) updateStatus(ctx context.Context, s *models.Server, t *models.Template) error {
-	return r.writeStatus(ctx, s, t, "")
+	return r.writeStatus(ctx, s, t, nil)
 }
 
 // writeStatus is updateStatus with a notice, which says what this pass could
 // not put in place and is added to the message.
-func (r *Reconciler) writeStatus(ctx context.Context, s *models.Server, t *models.Template, notice string) error {
+func (r *Reconciler) writeStatus(ctx context.Context, s *models.Server, t *models.Template, notice note.List) error {
 	eps, addr, portEps := r.endpointsFor(ctx, s, t)
 	// A missed done line is remembered while the server is stopped or asleep:
 	// it is about the next start.
 	st := models.Status{Endpoints: eps, Address: addr, PortEndpoints: portEps,
 		InstalledGeneration: s.Status.InstalledGeneration, StartupMissed: s.Status.StartupMissed}
+	var said note.List
 
 	switch {
 	case s.DesiredState == models.StateSuspended:
 		st.Phase = models.PhaseSuspended
 	case s.DesiredState == models.StateStopped:
 		st.Phase = models.PhaseStopped
-		st.Message = r.placementProblem(ctx, s, "")
+		said = note.Of(r.placementProblem(ctx, s, ""))
 	case s.Hibernated:
 		// It will have to wake where its data is.
 		st.Phase = models.PhaseHibernated
-		st.Message = r.placementProblem(ctx, s, "")
+		said = note.Of(r.placementProblem(ctx, s, ""))
 	case s.RestartRequestedAt != nil:
 		st.Phase = models.PhaseStopping
-		st.Message = "restarting: the game is stopped first, and starts again once it is down"
+		said = note.Of(note.New("restarting", "restarting: the game is stopped first, and starts again once it is down"))
 	default: // Running
 		h := r.inspectPods(ctx, s.Namespace, s.Slug)
 		r.keepInstallLog(ctx, s, h.install)
@@ -1305,32 +1311,32 @@ func (r *Reconciler) writeStatus(ctx context.Context, s *models.Server, t *model
 		// pod has by definition finished its init containers.
 		case h.installFailed:
 			st.Phase = models.PhaseError
-			st.Message = installFailureMessage(h)
+			said = note.Of(installFailureMessage(h))
 		case r.deploymentReady(ctx, s.Namespace):
-			st.Phase, st.StartedContainer, st.Message, st.StartupMissed = r.startupPhase(s, t, h, time.Now())
+			st.Phase, st.StartedContainer, said, st.StartupMissed = r.startupPhase(s, t, h, time.Now())
 			if r.deploymentCurrent(ctx, s.Namespace) {
 				st.InstalledGeneration = s.InstallGeneration
 			}
 		case h.crashloop:
 			st.Phase = models.PhaseCrashed
-			st.Message = h.msg
+			said = note.Of(h.msg)
 			st.CrashLog = h.crashLog
-		case h.stuck != "":
+		case h.stuck.Code != "":
 			// Still Starting, not an error: a registry that is down for a minute
 			// is retried and recovers. The message is what was missing.
 			st.Phase = models.PhaseStarting
-			st.Message = h.stuck
+			said = note.Of(h.stuck)
 		case h.installing:
 			st.Phase = models.PhaseInstalling
-			st.Message = "running " + h.installStep
+			said = note.Of(note.Newf("install_step_running", note.Params{"step": h.installStep}, "running %s", h.installStep))
 		default:
 			st.Phase = models.PhaseStarting
-			st.Message = r.placementProblem(ctx, s, h.unscheduled)
-			if st.Message == "" {
-				st.Message = r.replicaFailure(ctx, s.Namespace)
+			said = note.Of(r.placementProblem(ctx, s, h.unscheduled))
+			if len(said) == 0 {
+				said = note.Of(r.replicaFailure(ctx, s.Namespace))
 			}
-			if st.Message == "" && time.Since(h.scratchFull) < scratchFullRecent {
-				st.Message = scratchFullMessage()
+			if len(said) == 0 && time.Since(h.scratchFull) < scratchFullRecent {
+				said = note.Of(scratchFullMessage())
 			}
 		}
 		r.emitRestartEvents(s, s.Status, h, st.CrashCount)
@@ -1343,11 +1349,12 @@ func (r *Reconciler) writeStatus(ctx context.Context, s *models.Server, t *model
 	// binary ships in it), otherwise the sidecar is never added and the toggle
 	// looks active while nothing serves.
 	if s.SFTP.Enabled && r.ActivatorImage == "" {
-		st.Message = joinNotice(st.Message, "SFTP is enabled but no system image is configured (set QUETZAL_IMAGE); the SFTP sidecar will not start")
+		said = said.And(note.New("sftp_no_image", "SFTP is enabled but no system image is configured (set QUETZAL_IMAGE); the SFTP sidecar will not start"))
 	}
-	st.Message = joinNotice(st.Message, notice)
+	said = said.And(notice...)
+	st.Message, st.Notes = said.String(), said.Coded()
 
-	r.emitTransition(s, s.Status.Phase, st)
+	r.emitTransition(s, s.Status.Phase, st, said)
 	if sameStatus(s.Status, st) {
 		return nil
 	}
@@ -1360,17 +1367,6 @@ func sameStatus(a, b models.Status) bool {
 	x, errA := json.Marshal(a)
 	y, errB := json.Marshal(b)
 	return errA == nil && errB == nil && bytes.Equal(x, y)
-}
-
-// joinNotice adds a notice to a status message.
-func joinNotice(msg, notice string) string {
-	switch {
-	case notice == "":
-		return msg
-	case msg == "":
-		return notice
-	}
-	return msg + "; " + notice
 }
 
 // startupLimit is how long a game has to print its done line. Past it, the
@@ -1390,48 +1386,52 @@ const startupLimit = 30 * time.Minute
 // the wait has run out, the next starts are reported Running as soon as their
 // container is up, with a message saying why. The line is still looked for, and
 // seeing it again brings back the usual wait.
-func (r *Reconciler) startupPhase(s *models.Server, t *models.Template, h podHealth, now time.Time) (models.Phase, string, string, bool) {
+func (r *Reconciler) startupPhase(s *models.Server, t *models.Template, h podHealth, now time.Time) (models.Phase, string, note.List, bool) {
 	lines := t.DoneLines()
 	ms, bad := startup.Compile(lines)
 	id := h.gameContainer
 	switch {
 	case len(ms) == 0:
 		// Nothing to wait for: the container being up is all there is to know.
-		msg := ""
+		var said note.List
 		if bad != nil {
-			msg = "the template's startup line is invalid (" + bad.Error() + "), so the server is not checked for it"
+			said = note.Of(note.Newf("startup_line_invalid", note.Params{"detail": bad.Error()},
+				"the template's startup line is invalid (%s), so the server is not checked for it", bad))
 		}
-		return models.PhaseRunning, id, msg, false
+		return models.PhaseRunning, id, said, false
 	case r.StartupSeen == nil:
-		return models.PhaseRunning, id, "", false
+		return models.PhaseRunning, id, nil, false
 	case id == "" || h.gameStarted.IsZero():
 		// The Deployment and the pod list disagree for a moment. Keep what was
 		// reported rather than flap between phases.
 		if s.Status.Phase == models.PhaseRunning || s.Status.Phase == models.PhaseStarting {
-			return s.Status.Phase, s.Status.StartedContainer, s.Status.Message, s.Status.StartupMissed
+			return s.Status.Phase, s.Status.StartedContainer, note.Read(s.Status.Message, s.Status.Notes), s.Status.StartupMissed
 		}
-		return models.PhaseStarting, "", "", s.Status.StartupMissed
+		return models.PhaseStarting, "", nil, s.Status.StartupMissed
 	case s.Status.StartedContainer == id && !s.Status.StartupMissed:
-		return models.PhaseRunning, id, "", false
+		return models.PhaseRunning, id, nil, false
 	case s.Status.StartedContainer == "" && s.Status.Phase == models.PhaseRunning:
 		// Reported Running before this check existed. Sending every running
 		// server back to Starting on upgrade, some for good because their done
 		// line has since left the log, would be worse than trusting it.
-		return models.PhaseRunning, id, "", false
+		return models.PhaseRunning, id, nil, false
 	}
 	deadline := h.gameStarted.Add(startupLimit)
 	if r.StartupSeen(s.Namespace, h.gamePod, id, deadline, ms) {
-		return models.PhaseRunning, id, "", false
+		return models.PhaseRunning, id, nil, false
 	}
 	switch {
 	case !now.Before(deadline):
-		return models.PhaseRunning, id, fmt.Sprintf("the console never showed %s within %s of starting; the template's startup line may be out of date",
-			quoteLines(lines), minutes(startupLimit)), true
+		return models.PhaseRunning, id, note.Of(note.Newf("startup_line_missed", note.Params{"lines": lines, "minutes": int(startupLimit / time.Minute)},
+			"the console never showed %s within %s of starting; the template's startup line may be out of date",
+			quoteLines(lines), minutes(startupLimit))), true
 	case s.Status.StartupMissed:
-		return models.PhaseRunning, id, fmt.Sprintf("the console did not show %s when this server last started, so it is not waited for this time; the template's startup line may be out of date",
-			quoteLines(lines)), true
+		return models.PhaseRunning, id, note.Of(note.Newf("startup_line_not_awaited", note.Params{"lines": lines},
+			"the console did not show %s when this server last started, so it is not waited for this time; the template's startup line may be out of date",
+			quoteLines(lines))), true
 	}
-	return models.PhaseStarting, "", fmt.Sprintf("waiting for %s in the console, for up to %s", quoteLines(lines), minutes(startupLimit)), false
+	return models.PhaseStarting, "", note.Of(note.Newf("startup_line_awaited", note.Params{"lines": lines, "minutes": int(startupLimit / time.Minute)},
+		"waiting for %s in the console, for up to %s", quoteLines(lines), minutes(startupLimit))), false
 }
 
 // minutes writes a whole number of minutes for a message: "30 minutes".
@@ -1452,53 +1452,53 @@ func quoteLines(lines []string) string {
 // the step wrote if Kubernetes captured it. The point is that the message alone
 // is enough to act on: "install exited with code 7" sends someone to the egg's
 // script, not to a support forum.
-func installFailureMessage(h podHealth) string {
+func installFailureMessage(h podHealth) note.Note {
+	p := note.Params{"step": h.installStep, "exitCode": h.installExit}
 	msg := fmt.Sprintf("%s failed (exit code %d)", h.installStep, h.installExit)
 	if h.installMessage != "" {
 		msg += ": " + h.installMessage
+		p["detail"] = h.installMessage
 	}
 	msg += " — see the install log for the output"
 	if h.installRetrying {
 		msg = fmt.Sprintf("%s (attempt %d is running; a step that keeps failing will keep being retried)",
 			msg, h.installAttempts)
+		p["attempt"] = h.installAttempts
 	}
-	return msg
+	return note.Newf("install_step_failed", p, "%s", msg)
 }
 
 // emitTransition records an event when a server crosses into a phase worth
 // notifying about. It only covers transitions the API can't already see
 // (the controller observes crashes, readiness and idle-hibernation); power
 // actions are emitted by the API itself, so they are not duplicated here.
-func (r *Reconciler) emitTransition(s *models.Server, old models.Phase, st models.Status) {
+func (r *Reconciler) emitTransition(s *models.Server, old models.Phase, st models.Status, said note.List) {
 	if old == st.Phase {
 		return
 	}
 	switch st.Phase {
 	case models.PhaseRunning:
-		r.emitEvent(s, models.EventServerRunning, "is up and running")
+		r.emitEvent(s, models.EventServerRunning, note.New("server_running", "is up and running"))
 	case models.PhaseError:
 		// Reaching Error means the install or the config render gave up. Say so
 		// once, on the transition, so a notification channel is told rather than
 		// leaving it to whoever next opens the panel.
-		r.emitEvent(s, models.EventServerInstallFailed, st.Message)
+		r.emitEvent(s, models.EventServerInstallFailed, said...)
 	case models.PhaseCrashed:
-		msg := "crashed"
+		crash := note.New("server_crashed", "crashed")
 		if st.CrashCount > 0 {
-			msg = fmt.Sprintf("crashed (%d restarts)", st.CrashCount)
+			crash = note.Newf("server_crashed", note.Params{"restarts": st.CrashCount}, "crashed (%d restarts)", st.CrashCount)
 		}
-		if st.Message != "" {
-			msg += ": " + st.Message
-		}
-		r.emitEvent(s, models.EventServerCrashed, msg)
+		r.emitEvent(s, models.EventServerCrashed, crash.Because(said...))
 	case models.PhaseHibernated:
-		r.emitEvent(s, models.EventServerHibernated, "hibernated after inactivity")
+		r.emitEvent(s, models.EventServerHibernated, note.New("server_hibernated", "hibernated after inactivity"))
 	case models.PhaseStopped:
 		// The panel offered server.stopped as a filter and nothing recorded it.
 		// A server that was never started reads Stopped from the outset, which
 		// is not news: only one that was up, or on its way, goes down.
 		switch old {
 		case models.PhaseRunning, models.PhaseStarting, models.PhaseStopping, models.PhaseCrashed, models.PhaseHibernated:
-			r.emitEvent(s, models.EventServerStopped, "is stopped")
+			r.emitEvent(s, models.EventServerStopped, note.New("server_stopped", "is stopped"))
 		}
 	}
 }
@@ -1517,23 +1517,24 @@ func (r *Reconciler) emitRestartEvents(s *models.Server, old models.Status, h po
 	switch {
 	case h.oomKilled:
 		r.emitEvent(s, models.EventServerOOMKilled,
-			fmt.Sprintf("ran out of memory (OOMKilled) and was restarted — %d restart(s) so far", newCount))
+			note.Newf("server_out_of_memory", note.Params{"restarts": newCount}, "ran out of memory (OOMKilled) and was restarted — %d restart(s) so far", newCount))
 	case h.crashloop:
 		// The crashloop phase transition already emits server.crashed; don't double up.
 	case h.exitCode != 0:
 		r.emitEvent(s, models.EventServerRestarted,
-			fmt.Sprintf("container exited (code %d) and was restarted — %d so far", h.exitCode, newCount))
+			note.Newf("container_exited", note.Params{"exitCode": h.exitCode, "restarts": newCount}, "container exited (code %d) and was restarted — %d so far", h.exitCode, newCount))
 	default:
 		r.emitEvent(s, models.EventServerRestarted,
-			fmt.Sprintf("container restarted — %d so far", newCount))
+			note.Newf("container_restarted", note.Params{"restarts": newCount}, "container restarted — %d so far", newCount))
 	}
 }
 
 // emitEvent appends a server-scoped event (best-effort). The apiserver's
 // dispatcher delivers it on its next pass.
-func (r *Reconciler) emitEvent(s *models.Server, eventType, message string) {
+func (r *Reconciler) emitEvent(s *models.Server, eventType string, notes ...note.Note) {
+	said := note.Of(notes...)
 	_ = r.Store.AddEvent(&models.Event{
-		ServerID: s.ID, Type: eventType, Message: s.Slug + ": " + message,
+		ServerID: s.ID, Type: eventType, Message: s.Slug + ": " + said.String(), Notes: said.Coded(),
 	})
 }
 
@@ -1575,7 +1576,7 @@ func (r *Reconciler) deploymentRunning(ctx context.Context, ns string) (bool, er
 type podHealth struct {
 	restarts   int
 	crashloop  bool
-	msg        string
+	msg        note.Note
 	oomKilled  bool
 	termReason string // last termination reason, e.g. "OOMKilled", "Error"
 	exitCode   int32  // last termination exit code (0 when unknown)
@@ -1603,7 +1604,7 @@ type podHealth struct {
 	// not pull, its name is invalid, a Secret or ConfigMap it needs is missing.
 	// Kubernetes only retries these, so nothing crashes and nothing exits, and
 	// the server sat on "Starting" with an empty message.
-	stuck string
+	stuck note.Note
 
 	// The game container that is up, if any: its pod, its runtime ID (new on
 	// every restart) and when it started.
@@ -1621,8 +1622,8 @@ type podHealth struct {
 }
 
 // scratchFullMessage is what a server is told of it.
-func scratchFullMessage() string {
-	return fmt.Sprintf("Kubernetes stopped the game: it wrote more than %s outside the server's files (/tmp, for one); an administrator can change this limit", scratchLimit.String())
+func scratchFullMessage() note.Note {
+	return note.Newf("scratch_limit", note.Params{"limit": scratchLimit.String()}, "Kubernetes stopped the game: it wrote more than %s outside the server's files (/tmp, for one); an administrator can change this limit", scratchLimit.String())
 }
 
 // scratchFull reports whether the kubelet removed a pod for going past
@@ -1675,7 +1676,7 @@ func (r *Reconciler) inspectPods(ctx context.Context, ns, slug string) podHealth
 		}
 		if current {
 			for _, cs := range append(append([]corev1.ContainerStatus{}, p.Status.InitContainerStatuses...), p.Status.ContainerStatuses...) {
-				if msg := stuckMessage(cs); msg != "" {
+				if msg := stuckMessage(cs); msg.Code != "" {
 					h.stuck = msg
 				}
 			}
@@ -1729,42 +1730,53 @@ var stuckWaiting = map[string]bool{
 	"RunContainerError":          true,
 }
 
-// stuckMessage says in a line why a container cannot start, or "" when it is not
+// stuckMessage says in a line why a container cannot start, or nothing when it is not
 // waiting for one of the reasons in stuckWaiting.
-func stuckMessage(cs corev1.ContainerStatus) string {
+func stuckMessage(cs corev1.ContainerStatus) note.Note {
 	w := cs.State.Waiting
 	if w == nil || !stuckWaiting[w.Reason] {
-		return ""
+		return note.Note{}
 	}
 	what := shorten(strings.TrimSpace(ansi.ReplaceAllString(w.Message, "")), 240)
 	switch w.Reason {
 	case "ErrImagePull", "ImagePullBackOff", "ErrImageNeverPull":
 		low := strings.ToLower(w.Message)
-		var why string
+		var why, reason string
 		switch {
 		case strings.Contains(low, "not found") || strings.Contains(low, "manifest unknown") || strings.Contains(low, "name unknown"):
-			why = "the image or its tag does not exist"
+			reason, why = "missing", "the image or its tag does not exist"
 		case strings.Contains(low, "unauthorized") || strings.Contains(low, "denied") || strings.Contains(low, "authentication required"):
-			why = "the registry refused access (a private image?)"
+			reason, why = "denied", "the registry refused access (a private image?)"
 		case strings.Contains(low, "toomanyrequests") || strings.Contains(low, "rate limit"):
-			why = "the registry's rate limit was reached"
+			reason, why = "rate_limited", "the registry's rate limit was reached"
 		case strings.Contains(low, "no such host") || strings.Contains(low, "timeout") || strings.Contains(low, "connection refused") || strings.Contains(low, "i/o timeout"):
-			why = "the registry cannot be reached"
+			reason, why = "unreachable", "the registry cannot be reached"
 		}
 		msg := fmt.Sprintf("cannot pull the image %q for %s", cs.Image, cs.Name)
+		p := note.Params{"image": cs.Image, "container": cs.Name}
 		if why != "" {
 			msg += ": " + why
+			p["reason"] = reason
 		}
 		if what != "" {
 			msg += " (" + what + ")"
+			p["detail"] = what
 		}
-		return msg + "; it is retried"
+		return note.Newf("image_pull_failed", p, "%s; it is retried", msg)
 	case "InvalidImageName":
-		return fmt.Sprintf("the image name %q for %s is not valid", cs.Image, cs.Name)
+		return note.Newf("image_name_invalid", note.Params{"image": cs.Image, "container": cs.Name}, "the image name %q for %s is not valid", cs.Image, cs.Name)
 	case "CreateContainerConfigError":
-		return fmt.Sprintf("%s cannot be configured: %s", cs.Name, orUnknown(what))
+		return note.Newf("container_config_failed", containerDetail(cs.Name, what), "%s cannot be configured: %s", cs.Name, orUnknown(what))
 	}
-	return fmt.Sprintf("%s cannot be created: %s", cs.Name, orUnknown(what))
+	return note.Newf("container_create_failed", containerDetail(cs.Name, what), "%s cannot be created: %s", cs.Name, orUnknown(what))
+}
+
+func containerDetail(name, detail string) note.Params {
+	p := note.Params{"container": name}
+	if detail != "" {
+		p["detail"] = detail
+	}
+	return p
 }
 
 func orUnknown(s string) string {
@@ -1784,17 +1796,18 @@ func shorten(s string, n int) string {
 // replicaFailure is why the Deployment cannot create its pod, when it says so:
 // a ResourceQuota that is full, an admission policy that refuses it. With no pod
 // there is nothing for inspectPods to read, and the server sat on "Starting".
-func (r *Reconciler) replicaFailure(ctx context.Context, ns string) string {
+func (r *Reconciler) replicaFailure(ctx context.Context, ns string) note.Note {
 	dep := &appsv1.Deployment{}
 	if err := r.Client.Get(ctx, client.ObjectKey{Namespace: ns, Name: workloadName}, dep); err != nil {
-		return ""
+		return note.Note{}
 	}
 	for _, c := range dep.Status.Conditions {
 		if c.Type == appsv1.DeploymentReplicaFailure && c.Status == corev1.ConditionTrue {
-			return "the cluster refuses to create its pod: " + shorten(strings.TrimSpace(c.Message), 300)
+			why := shorten(strings.TrimSpace(c.Message), 300)
+			return note.Newf("pod_refused", note.Params{"detail": why}, "the cluster refuses to create its pod: %s", why)
 		}
 	}
-	return ""
+	return note.Note{}
 }
 
 // crashMessageWithLog is crashMessage and the last error line of the run's
@@ -1806,7 +1819,7 @@ func (r *Reconciler) replicaFailure(ctx context.Context, ns string) string {
 // console data and can echo the server's secret variables, while the message
 // is shown to anyone who may view the server and goes into its crash event:
 // the message only says that the game ran out of memory.
-func (r *Reconciler) crashMessageWithLog(ctx context.Context, ns, pod string, cs corev1.ContainerStatus) (msg, line string) {
+func (r *Reconciler) crashMessageWithLog(ctx context.Context, ns, pod string, cs corev1.ContainerStatus) (msg note.Note, line string) {
 	msg = crashMessage(cs)
 	if r.LogTail == nil || cs.Name != workloadName {
 		return msg, ""
@@ -1820,9 +1833,18 @@ func (r *Reconciler) crashMessageWithLog(ctx context.Context, ns, pod string, cs
 	}
 	line = lastErrorLine(tail)
 	if strings.Contains(line, "OutOfMemoryError") {
-		return msg + ", out of memory — give it more memory", line
+		return outOfMemory(msg), line
 	}
 	return msg, line
+}
+
+// outOfMemory is how a run ended, when its log says that it lacked memory.
+func outOfMemory(msg note.Note) note.Note {
+	p := note.Params{"outOfMemory": true}
+	for k, v := range msg.Params {
+		p[k] = v
+	}
+	return note.Newf(msg.Code, p, "%s, out of memory — give it more memory", msg)
 }
 
 // errorLine is what a line that says why a game stopped tends to hold.
@@ -1849,20 +1871,20 @@ var ansi = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 // crashMessage says how the game's last run ended. The kubelet's own message
 // ("back-off 2m40s restarting failed container=server pod=...") said neither
 // how nor why.
-func crashMessage(cs corev1.ContainerStatus) string {
+func crashMessage(cs corev1.ContainerStatus) note.Note {
 	t := cs.State.Terminated
 	if t == nil {
 		t = cs.LastTerminationState.Terminated
 	}
 	switch {
 	case t != nil && t.Reason == "OOMKilled":
-		return "the game ran out of memory (OOMKilled)"
+		return note.New("game_out_of_memory", "the game ran out of memory (OOMKilled)")
 	case t != nil:
-		return fmt.Sprintf("the game exited with code %d", t.ExitCode)
+		return note.Newf("game_exited", note.Params{"exitCode": t.ExitCode}, "the game exited with code %d", t.ExitCode)
 	case cs.State.Waiting != nil && cs.State.Waiting.Message != "":
-		return cs.State.Waiting.Message
+		return note.Newf("container_waiting", note.Params{"detail": cs.State.Waiting.Message}, "%s", cs.State.Waiting.Message)
 	}
-	return "container in CrashLoopBackOff"
+	return note.New("container_crash_loop", "container in CrashLoopBackOff")
 }
 
 // noteInit reads the init containers: the install step and the config render.

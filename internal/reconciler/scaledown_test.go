@@ -116,7 +116,7 @@ func TestAFailedStopIsSaid(t *testing.T) {
 	if err == nil {
 		t.Fatal("a refused scale-down went unnoticed")
 	}
-	if n := failureNotice(failed(stepStop, err)); !strings.Contains(n, "may still be running") {
+	if n := failureNotice(failed(stepStop, err)).String(); !strings.Contains(n, "may still be running") {
 		t.Errorf("notice %q does not say the game may still be up", n)
 	}
 }

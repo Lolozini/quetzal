@@ -2,13 +2,14 @@ package backup
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/client-go/kubernetes"
+
+	"github.com/lolozini/quetzal/internal/note"
 )
 
 // What an operation's pod may use of its node, which it shares with games. A
@@ -74,13 +75,14 @@ func containerLog(ctx context.Context, cs kubernetes.Interface, ns, pod, name st
 	return string(data), err
 }
 
-// overLimit says which limit ended an operation's pod, "" when none did.
-func overLimit(pod *corev1.Pod) string {
+// overLimit says which limit ended an operation's pod, nothing when none did.
+func overLimit(pod *corev1.Pod) note.Note {
 	if pod.Status.Reason == "Evicted" {
 		if strings.Contains(pod.Status.Message, `"`+dumpsVolume+`"`) {
-			return fmt.Sprintf("the dumps of the server's databases take more than %s, the most a backup or a restore may use", dumpsSize)
+			return note.Newf("dumps_limit", note.Params{"limit": dumpsSize}, "the dumps of the server's databases take more than %s, the most a backup or a restore may use", dumpsSize)
 		}
-		return strings.TrimSpace("the node stopped it: " + pod.Status.Message)
+		why := strings.TrimSpace(pod.Status.Message)
+		return note.Newf("operation_evicted", note.Params{"detail": why}, "%s", strings.TrimSpace("the node stopped it: "+why))
 	}
 	for _, list := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses} {
 		for _, st := range list {
@@ -89,11 +91,11 @@ func overLimit(pod *corev1.Pod) string {
 				if isDatabaseContainer(st.Name) {
 					limit = databaseMemory
 				}
-				return fmt.Sprintf("it needed more than %s of memory, the most it may use", limit)
+				return note.Newf("operation_memory_limit", note.Params{"limit": limit}, "it needed more than %s of memory, the most it may use", limit)
 			}
 		}
 	}
-	return ""
+	return note.Note{}
 }
 
 // plainText is a message as the database stores one: text, of a bounded length.
@@ -110,4 +112,10 @@ func plainText(msg string) string {
 		cut--
 	}
 	return msg[:cut] + "…"
+}
+
+// plainNotes is what an operation ends with, as the database stores it: the
+// message, and its notes with their values cleaned the same way.
+func plainNotes(said note.List) (string, note.List) {
+	return plainText(said.String()), said.Map(plainText).Coded()
 }

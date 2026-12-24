@@ -9,6 +9,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 )
 
 // Whatever address an error names the object store by, the message leaves it
@@ -75,11 +76,11 @@ func TestAMessageLeavesOutWhatTakesAPermission(t *testing.T) {
 			t.Errorf("with the databases permission, %q reads %q", c.msg, got)
 		}
 	}
-	note := `every file was copied: .quetzalignore was not applied: line 1: "[secret-word" is not a valid pattern`
-	if got := MessageFor(note, true, false); strings.Contains(got, secret) || !strings.HasSuffix(got, "was not applied") {
+	ignored := `every file was copied: .quetzalignore was not applied: line 1: "[secret-word" is not a valid pattern`
+	if got := MessageFor(ignored, true, false); strings.Contains(got, secret) || !strings.HasSuffix(got, "was not applied") {
 		t.Errorf("without the files permission: %q", got)
 	}
-	if got := MessageFor(note, false, true); got != note {
+	if got := MessageFor(ignored, false, true); got != ignored {
 		t.Errorf("with the files permission: %q", got)
 	}
 	for _, whole := range []string{"", OtherTargetMessage, "database s1_a was not restored: the server no longer has it", "the backup holds no dump of database s1_a"} {
@@ -104,7 +105,7 @@ func TestAFailuresEventIsPublic(t *testing.T) {
 		if err := st.CreateBackup(b); err != nil {
 			t.Fatal(err)
 		}
-		if err := m.finish(b, models.BackupFailed, 0, "database s1_a could not be loaded, and: near 'secret-word'"); err != nil {
+		if err := m.finish(b, models.BackupFailed, 0, note.Text("database s1_a could not be loaded, and: near 'secret-word'")); err != nil {
 			t.Fatal(err)
 		}
 		es, err := st.ListEventsForServer(srv.ID, 0, 1)

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/lolozini/quetzal/internal/note"
 )
 
 // DesiredState is the power state requested by the user.
@@ -192,8 +194,11 @@ type Status struct {
 	// with nothing to tell the voice port from the file transfer one.
 	PortEndpoints []PortEndpoint `json:"portEndpoints,omitempty"`
 	Message       string         `json:"message,omitempty"`
-	CrashCount    int            `json:"crashCount,omitempty"`
-	DiskUsed      int64          `json:"diskUsed,omitempty"` // bytes
+	// Notes is the message as codes (note.Note), none when it has a part
+	// without one.
+	Notes      note.List `json:"notes,omitempty"`
+	CrashCount int       `json:"crashCount,omitempty"`
+	DiskUsed   int64     `json:"diskUsed,omitempty"` // bytes
 	// InstalledGeneration is the install generation last seen come up: a pod of
 	// the current Deployment revision reached Ready, so its install step either
 	// ran for that generation or found it already done. The controller uses it

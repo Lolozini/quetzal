@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/lolozini/quetzal/internal/note"
 )
 
 // ChannelType identifies a notification sink implementation.
@@ -345,6 +347,8 @@ type Event struct {
 	// event against, even once the server is gone.
 	OwnerID uint   `json:"-"`
 	Message string `json:"message"`
+	// Notes is the message as codes, without the server's slug.
+	Notes note.List `gorm:"type:text" json:"notes,omitempty"`
 
 	Data map[string]string `gorm:"serializer:json" json:"data,omitempty"`
 }

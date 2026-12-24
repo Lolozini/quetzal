@@ -1,4 +1,4 @@
-schema 1
+schema 2
 admin_roles.created_at datetime
 admin_roles.description text
 admin_roles.id integer
@@ -16,6 +16,7 @@ audit_entries.action text
 audit_entries.created_at datetime
 audit_entries.detail text
 audit_entries.id integer
+audit_entries.notes text
 audit_entries.server_id integer
 audit_entries.user_id integer
 audit_entries.username text
@@ -46,6 +47,7 @@ backups.job_spec text
 backups.job_uid text
 backups.keep_last integer
 backups.message text
+backups.notes text
 backups.path text
 backups.phase text
 backups.retention_schedule_id integer
@@ -111,6 +113,7 @@ events.created_at datetime
 events.data text
 events.id integer
 events.message text
+events.notes text
 events.owner_id integer
 events.server_id integer
 events.type text
@@ -208,6 +211,7 @@ schedules.enabled numeric
 schedules.generation integer
 schedules.id integer
 schedules.keep_last integer
+schedules.last_notes text
 schedules.last_run datetime
 schedules.last_status text
 schedules.name text

@@ -53,7 +53,7 @@ func TestStatusSaysWhatHoldsTheServerBack(t *testing.T) {
 	for _, c := range cases {
 		r := &Reconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(c.objs...).Build()}
 		h := r.inspectPods(context.Background(), s.Namespace, s.Slug)
-		got := r.placementProblem(context.Background(), s, h.unscheduled)
+		got := r.placementProblem(context.Background(), s, h.unscheduled).String()
 		if c.want == "" && got != "" || c.want != "" && !strings.Contains(got, c.want) {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}

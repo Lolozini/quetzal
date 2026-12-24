@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/store"
 	"github.com/lolozini/quetzal/internal/testdb"
 )
@@ -621,6 +622,62 @@ func TestABackupStepFailsWithItsBackup(t *testing.T) {
 	}
 }
 
+// A schedule's status and its line in the activity take view access alone: they
+// quoted a database client's words, which the backup itself shows only with the
+// databases permission.
+func TestABackupStepsFailureIsPublic(t *testing.T) {
+	st := testStore(t)
+	srv := &models.Server{Slug: "s", Namespace: "ns", DesiredState: models.StateRunning}
+	_ = st.CreateServer(srv)
+	past := time.Now().Add(-time.Minute)
+	sc := &models.Schedule{ServerID: srv.ID, Name: "nightly", Cron: "* * * * *", Enabled: true, NextRun: &past,
+		Tasks: []models.ScheduleTask{{Action: models.SchedBackup}}}
+	_ = st.CreateSchedule(sc)
+	m := &mockExec{st: st, pending: true}
+	s := New(st, m)
+	s.Sleep = func(context.Context, time.Duration) error {
+		b, _ := st.GetBackup(m.backups[0])
+		b.Phase, b.Message = models.BackupFailed, "database s1_a could not be dumped: near 'secret-word'"
+		b.Notes = note.Of(note.Newf("database_not_dumped", note.Params{"database": "s1_a", "detail": "near 'secret-word'"}, "%s", b.Message))
+		return st.UpdateBackup(b)
+	}
+	runTick(s, context.Background())
+
+	got, _ := st.GetSchedule(sc.ID)
+	es, _ := st.ListEventsForServer(srv.ID, 0, 1)
+	audit, _ := st.ListAuditForServer(srv.ID, 0, 1)
+	if len(es) != 1 || len(audit) != 1 {
+		t.Fatalf("%d events, %d audit entries", len(es), len(audit))
+	}
+	for where, v := range map[string]any{"schedule": got, "event": es[0], "audit": audit[0]} {
+		b, _ := json.Marshal(v)
+		if strings.Contains(string(b), "secret-word") || !strings.Contains(string(b), "database s1_a could not be dumped") {
+			t.Errorf("%s: %s", where, b)
+		}
+		if !strings.Contains(string(b), `{"code":"database_not_dumped","params":{"database":"s1_a"}}`) {
+			t.Errorf("%s has no notes for it: %s", where, b)
+		}
+	}
+}
+
+// A chain begun before the notes existed has none for its first steps: its
+// status then has none at all, rather than those of its last steps alone.
+func TestAChainBegunWithoutNotesEndsWithoutNotes(t *testing.T) {
+	run := &models.ScheduleRun{Done: []string{"#1 stop: ok"}}
+	did(run, 2, models.SchedStart, note.New("task_ok", "ok"), false)
+	if l := summary(run, note.Note{}); l.String() != "#1 stop: ok; #2 start: ok" || l.Coded() != nil {
+		t.Errorf("%q, notes %v", l, l.Coded())
+	}
+	if l := summary(run, note.New("schedule_resumed", "carried on")); l.Coded() != nil {
+		t.Errorf("notes %v, for a part of %q", l.Coded(), l)
+	}
+	run = &models.ScheduleRun{}
+	did(run, 1, models.SchedStart, note.New("task_ok", "ok"), false)
+	if l := summary(run, note.New("schedule_resumed", "carried on")); l.String() != "#1 start: ok (carried on)" || len(l.Coded()) != 2 {
+		t.Errorf("%q, notes %v", l, l.Coded())
+	}
+}
+
 // What a schedule did showed only as its last status, overwritten by the next
 // run. Each run is now in the audit log and in the server's activity.
 func TestAScheduleRunIsRecorded(t *testing.T) {
@@ -814,45 +871,11 @@ func TestAServersCommandsGoOneAtATime(t *testing.T) {
 
 // A step's error is cut in the status, which holds one for each step.
 func TestALongStepErrorIsCut(t *testing.T) {
-	ok, msg := result(errors.New(strings.Repeat("é", 10000)))
-	if n := utf8.RuneCountInString(msg); ok || n > maxStepError+20 {
+	ok, said := result(errors.New(strings.Repeat("é", 10000)))
+	if n := utf8.RuneCountInString(said.String()); ok || n > maxStepError+20 {
 		t.Errorf("ok %v, %d characters kept", ok, n)
 	}
-	if _, msg := result(errors.New("short")); msg != "error: short" {
-		t.Errorf("a short error reads %q", msg)
-	}
-}
-
-// A schedule's status and its line in the activity take view access alone: they
-// quoted a database client's words, which the backup itself shows only with the
-// databases permission.
-func TestABackupStepsFailureIsPublic(t *testing.T) {
-	st := testStore(t)
-	srv := &models.Server{Slug: "s", Namespace: "ns", DesiredState: models.StateRunning}
-	_ = st.CreateServer(srv)
-	past := time.Now().Add(-time.Minute)
-	sc := &models.Schedule{ServerID: srv.ID, Name: "nightly", Cron: "* * * * *", Enabled: true, NextRun: &past,
-		Tasks: []models.ScheduleTask{{Action: models.SchedBackup}}}
-	_ = st.CreateSchedule(sc)
-	m := &mockExec{st: st, pending: true}
-	s := New(st, m)
-	s.Sleep = func(context.Context, time.Duration) error {
-		b, _ := st.GetBackup(m.backups[0])
-		b.Phase, b.Message = models.BackupFailed, "database s1_a could not be dumped: near 'secret-word'"
-		return st.UpdateBackup(b)
-	}
-	runTick(s, context.Background())
-
-	got, _ := st.GetSchedule(sc.ID)
-	es, _ := st.ListEventsForServer(srv.ID, 0, 1)
-	audit, _ := st.ListAuditForServer(srv.ID, 0, 1)
-	if len(es) != 1 || len(audit) != 1 {
-		t.Fatalf("%d events, %d audit entries", len(es), len(audit))
-	}
-	for where, v := range map[string]any{"schedule": got, "event": es[0], "audit": audit[0]} {
-		b, _ := json.Marshal(v)
-		if strings.Contains(string(b), "secret-word") || !strings.Contains(string(b), "database s1_a could not be dumped") {
-			t.Errorf("%s: %s", where, b)
-		}
+	if _, said := result(errors.New("short")); said.String() != "error: short" {
+		t.Errorf("a short error reads %q", said)
 	}
 }

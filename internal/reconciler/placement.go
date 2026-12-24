@@ -2,12 +2,12 @@ package reconciler
 
 import (
 	"context"
-	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 )
 
 // A server is tied to a node: the data-manager holds its volume there, and the
@@ -52,14 +52,14 @@ func Unschedulable(p *corev1.Pod) string {
 // placementProblem says why a server's pods cannot run where they must, when
 // it is the cluster's doing: no node can take its game pod (unscheduled, from
 // inspectPods), the node that holds its data is not answering, or no node can
-// take the data-manager. "" when nothing of the sort is known.
-func (r *Reconciler) placementProblem(ctx context.Context, s *models.Server, unscheduled string) string {
+// take the data-manager. Nothing when nothing of the sort is known.
+func (r *Reconciler) placementProblem(ctx context.Context, s *models.Server, unscheduled string) note.Note {
 	if unscheduled != "" {
-		return "no node can run it: " + unscheduled
+		return note.Newf("no_node_for_game", note.Params{"detail": unscheduled}, "no node can run it: %s", unscheduled)
 	}
 	var pods corev1.PodList
 	if err := r.Client.List(ctx, &pods, client.InNamespace(s.Namespace), client.MatchingLabels{DataLabel: s.Slug}); err != nil {
-		return ""
+		return note.Note{}
 	}
 	for i := range pods.Items {
 		p := &pods.Items[i]
@@ -67,18 +67,18 @@ func (r *Reconciler) placementProblem(ctx context.Context, s *models.Server, uns
 			continue
 		}
 		if why := Unschedulable(p); why != "" {
-			return "no node can hold its data: " + why
+			return note.Newf("no_node_for_data", note.Params{"detail": why}, "no node can hold its data: %s", why)
 		}
 		if p.Spec.NodeName == "" {
 			continue
 		}
 		var node corev1.Node
 		if err := r.Client.Get(ctx, client.ObjectKey{Name: p.Spec.NodeName}, &node); err != nil {
-			return ""
+			return note.Note{}
 		}
 		if !NodeReady(&node) {
-			return fmt.Sprintf("the node %s, which holds its data, is not responding", node.Name)
+			return note.Newf("node_not_responding", note.Params{"node": node.Name}, "the node %s, which holds its data, is not responding", node.Name)
 		}
 	}
-	return ""
+	return note.Note{}
 }

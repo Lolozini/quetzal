@@ -7,6 +7,16 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- What a server's status, a backup, a transfer, a schedule's last run, a line of
+  the activity or of the event feed says in English now comes with stable codes
+  beside it (`notes`: a `code`, the values in `params`, and the `cause`). The
+  sentences read as before, webhooks included. The codes are listed in the
+  OpenAPI description (`NoteCode`). The panel uses them, and so shows these
+  messages in French; those recorded before the upgrade, and what another
+  program said, stay as they were written.
+
 ## [0.22.0] - 2026-12-24
 
 This release bounds what an account, a server or a request may take, and leaves to

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 )
 
 // Actions a session's changes are recorded under. The sidecar logs a setstat
@@ -241,16 +242,19 @@ type Entry struct {
 }
 
 // Detail names the paths, the first few of them when there are many.
-func (e Entry) Detail() string {
+func (e Entry) Detail() string { return e.note().String() }
+
+// note is Detail, with a code when it says more than the paths.
+func (e Entry) note() note.Note {
 	paths := make([]string, 0, shownPaths)
 	for _, p := range e.Paths[:min(len(e.Paths), shownPaths)] {
 		paths = append(paths, shownPath(e.Action, p))
 	}
 	names := strings.Join(paths, ", ")
 	if more := len(e.Paths) - len(paths); more > 0 {
-		return fmt.Sprintf("%s (+%d more)", names, more)
+		return note.Newf("files_selected", note.Params{"files": paths, "more": more}, "%s (+%d more)", names, more)
 	}
-	return names
+	return note.Text(names)
 }
 
 // Group gathers ops by person and kind, in the order each first appears.
@@ -334,9 +338,10 @@ func (c *Collector) Collect(ctx context.Context, srv *models.Server, ns string) 
 	var events []*models.Event
 	for _, e := range Group(ops) {
 		user := shown(e.User)
-		detail := e.Detail()
-		a := &models.AuditEntry{CreatedAt: e.At, ServerID: srv.ID, Action: e.Action, Detail: detail, Username: user}
-		ev := &models.Event{CreatedAt: e.At, ServerID: srv.ID, Type: e.Action, Message: srv.Slug + ": " + detail, Username: user}
+		said := e.note()
+		detail, notes := said.String(), note.Of(said).Coded()
+		a := &models.AuditEntry{CreatedAt: e.At, ServerID: srv.ID, Action: e.Action, Detail: detail, Notes: notes, Username: user}
+		ev := &models.Event{CreatedAt: e.At, ServerID: srv.ID, Type: e.Action, Message: srv.Slug + ": " + detail, Notes: notes, Username: user}
 		if u, err := c.Store.GetUserByUsername(user); err == nil {
 			a.UserID, ev.UserID = u.ID, u.ID
 			a.Username, ev.Username = u.Username, u.Username

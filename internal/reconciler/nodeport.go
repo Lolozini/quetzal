@@ -14,6 +14,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/store"
 )
 
@@ -152,7 +153,8 @@ func (r *Reconciler) moveGamePort(ctx context.Context, s *models.Server, taken i
 		}
 	}
 	log.Printf("server %s: port %d moves from node port %d to %d", s.Slug, number, taken, np)
-	r.emitEvent(s, models.EventServerPortMoved, fmt.Sprintf(
+	r.emitEvent(s, models.EventServerPortMoved, note.Newf("port_moved",
+		note.Params{"port": number, "nodePort": np, "taken": taken},
 		"port %d is published on node port %d: the cluster had already given node port %d to another Service", number, np, taken))
 	return nil
 }
@@ -165,7 +167,8 @@ func (r *Reconciler) moveSFTPPort(ctx context.Context, s *models.Server, taken i
 		return 0, err
 	}
 	log.Printf("server %s: SFTP moves from node port %d to %d", s.Slug, taken, np)
-	r.emitEvent(s, models.EventServerPortMoved, fmt.Sprintf(
+	r.emitEvent(s, models.EventServerPortMoved, note.Newf("sftp_port_moved",
+		note.Params{"nodePort": np, "taken": taken},
 		"SFTP is published on node port %d: the cluster had already given node port %d to another Service", np, taken))
 	return np, nil
 }

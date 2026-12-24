@@ -1,6 +1,7 @@
 import { useId, FormEvent, useEffect, useState } from "react";
 import { api, DatabaseImport, ServerDatabase, errorMessage } from "../api";
 import { useT, formatWhen } from "../i18n";
+import { noteText } from "../notes";
 
 // Databases lists and provisions a server's databases (a schema + scoped user on
 // a registered host). Credentials are shown on demand. canImport: the user may
@@ -178,7 +179,7 @@ function ImportStatus({ imp }: { imp: DatabaseImport }) {
       <span>
         <span className={`badge ${cls}`}>{t(imp.phase)}</span> <code>{imp.path}</code> <span className="muted">{when}</span>
         {imp.phase === "Pending" && <div className="muted" style={{ fontSize: 12 }}>{t("Waiting for the server to be stopped. It cannot be started until the import is done.")}</div>}
-        {imp.message && <div className={imp.phase === "Failed" ? "error" : "muted"} style={{ fontSize: 12 }}>{imp.message}</div>}
+        {imp.message && <div className={imp.phase === "Failed" ? "error" : "muted"} style={{ fontSize: 12 }}>{noteText(t, imp.message, imp.notes)}</div>}
       </span>
     </div>
   );

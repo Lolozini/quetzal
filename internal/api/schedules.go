@@ -11,6 +11,7 @@ import (
 
 	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/scheduler"
 	"github.com/lolozini/quetzal/internal/store"
 )
@@ -111,7 +112,7 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	s.audit(r, srv.ID, "schedule.create", sc.Name+" ("+summarizeTasks(tasks)+" @ "+sc.Cron+")")
+	s.auditNote(r, srv.ID, "schedule.create", scheduleSaved(sc, tasks))
 	writeJSON(w, http.StatusCreated, sc)
 }
 
@@ -203,11 +204,7 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	detail := sc.Name + " (" + summarizeTasks(tasks) + " @ " + sc.Cron + ")"
-	if !sc.Enabled {
-		detail += ", disabled"
-	}
-	s.audit(r, sc.ServerID, "schedule.update", detail)
+	s.auditNote(r, sc.ServerID, "schedule.update", scheduleSaved(sc, tasks))
 	writeJSON(w, http.StatusOK, sc)
 }
 
@@ -386,6 +383,15 @@ func checkScheduleTexts(name, cron string, tasks []models.ScheduleTask) error {
 // A command is shown with what it sends: a schedule edited to run "op mallory"
 // every night reads as just "command" otherwise.
 func summarizeTasks(tasks []models.ScheduleTask) string {
+	parts := taskSummaries(tasks)
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	return fmt.Sprintf("%d tasks: %s", len(tasks), strings.Join(parts, "→"))
+}
+
+// taskSummaries names each task, a command with its text.
+func taskSummaries(tasks []models.ScheduleTask) []string {
 	parts := make([]string, len(tasks))
 	for i, t := range tasks {
 		parts[i] = string(t.Action)
@@ -393,10 +399,18 @@ func summarizeTasks(tasks []models.ScheduleTask) string {
 			parts[i] += " " + strconv.Quote(clip(t.Payload, 80))
 		}
 	}
-	if len(parts) == 1 {
-		return parts[0]
+	return parts
+}
+
+// scheduleSaved is what the activity says of a schedule made or changed.
+func scheduleSaved(sc *models.Schedule, tasks []models.ScheduleTask) note.Note {
+	p := note.Params{"schedule": sc.Name, "tasks": taskSummaries(tasks), "cron": sc.Cron}
+	text := sc.Name + " (" + summarizeTasks(tasks) + " @ " + sc.Cron + ")"
+	if !sc.Enabled {
+		p["disabled"] = true
+		text += ", disabled"
 	}
-	return fmt.Sprintf("%d tasks: %s", len(tasks), strings.Join(parts, "→"))
+	return note.Newf("schedule_saved", p, "%s", text)
 }
 
 // clip shortens s to at most n runes, marking the cut.

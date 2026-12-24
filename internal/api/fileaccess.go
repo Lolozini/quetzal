@@ -17,6 +17,7 @@ import (
 	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/fileops"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/store"
 )
 
@@ -76,17 +77,27 @@ func (e nothingDone) Unwrap() error { return e.error }
 // auditFiles records an operation on a server's files that ended with err. One
 // that failed is recorded too, unless it did nothing: it handles entries one by
 // one, and those it had dealt with before the one that stopped it stay so.
-func (s *Server) auditFiles(r *http.Request, srv *models.Server, action, detail string, err error) {
+func (s *Server) auditFiles(r *http.Request, srv *models.Server, action string, what note.Note, err error) {
 	if errors.As(err, new(nothingDone)) {
 		return
 	}
 	// A file can have a name that is not text, which PostgreSQL refuses with
 	// the whole entry.
-	detail = strings.ReplaceAll(strings.ToValidUTF8(detail, "\uFFFD"), "\x00", "\uFFFD")
-	if err != nil {
-		detail += " (failed, may be partly done)"
+	clean := func(t string) string {
+		return strings.ReplaceAll(strings.ToValidUTF8(t, "\uFFFD"), "\x00", "\uFFFD")
 	}
-	s.audit(r, srv.ID, action, detail)
+	detail := clean(what.String())
+	said := note.Newf(what.Code, note.Of(what).Map(clean)[0].Params, "%s", detail)
+	if err != nil {
+		failed := note.Newf("file_operation_failed", nil, "%s (failed, may be partly done)", detail)
+		if said.Code != "" {
+			failed.Cause = note.Of(said)
+		} else {
+			failed.Params = note.Params{"detail": detail}
+		}
+		said = failed
+	}
+	s.auditNote(r, srv.ID, action, said)
 }
 
 // checkFileAccess asks, before a command runs, whether r may still touch srv's

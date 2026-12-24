@@ -596,7 +596,7 @@ func (s *Server) handleServerEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i := range es {
-		es[i].Message = maskInvited(es[i].Type, es[i].Message)
+		es[i].Message, es[i].Notes = maskInvited(es[i].Type, es[i].Message), maskInvitedNotes(es[i].Type, es[i].Notes)
 	}
 	writeJSON(w, http.StatusOK, es)
 }

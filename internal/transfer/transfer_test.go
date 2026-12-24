@@ -15,6 +15,7 @@ import (
 
 	"github.com/lolozini/quetzal/internal/cluster"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/reconciler"
 	"github.com/lolozini/quetzal/internal/store"
 	"github.com/lolozini/quetzal/internal/testdb"
@@ -293,7 +294,7 @@ func TestCancelBeforeTheFlipJustDropsTheTransfer(t *testing.T) {
 	h.startTransfer(t, models.StateRunning)
 
 	srv := h.reload(t)
-	if _, err := h.st.CancelServerTransfer(srv.ID, "cancelled"); err != nil {
+	if _, err := h.st.CancelServerTransfer(srv.ID, note.Of(note.Text("cancelled"))); err != nil {
 		t.Fatal(err)
 	}
 	h.process()
@@ -331,7 +332,7 @@ func TestCancelAfterTheFlipRollsBack(t *testing.T) {
 		t.Fatalf("precondition: the flip did not happen")
 	}
 
-	if _, err := h.st.CancelServerTransfer(srv.ID, "cancelled"); err != nil {
+	if _, err := h.st.CancelServerTransfer(srv.ID, note.Of(note.Text("cancelled"))); err != nil {
 		t.Fatal(err)
 	}
 	h.process()
@@ -363,7 +364,7 @@ func TestATransferHoldsBothClustersAndReadsTheServerAgain(t *testing.T) {
 	h.m.Lock = func(ids ...uint) func() {
 		locked, held = ids, true
 		// Cancelled, and over, while it waited.
-		if _, err := h.st.CancelServerTransfer(h.srv.ID, "changed my mind"); err != nil {
+		if _, err := h.st.CancelServerTransfer(h.srv.ID, note.Of(note.Text("changed my mind"))); err != nil {
 			t.Fatal(err)
 		}
 		if err := h.st.FinishServerTransfer(h.srv.ID, true); err != nil {

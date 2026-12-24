@@ -294,11 +294,11 @@ func TestNoPolicyNoWorkload(t *testing.T) {
 // cluster's address is not.
 func TestFailureNoticeKeepsTheClusterAddressOut(t *testing.T) {
 	transport := failed("Service", errors.New(`Patch "https://10.43.0.1:443/api/v1/namespaces/quetzal-srv-x/services/server": dial tcp 10.43.0.1:443: connect: connection refused`))
-	if n := failureNotice(transport); strings.Contains(n, "10.43.0.1") {
+	if n := failureNotice(transport).String(); strings.Contains(n, "10.43.0.1") {
 		t.Errorf("notice gives the cluster's address: %q", n)
 	}
 	refused := failed("Service", apierrors.NewForbidden(schema.GroupResource{Resource: "services"}, "server", errors.New("nope")))
-	if n := failureNotice(refused); !strings.Contains(n, "nope") || !strings.Contains(n, "Service") {
+	if n := failureNotice(refused).String(); !strings.Contains(n, "nope") || !strings.Contains(n, "Service") {
 		t.Errorf("notice %q leaves out what Kubernetes answered", n)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 )
 
 var ErrTransferActive = errors.New("a cluster transfer is in progress")
@@ -136,7 +137,7 @@ func (s *Store) AdvanceServerTransfer(id uint) error {
 // CancelServerTransfer blocks claims and terminates Pending linked operations
 // under the same server lock as ClaimBackup. Running jobs remain active until
 // the controller has observed their pods gone.
-func (s *Store) CancelServerTransfer(id uint, message string) (*models.Server, error) {
+func (s *Store) CancelServerTransfer(id uint, why note.List) (*models.Server, error) {
 	var srv *models.Server
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var err error
@@ -148,10 +149,10 @@ func (s *Store) CancelServerTransfer(id uint, message string) (*models.Server, e
 		if t == nil || t.Phase == models.TransferCommitting {
 			return ErrTransferChanged
 		}
-		t.Cancelled, t.Message = true, message
+		t.Cancelled, t.Message, t.Notes = true, why.String(), why.Coded()
 		if err := tx.Model(&models.Backup{}).
 			Where("server_id = ? AND id IN ? AND phase = ?", id, []uint{t.BackupID, t.RestoreID}, models.BackupPending).
-			Updates(map[string]any{"phase": models.BackupFailed, "message": message, "completed_at": time.Now()}).Error; err != nil {
+			Updates(map[string]any{"phase": models.BackupFailed, "message": t.Message, "notes": t.Notes, "completed_at": time.Now()}).Error; err != nil {
 			return err
 		}
 		return tx.Model(&models.Server{}).Where("id = ?", id).Select("transfer").
@@ -173,7 +174,7 @@ func (s *Store) FinishCancelledTransferOperation(serverID, operationID uint) err
 			return ErrTransferChanged
 		}
 		return tx.Model(&models.Backup{}).Where("id = ? AND server_id = ? AND phase = ?", operationID, serverID, models.BackupRunning).
-			Updates(map[string]any{"phase": models.BackupFailed, "message": t.Message, "completed_at": time.Now()}).Error
+			Updates(map[string]any{"phase": models.BackupFailed, "message": t.Message, "notes": t.Notes, "completed_at": time.Now()}).Error
 	})
 }
 

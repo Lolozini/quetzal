@@ -8,6 +8,7 @@ import (
 
 	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/store"
 )
 
@@ -105,7 +106,7 @@ func (s *Server) handleCancelTransfer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, srv.Transfer) // already asked; not an error
 		return
 	}
-	current, err := s.Store.CancelServerTransfer(srv.ID, "cancelling")
+	current, err := s.Store.CancelServerTransfer(srv.ID, note.Of(note.New("transfer_cancelling", "cancelling")))
 	if err != nil {
 		code := http.StatusInternalServerError
 		if errors.Is(err, store.ErrTransferChanged) {
@@ -114,7 +115,7 @@ func (s *Server) handleCancelTransfer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, err)
 		return
 	}
-	s.audit(r, srv.ID, "server.transfer", "cancel requested")
+	s.auditNote(r, srv.ID, "server.transfer", note.New("transfer_cancel_requested", "cancel requested"))
 	writeJSON(w, http.StatusAccepted, current.Transfer)
 }
 
@@ -166,6 +167,6 @@ func (s *Server) handleTransferServer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, err)
 		return
 	}
-	s.audit(r, srv.ID, "server.transfer", "to cluster "+target.Slug)
+	s.auditNote(r, srv.ID, "server.transfer", note.Newf("transfer_requested", note.Params{"cluster": target.Slug}, "to cluster %s", target.Slug))
 	writeJSON(w, http.StatusAccepted, map[string]any{"result": "transfer started", "transfer": t})
 }

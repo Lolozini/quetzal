@@ -1,6 +1,10 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"github.com/lolozini/quetzal/internal/note"
+)
 
 // AuditEntry records a mutating action for accountability. It is append-only.
 type AuditEntry struct {
@@ -13,6 +17,8 @@ type AuditEntry struct {
 	ServerID uint   `gorm:"index" json:"serverId,omitempty"`
 	Action   string `json:"action"`
 	Detail   string `json:"detail,omitempty"`
+	// Notes is the detail as codes, when it says more than names.
+	Notes note.List `gorm:"type:text" json:"notes,omitempty"`
 
 	// ServerName is the slug of the server this entry concerns, filled in at read
 	// time for the global log so an admin can tell which server an action hit.

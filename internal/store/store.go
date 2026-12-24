@@ -23,6 +23,7 @@ import (
 
 	"github.com/lolozini/quetzal/internal/crypto"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 )
 
 // ErrNotFound is returned when a record does not exist.
@@ -1527,7 +1528,7 @@ func (s *Store) CancelPendingBackup(id uint) (bool, error) {
 }
 
 // SuspendedMessage is what an operation a suspension called off says.
-const SuspendedMessage = "it never started: the server was suspended first"
+var SuspendedMessage = note.New("operation_server_suspended", "it never started: the server was suspended first")
 
 // CallOffPendingOperations ends the backups, restores and imports of a server
 // that nothing has started, for its suspension: one that ran would change the
@@ -1535,7 +1536,7 @@ const SuspendedMessage = "it never started: the server was suspended first"
 // afterwards runs.
 func (s *Store) CallOffPendingOperations(serverID uint) error {
 	return s.db.Model(&models.Backup{}).Where("server_id = ? AND phase = ?", serverID, models.BackupPending).
-		Updates(map[string]any{"phase": models.BackupFailed, "message": SuspendedMessage, "completed_at": time.Now()}).Error
+		Updates(map[string]any{"phase": models.BackupFailed, "message": SuspendedMessage.String(), "notes": note.Of(SuspendedMessage), "completed_at": time.Now()}).Error
 }
 
 // ClaimBackup moves a pending operation to Running under jobName -- and, for a
@@ -1546,9 +1547,9 @@ func (s *Store) CallOffPendingOperations(serverID uint) error {
 //
 // databases records, for a backup, the databases its Job dumps and, for a
 // restore, those it loads back; nil leaves the column alone. ignored records
-// the paths a backup leaves out, note why it leaves out none; "" leaves each
+// the paths a backup leaves out, notes why it leaves out none; none leaves each
 // alone.
-func (s *Store) ClaimBackup(id uint, jobName, target string, databases []string, ignored, note, jobSpec string, clusterID uint) (bool, error) {
+func (s *Store) ClaimBackup(id uint, jobName, target string, databases []string, ignored string, notes note.List, jobSpec string, clusterID uint) (bool, error) {
 	// Struct-shaped, with the columns named, so Databases goes through its
 	// JSON serializer.
 	cols := []string{"phase", "job_name", "job_spec", "cluster_id"}
@@ -1567,9 +1568,9 @@ func (s *Store) ClaimBackup(id uint, jobName, target string, databases []string,
 		cols = append(cols, "ignored")
 		upd.Ignored = ignored
 	}
-	if note != "" {
-		cols = append(cols, "message")
-		upd.Message = note
+	if len(notes) > 0 {
+		cols = append(cols, "message", "notes")
+		upd.Message, upd.Notes = notes.String(), notes.Coded()
 	}
 	claimed := false
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -1743,7 +1744,7 @@ func offlineOperationActive(tx *gorm.DB, serverID uint) error {
 func (s *Store) UpdateBackup(b *models.Backup) error {
 	return s.db.Model(&models.Backup{}).Where("id = ?", b.ID).
 		Updates(map[string]any{
-			"phase": b.Phase, "size_bytes": b.SizeBytes, "message": b.Message,
+			"phase": b.Phase, "size_bytes": b.SizeBytes, "message": b.Message, "notes": b.Notes,
 			"job_name": b.JobName, "completed_at": b.CompletedAt, "target": b.Target,
 		}).Error
 }
@@ -1769,7 +1770,7 @@ func (s *Store) CompleteBackup(b *models.Backup, from models.BackupPhase, keepLa
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		res := tx.Model(&models.Backup{}).Where("id = ? AND phase = ?", b.ID, from).
 			Updates(map[string]any{"phase": b.Phase, "size_bytes": b.SizeBytes,
-				"message": b.Message, "completed_at": b.CompletedAt})
+				"message": b.Message, "notes": b.Notes, "completed_at": b.CompletedAt})
 		if res.Error != nil {
 			return res.Error
 		}
@@ -1832,7 +1833,7 @@ func (s *Store) DeleteBackup(id uint) error {
 // job name is cleared so the delete gets a fresh Job of its own.
 func (s *Store) MarkBackupDeleting(id uint) error {
 	return s.db.Model(&models.Backup{}).Where("id = ?", id).
-		Updates(map[string]any{"phase": string(models.BackupDeleting), "job_name": "", "message": "", "job_spec": "", "job_uid": "", "cluster_id": nil}).Error
+		Updates(map[string]any{"phase": string(models.BackupDeleting), "job_name": "", "message": "", "notes": note.List(nil), "job_spec": "", "job_uid": "", "cluster_id": nil}).Error
 }
 
 // ClaimBackupDeletion records where its new forget Job will execute before
@@ -1878,7 +1879,7 @@ func pruneBackups(tx *gorm.DB, serverID, scheduleID uint, target string, keepLas
 		return nil
 	}
 	return tx.Model(&models.Backup{}).Where("id IN ? AND phase = ?", old, models.BackupSucceeded).
-		Updates(map[string]any{"phase": models.BackupDeleting, "job_name": "", "message": "", "job_spec": "", "job_uid": "", "cluster_id": nil}).Error
+		Updates(map[string]any{"phase": models.BackupDeleting, "job_name": "", "message": "", "notes": note.List(nil), "job_spec": "", "job_uid": "", "cluster_id": nil}).Error
 }
 
 // ---- Schedules ----
@@ -2002,11 +2003,11 @@ func (s *Store) SaveScheduleRun(id uint, run *models.ScheduleRun) (bool, error) 
 
 // FinishScheduleRun closes a generation and records its result in one write.
 // A cancelled writer cannot clear a replacement run or overwrite its outcome.
-func (s *Store) FinishScheduleRun(id uint, run *models.ScheduleRun, status string) (bool, error) {
+func (s *Store) FinishScheduleRun(id uint, run *models.ScheduleRun, status string, notes note.List) (bool, error) {
 	res := s.db.Model(&models.Schedule{}).
 		Where("id = ? AND enabled = ? AND generation = ? AND run IS NOT NULL", id, true, run.Generation).
-		Select("run", "last_run", "last_status").
-		Updates(models.Schedule{LastRun: &run.Fired, LastStatus: status})
+		Select("run", "last_run", "last_status", "last_notes").
+		Updates(models.Schedule{LastRun: &run.Fired, LastStatus: status, LastNotes: notes})
 	return res.RowsAffected == 1, res.Error
 }
 
@@ -2362,9 +2363,22 @@ func logText(s string) string {
 	return string(c[:maxLogText/2]) + "…" + string(c[len(c)-maxLogText/2:])
 }
 
+// logNotes is logText for notes. They are dropped rather than cut: the text
+// beside them says as much, cut where it must be.
+func logNotes(l note.List) note.List {
+	l = l.Map(logText).Coded()
+	if v, err := l.Value(); err != nil || len(v.(string)) > maxLogNotes {
+		return nil
+	}
+	return l
+}
+
+// maxLogNotes bounds the notes of an activity entry, in bytes.
+const maxLogNotes = 16 << 10
+
 // AddAudit appends an audit entry (best-effort; never blocks the action).
 func (s *Store) AddAudit(e *models.AuditEntry) error {
-	e.Detail = logText(e.Detail)
+	e.Detail, e.Notes = logText(e.Detail), logNotes(e.Notes)
 	return s.db.Create(e).Error
 }
 

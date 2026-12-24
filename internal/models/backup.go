@@ -1,6 +1,10 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"github.com/lolozini/quetzal/internal/note"
+)
 
 // BackupConfig is the single-row, panel-wide backup target. It is provider
 // neutral: any S3-compatible endpoint works (MinIO, OVH, AWS, Backblaze…),
@@ -80,10 +84,11 @@ type Backup struct {
 	Direction BackupDirection `json:"direction"`
 	Phase     BackupPhase     `json:"phase"`
 	// SourceID, for a restore, is the backup being restored from.
-	SourceID  uint   `json:"sourceId,omitempty"`
-	SizeBytes int64  `json:"sizeBytes,omitempty"`
-	Message   string `json:"message,omitempty"`
-	JobName   string `json:"jobName,omitempty"`
+	SourceID  uint      `json:"sourceId,omitempty"`
+	SizeBytes int64     `json:"sizeBytes,omitempty"`
+	Message   string    `json:"message,omitempty"`
+	Notes     note.List `gorm:"type:text" json:"notes,omitempty"`
+	JobName   string    `json:"jobName,omitempty"`
 	// JobSpec is the immutable submission intent. A lost Create response can
 	// be retried under the same name until JobUID records an observed Job.
 	JobSpec string `gorm:"type:text" json:"-"`

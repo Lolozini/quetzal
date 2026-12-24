@@ -40,7 +40,7 @@ func TestStartupPhaseWaitsForTheDoneLine(t *testing.T) {
 	if phase != models.PhaseStarting || id != "" {
 		t.Errorf("before the done line: %s %q, want Starting and no container", phase, id)
 	}
-	if !strings.Contains(msg, `"Done ("`) {
+	if !strings.Contains(msg.String(), `"Done ("`) {
 		t.Errorf("the message should say what is awaited, got %q", msg)
 	}
 	if len(calls) != 1 || calls[0] != (call{"p", "containerd://b"}) {
@@ -49,7 +49,7 @@ func TestStartupPhaseWaitsForTheDoneLine(t *testing.T) {
 
 	seen = true
 	phase, id, msg, _ = r.startupPhase(starting, withDone, up, time.Now())
-	if phase != models.PhaseRunning || id != "containerd://b" || msg != "" {
+	if phase != models.PhaseRunning || id != "containerd://b" || msg.String() != "" {
 		t.Errorf("after the done line: %s %q %q, want Running on containerd://b", phase, id, msg)
 	}
 
@@ -91,7 +91,7 @@ func TestStartupPhaseFallbacks(t *testing.T) {
 
 	t.Run("an invalid expression alone", func(t *testing.T) {
 		phase, _, msg, _ := r.startupPhase(starting, &models.Template{Done: []string{"regex:(["}}, up, time.Now())
-		if phase != models.PhaseRunning || !strings.Contains(msg, "invalid") {
+		if phase != models.PhaseRunning || !strings.Contains(msg.String(), "invalid") {
 			t.Errorf("%s %q, want Running with the reason", phase, msg)
 		}
 	})
@@ -108,7 +108,7 @@ func TestStartupPhaseFallbacks(t *testing.T) {
 		late := up
 		late.gameStarted = time.Now().Add(-startupLimit - time.Minute)
 		phase, _, msg, missed := r.startupPhase(starting, &models.Template{Done: []string{"Done ("}}, late, time.Now())
-		if phase != models.PhaseRunning || !strings.Contains(msg, "out of date") || !missed {
+		if phase != models.PhaseRunning || !strings.Contains(msg.String(), "out of date") || !missed {
 			t.Errorf("%s %q missed=%v, want Running with a warning past the limit, and the miss kept", phase, msg, missed)
 		}
 	})
@@ -145,14 +145,14 @@ func TestStartupPhaseRemembersAMissedDoneLine(t *testing.T) {
 	first := podHealth{gamePod: "p", gameContainer: "containerd://a", gameStarted: time.Now().Add(-startupLimit - time.Minute)}
 	srv := &models.Server{Status: models.Status{Phase: models.PhaseStarting}}
 	phase, id, msg, missed := r.startupPhase(srv, tpl, first, time.Now())
-	if phase != models.PhaseRunning || !missed || !strings.Contains(msg, "never showed") {
+	if phase != models.PhaseRunning || !missed || !strings.Contains(msg.String(), "never showed") {
 		t.Fatalf("past the limit: %s %q missed=%v, want Running and the miss recorded", phase, msg, missed)
 	}
 
 	// The explanation stays while that container runs: it used to be gone at
 	// the next reconcile, a few seconds after it appeared.
-	srv.Status = models.Status{Phase: phase, StartedContainer: id, Message: msg, StartupMissed: missed}
-	if phase, _, msg, missed := r.startupPhase(srv, tpl, first, time.Now()); phase != models.PhaseRunning || !missed || !strings.Contains(msg, "never showed") {
+	srv.Status = models.Status{Phase: phase, StartedContainer: id, Message: msg.String(), Notes: msg, StartupMissed: missed}
+	if phase, _, msg, missed := r.startupPhase(srv, tpl, first, time.Now()); phase != models.PhaseRunning || !missed || !strings.Contains(msg.String(), "never showed") {
 		t.Errorf("the next reconcile: %s %q missed=%v, want the message kept", phase, msg, missed)
 	}
 
@@ -160,21 +160,21 @@ func TestStartupPhaseRemembersAMissedDoneLine(t *testing.T) {
 	srv.Status = models.Status{Phase: models.PhaseStopped, StartupMissed: true}
 	next := podHealth{gamePod: "p2", gameContainer: "containerd://b", gameStarted: time.Now().Add(-10 * time.Second)}
 	phase, id, msg, missed = r.startupPhase(srv, tpl, next, time.Now())
-	if phase != models.PhaseRunning || id != "containerd://b" || !missed || !strings.Contains(msg, "last started") {
+	if phase != models.PhaseRunning || id != "containerd://b" || !missed || !strings.Contains(msg.String(), "last started") {
 		t.Fatalf("the next start: %s %q %q missed=%v, want Running at once, saying why", phase, id, msg, missed)
 	}
 
 	// The line is still looked for, and once it shows the usual wait is back.
-	srv.Status = models.Status{Phase: phase, StartedContainer: id, Message: msg, StartupMissed: missed}
+	srv.Status = models.Status{Phase: phase, StartedContainer: id, Message: msg.String(), Notes: msg, StartupMissed: missed}
 	asked, seen = 0, true
 	phase, _, msg, missed = r.startupPhase(srv, tpl, next, time.Now())
-	if asked == 0 || phase != models.PhaseRunning || msg != "" || missed {
+	if asked == 0 || phase != models.PhaseRunning || msg.String() != "" || missed {
 		t.Errorf("the line shows: asked %d times, %s %q missed=%v, want Running, no message, nothing missed", asked, phase, msg, missed)
 	}
 	srv.Status = models.Status{Phase: models.PhaseStopped}
 	seen = false
 	third := podHealth{gamePod: "p3", gameContainer: "containerd://c", gameStarted: time.Now()}
-	if phase, _, msg, _ := r.startupPhase(srv, tpl, third, time.Now()); phase != models.PhaseStarting || !strings.Contains(msg, "waiting for") {
+	if phase, _, msg, _ := r.startupPhase(srv, tpl, third, time.Now()); phase != models.PhaseStarting || !strings.Contains(msg.String(), "waiting for") {
 		t.Errorf("a start after the line came back: %s %q, want Starting until it shows", phase, msg)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/store"
 )
 
@@ -114,22 +115,19 @@ func (s *Server) handleSetSecuritySettings(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	if req.InviteSignup != nil {
-		v := "on"
-		if !*req.InviteSignup {
-			v = "off"
-		}
-		if err := s.Store.SetSetting(store.SettingInviteSignup, v); err != nil {
+		v := onOff(*req.InviteSignup, "on", "off")
+		if err := s.Store.SetSetting(store.SettingInviteSignup, v.String()); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		s.audit(r, 0, "settings.invite-signup", v)
+		s.auditNote(r, 0, "settings.invite-signup", v)
 	}
 	if policy != "" {
 		if err := s.Store.SetSetting(store.SettingRequire2FA, policy); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		s.audit(r, 0, "settings.require-2fa", policy)
+		s.auditNote(r, 0, "settings.require-2fa", note.Newf("two_factor_policy", note.Params{"policy": policy}, "%s", policy))
 	}
 	current, err := s.Store.Require2FAPolicy()
 	if err != nil {

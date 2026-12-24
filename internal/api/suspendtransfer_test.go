@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 )
 
 // A transfer sets a server's power state aside, not its suspension: what the
@@ -39,7 +40,7 @@ func TestASuspendedServerStaysFrozenDuringItsTransfer(t *testing.T) {
 	}
 
 	// Undone, it is suspended as before.
-	if _, err := st.CancelServerTransfer(srv.ID, "x"); err != nil {
+	if _, err := st.CancelServerTransfer(srv.ID, note.Of(note.Text("x"))); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.FinishServerTransfer(srv.ID, true); err != nil {

@@ -58,7 +58,7 @@ func TestStuckMessageSaysWhyAContainerCannotStart(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := stuckMessage(tc.cs)
+			got := stuckMessage(tc.cs).String()
 			for _, w := range tc.want {
 				if !strings.Contains(got, w) {
 					t.Errorf("message %q does not contain %q", got, w)
@@ -75,7 +75,7 @@ func TestStuckMessageSaysWhyAContainerCannotStart(t *testing.T) {
 		"running":      {Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
 		"finished":     {Name: "install", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{}}},
 	} {
-		if got := stuckMessage(cs); got != "" {
+		if got := stuckMessage(cs).String(); got != "" {
 			t.Errorf("%s: a container that is not stuck got %q", name, got)
 		}
 	}

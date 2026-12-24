@@ -13,6 +13,7 @@ import (
 	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/egg"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/store"
 )
 
@@ -101,7 +102,7 @@ func (s *Server) saveImport(w http.ResponseWriter, r *http.Request, t *models.Te
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	detail := t.Slug
+	detail := note.Text(t.Slug)
 	existing, err := s.Store.GetTemplateBySlug(t.Slug)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -109,13 +110,13 @@ func (s *Server) saveImport(w http.ResponseWriter, r *http.Request, t *models.Te
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	case ifExists == "replace":
-		detail += fmt.Sprintf(" (replaced version %d)", existing.Version)
+		detail = note.Newf("template_replaced", note.Params{"template": t.Slug, "version": existing.Version}, "%s (replaced version %d)", t.Slug, existing.Version)
 	case ifExists == "copy":
 		if !s.copySlug(t) {
 			writeErr(w, http.StatusConflict, apierr.Newf("template_copy_no_slug", apierr.Params{"slug": t.Slug}, "no free slug for a copy of %s", t.Slug))
 			return
 		}
-		detail = t.Slug + " (copy of " + existing.Slug + ")"
+		detail = note.Newf("template_copied", note.Params{"template": t.Slug, "source": existing.Slug}, "%s (copy of %s)", t.Slug, existing.Slug)
 	default:
 		n, _ := s.Store.CountServersByTemplate(existing.ID)
 		writeErrWith(w, http.StatusConflict, apierr.Newf("template_exists",
@@ -131,7 +132,7 @@ func (s *Server) saveImport(w http.ResponseWriter, r *http.Request, t *models.Te
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.audit(r, 0, action, detail)
+	s.auditNote(r, 0, action, detail)
 	writeJSON(w, http.StatusCreated, saved)
 }
 

@@ -148,8 +148,8 @@ func TestInspectPodsSeesACrashBetweenRestarts(t *testing.T) {
 	for _, c := range cases {
 		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(c.pod).Build()
 		h := (&Reconciler{Client: cl}).inspectPods(context.Background(), "ns", "srv")
-		if h.crashloop != c.crashed || h.msg != c.msg {
-			t.Errorf("%s: crashed=%v msg=%q, want %v %q", c.name, h.crashloop, h.msg, c.crashed, c.msg)
+		if h.crashloop != c.crashed || h.msg.String() != c.msg {
+			t.Errorf("%s: crashed=%v msg=%q, want %v %q", c.name, h.crashloop, h.msg.String(), c.crashed, c.msg)
 		}
 	}
 }
@@ -171,11 +171,11 @@ func TestAServerThatStopsSaysSo(t *testing.T) {
 		}
 		return out
 	}
-	r.emitTransition(s, "", models.Status{Phase: models.PhaseStopped})
+	r.emitTransition(s, "", models.Status{Phase: models.PhaseStopped}, nil)
 	if got := events(); len(got) != 0 {
 		t.Errorf("a new server that was never started: %v, want nothing", got)
 	}
-	r.emitTransition(s, models.PhaseStopping, models.Status{Phase: models.PhaseStopped})
+	r.emitTransition(s, models.PhaseStopping, models.Status{Phase: models.PhaseStopped}, nil)
 	if got := events(); len(got) != 1 || got[0] != models.EventServerStopped {
 		t.Errorf("a server that went down: %v, want %s", got, models.EventServerStopped)
 	}

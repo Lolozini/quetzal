@@ -44,11 +44,11 @@ func TestACrashSaysWhatItsLogEndsWith(t *testing.T) {
 		},
 	}
 	h := r.inspectPods(context.Background(), "ns", "mc")
-	if !h.crashloop || !strings.Contains(h.msg, "out of memory") || !strings.Contains(h.msg, "more memory") {
-		t.Errorf("message %q, want it out of memory and what to do", h.msg)
+	if !h.crashloop || !strings.Contains(h.msg.String(), "out of memory") || !strings.Contains(h.msg.String(), "more memory") {
+		t.Errorf("message %q, want it out of memory and what to do", h.msg.String())
 	}
-	if strings.Contains(h.msg, "java.lang.OutOfMemoryError") {
-		t.Errorf("message %q quotes the log, which is console data", h.msg)
+	if strings.Contains(h.msg.String(), "java.lang.OutOfMemoryError") {
+		t.Errorf("message %q quotes the log, which is console data", h.msg.String())
 	}
 	if !strings.Contains(h.crashLog, "java.lang.OutOfMemoryError: Java heap space") {
 		t.Errorf("log line %q, want the out-of-memory error", h.crashLog)
@@ -62,8 +62,8 @@ func TestACrashSaysWhatItsLogEndsWith(t *testing.T) {
 
 	// No log to read: the message as it was.
 	r.LogTail = nil
-	if h := r.inspectPods(context.Background(), "ns", "mc"); h.msg != "the game exited with code 0" || h.crashLog != "" {
-		t.Errorf("without a log: %q, %q", h.msg, h.crashLog)
+	if h := r.inspectPods(context.Background(), "ns", "mc"); h.msg.String() != "the game exited with code 0" || h.crashLog != "" {
+		t.Errorf("without a log: %q, %q", h.msg.String(), h.crashLog)
 	}
 }
 
