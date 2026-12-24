@@ -1204,27 +1204,49 @@ const TakenNodePort = "taken-outside"
 // A port the pool gave to another of its servers, or to another port of this
 // one, is theirs, and is left to them.
 func (s *Store) SetAsideNodePort(serverID uint, key string, taken, min, max int32) (int32, error) {
+	return s.replaceNodePort(serverID, key, taken, min, max, true)
+}
+
+// RedrawNodePort gives the server's port named key another node port than
+// taken, which the cluster refused because a Service of one of Quetzal's own
+// servers still holds it: the pool takes a port back as soon as its server no
+// longer has it, and the Service lets go of it on the controller's next pass.
+// Unlike SetAsideNodePort, taken stays in the pool.
+func (s *Store) RedrawNodePort(serverID uint, key string, taken, min, max int32) (int32, error) {
+	return s.replaceNodePort(serverID, key, taken, min, max, false)
+}
+
+func (s *Store) replaceNodePort(serverID uint, key string, taken, min, max int32, setAside bool) (int32, error) {
 	var port int32
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := lockNodePorts(tx); err != nil {
 			return err
 		}
+		// Set aside while the other is drawn, at least, so that it is not it.
 		var held models.PortAllocation
+		mine := false
 		err := tx.Where("node_port = ?", taken).First(&held).Error
 		switch {
 		case errors.Is(err, gorm.ErrRecordNotFound):
-			if err := tx.Create(&models.PortAllocation{NodePort: taken, PortName: TakenNodePort}).Error; err != nil {
+			held, mine = models.PortAllocation{NodePort: taken, PortName: TakenNodePort}, true
+			if err := tx.Create(&held).Error; err != nil {
 				return err
 			}
 		case err != nil:
 			return err
 		case held.ServerID == serverID && held.PortName == key:
+			mine = true
 			if err := tx.Model(&held).Updates(map[string]any{"server_id": 0, "port_name": TakenNodePort}).Error; err != nil {
 				return err
 			}
 		}
-		port, err = allocateNodePort(tx, serverID, key, min, max)
-		return err
+		if port, err = allocateNodePort(tx, serverID, key, min, max); err != nil {
+			return err
+		}
+		if !setAside && mine {
+			return tx.Delete(&models.PortAllocation{}, held.ID).Error
+		}
+		return nil
 	})
 	if err != nil {
 		return 0, err

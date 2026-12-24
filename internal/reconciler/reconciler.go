@@ -824,7 +824,7 @@ func (r *Reconciler) ensureSFTPService(ctx context.Context, s *models.Server) er
 	err = r.applyNodePortService(ctx,
 		func() *corev1.Service { return BuildSFTPService(s, nodePort) },
 		func(taken int32) error {
-			np, err := r.moveSFTPPort(s, taken)
+			np, err := r.moveSFTPPort(ctx, s, taken)
 			if err == nil {
 				nodePort = np
 			}
@@ -1023,7 +1023,7 @@ func (r *Reconciler) ensureDeployment(ctx context.Context, s *models.Server, t *
 func (r *Reconciler) ensureService(ctx context.Context, s *models.Server, t *models.Template, activator bool) error {
 	return r.applyNodePortService(ctx,
 		func() *corev1.Service { return BuildService(s, t, activator) },
-		func(taken int32) error { return r.moveGamePort(s, taken) })
+		func(taken int32) error { return r.moveGamePort(ctx, s, taken) })
 }
 
 // proxyActive reports whether the always-in-path proxy should front this server
