@@ -126,6 +126,9 @@ releases may include breaking changes).
     administration address and account.
   - The panel connects to an external host at a private or in-cluster address
     only once a superadmin set or approved it, as the servers do.
+  - The temporary files of a managed host go to a volume of 2 GiB at most
+    instead of the node's disk, its queries take 512 MiB of it each and 1.5 GiB
+    together, and it uses 2 CPUs at most.
 
 ## [0.21.5] - 2026-12-12
 

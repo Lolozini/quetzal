@@ -43,6 +43,18 @@ const (
 	dbDataVolume   = "data"
 	dbDataPath     = "/var/lib/mysql"
 	dbRootPassword = "MARIADB_ROOT_PASSWORD"
+	dbTmpVolume    = "tmp"
+	dbTmpPath      = "/tmp"
+
+	// Sorts and temporary tables go to a volume of their own, on the node's
+	// disk. MariaDB refuses a query past its own limits, under the size at which
+	// the node evicts the pod; those limits leave out what CREATE TEMPORARY
+	// TABLE makes, which the size of the volume alone holds.
+	dbTmpSize         = "2Gi"
+	dbTmpAllSessions  = "1536M"
+	dbTmpOneSession   = "512M"
+	dbEphemeralBudget = "3Gi" // the temporary volume, the logs and the rest
+	dbCPULimit        = "2"
 
 	// managedDBConnections is how many connections a managed host takes: room
 	// for a server that uses all it may have (models.MaxDatabasesPerServer
@@ -61,6 +73,10 @@ func managedDBArgs() []string {
 		// For the accounts made before they had a limit of their own
 		// (dbprovision.Provision). The administrator's is exempt.
 		fmt.Sprintf("--max-user-connections=%d", models.MaxDatabaseConnections),
+		"--tmpdir=" + dbTmpPath,
+		// "loose": MariaDB before 11.5 does not know them, and would not start.
+		"--loose-max-tmp-session-space-usage=" + dbTmpOneSession,
+		"--loose-max-tmp-total-space-usage=" + dbTmpAllSessions,
 	}
 }
 
@@ -277,6 +293,7 @@ func buildManagedDB(h *models.DatabaseHost, rootPassword, instanceID string) ([]
 	selector := map[string]string{dbHostLabel: strconv.FormatUint(uint64(h.ID), 10)}
 	replicas := int32(1)
 	noAutomount, noEscalation := false, false
+	tmpSize := resource.MustParse(dbTmpSize)
 
 	namespace := &corev1.Namespace{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
@@ -342,15 +359,25 @@ func buildManagedDB(h *models.DatabaseHost, rootPassword, instanceID string) ([]
 								Key:                  dbRootField,
 							}},
 						}},
-						VolumeMounts:   []corev1.VolumeMount{{Name: dbDataVolume, MountPath: dbDataPath}},
+						VolumeMounts: []corev1.VolumeMount{
+							{Name: dbDataVolume, MountPath: dbDataPath},
+							{Name: dbTmpVolume, MountPath: dbTmpPath},
+						},
 						ReadinessProbe: probe,
 						LivenessProbe:  probe,
 						Resources: corev1.ResourceRequirements{
 							Requests: corev1.ResourceList{
 								corev1.ResourceCPU:    resource.MustParse("50m"),
 								corev1.ResourceMemory: resource.MustParse("256Mi"),
+								// Left out, it would be the limit, and a node short of
+								// disk would not take the pod.
+								corev1.ResourceEphemeralStorage: resource.MustParse("64Mi"),
 							},
-							Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1Gi")},
+							Limits: corev1.ResourceList{
+								corev1.ResourceCPU:              resource.MustParse(dbCPULimit),
+								corev1.ResourceMemory:           resource.MustParse("1Gi"),
+								corev1.ResourceEphemeralStorage: resource.MustParse(dbEphemeralBudget),
+							},
 						},
 						SecurityContext: &corev1.SecurityContext{
 							AllowPrivilegeEscalation: &noEscalation,
@@ -362,6 +389,9 @@ func buildManagedDB(h *models.DatabaseHost, rootPassword, instanceID string) ([]
 						VolumeSource: corev1.VolumeSource{
 							PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: dbDataVolume},
 						},
+					}, {
+						Name:         dbTmpVolume,
+						VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &tmpSize}},
 					}},
 				},
 			},

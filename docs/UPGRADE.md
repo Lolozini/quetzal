@@ -122,6 +122,10 @@ what its holders set: the clusters (the audit log's `cluster.create` and
   given the new password before it can reach the database again. On an external
   host this takes an administrator account that sees every connection and may
   close them (`PROCESS` and `CONNECTION ADMIN`).
+- A managed host refuses a query whose temporary files pass 512 MiB, or 1.5 GiB
+  for all of them together. Neither counts the tables made with `CREATE
+  TEMPORARY TABLE`, and MariaDB before 11.5 has no such limits: past 2 GiB in
+  all, the node replaces the pod, and the database is away for a few seconds.
 
 ## Upgrade with Helm
 

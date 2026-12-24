@@ -225,3 +225,31 @@ func TestManagedDBConnectionsAreShared(t *testing.T) {
 		}
 	}
 }
+
+// Queries of one tenant sort and join on the node's disk, which every pod of
+// the node shares: a managed host has a bounded place for that, and a bounded
+// share of the processor.
+func TestManagedDBTemporaryFilesAreBounded(t *testing.T) {
+	pod := managedDBDeployment(t).Spec.Template.Spec
+	c := pod.Containers[0]
+	if c.Resources.Limits.Cpu().IsZero() {
+		t.Error("no CPU limit")
+	}
+	if c.Resources.Limits.StorageEphemeral().IsZero() {
+		t.Error("no limit on the node's disk")
+	}
+	var tmp *corev1.EmptyDirVolumeSource
+	for _, m := range c.VolumeMounts {
+		for _, v := range pod.Volumes {
+			if m.MountPath == "/tmp" && v.Name == m.Name {
+				tmp = v.EmptyDir
+			}
+		}
+	}
+	if tmp == nil || tmp.SizeLimit == nil || tmp.SizeLimit.Cmp(*c.Resources.Limits.StorageEphemeral()) >= 0 {
+		t.Fatalf("/tmp = %+v, want a volume smaller than the container's limit", tmp)
+	}
+	if !slices.Contains(c.Args, "--tmpdir=/tmp") || !slices.Contains(c.Args, "--loose-max-tmp-total-space-usage=1536M") {
+		t.Errorf("args = %q, want temporary files held under the volume's size", c.Args)
+	}
+}
