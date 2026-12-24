@@ -1468,6 +1468,8 @@ func sftpSidecar(s *models.Server, t *models.Template, dataPath string) corev1.C
 			{Name: "QUETZAL_SFTP_HOST_KEY", Value: sftpSecretDir + "/hostkey/" + SFTPHostKeyField},
 			{Name: "QUETZAL_SFTP_AUTHORIZED_KEYS", Value: sftpSecretDir + "/auth/" + SFTPAuthKeysField},
 			{Name: "HOME", Value: dataPath},
+			// Collect garbage before the limit below is reached.
+			{Name: "GOMEMLIMIT", Value: "96MiB"},
 		},
 		Ports: []corev1.ContainerPort{{Name: "sftp", ContainerPort: SFTPPort, Protocol: corev1.ProtocolTCP}},
 		VolumeMounts: []corev1.VolumeMount{
@@ -1489,7 +1491,8 @@ func sftpSidecar(s *models.Server, t *models.Template, dataPath string) corev1.C
 				corev1.ResourceCPU:    resource.MustParse("10m"),
 				corev1.ResourceMemory: resource.MustParse("16Mi"),
 			},
-			Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("64Mi")},
+			// Above what sshd's limits (internal/sshd/limits.go) add up to.
+			Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("128Mi")},
 		},
 		SecurityContext: buildContainerSecurityContext(t),
 	}

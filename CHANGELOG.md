@@ -51,6 +51,10 @@ releases may include breaking changes).
   minutes with a few servers, to the servers, schedules and backups of the
   others. In the metrics, `quetzal_controller_ticks_total` counts the passes of
   all clusters, and the durations and timestamps are the slowest cluster's.
+- SFTP: an account has at most 10 connections and 10 sessions at once on a
+  server, and a server 16 in all; a session has at most 128 files open. A client
+  that goes over is told so. The SFTP container's memory limit goes from 64 to
+  128 MiB, so the data-manager pod of the servers with SFTP on restarts once.
 
 ### Fixed
 
@@ -88,6 +92,9 @@ releases may include breaking changes).
   `file_access_changed` (409) once the access is withdrawn or the server is
   suspended, restored or moved. An archive or a file of unknown length whose
   sending breaks off is dropped; what had arrived of it was kept.
+- Connections to SFTP that never sign in no longer keep the others out: past 64,
+  a new one takes the place of an older one. A directory is read as the client
+  asks for it, so a very large one no longer takes the SFTP server's memory.
 
 ### Security
 

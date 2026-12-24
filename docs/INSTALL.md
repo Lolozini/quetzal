@@ -631,15 +631,17 @@ it as unreachable, the controller logs it once, and its servers are left as they
 is asked again after a resync, then less and less often, up to every two minutes.
 
 **SFTP drops a connection that does not authenticate**, within 15 seconds, and
-caps how many may be mid-handshake at once. The SFTP server runs beside the
-file manager in the server's data-manager pod — the one that holds its volume
-whether the game runs or not — and shares that pod's memory limit, published on
-a NodePort, so silent connections are otherwise a way to have it OOM-killed from
-the internet without any credentials. A flood can still make SFTP and the file
-manager unreachable for as long as it lasts; the game server, in a pod of its
-own, keeps running. What a session changes -- an upload, a deletion, a rename --
-is written to the sidecar's log, which the controller reads into the server's
-activity (`sftp.write`, `sftp.delete`, ...) under the account that made it.
+keeps at most 64 of them: one more takes the place of the oldest, of the address
+that has the most. Signed in, an account has at most 10 connections and 10
+sessions on a server at once, and a server 16 in all; a client that goes over is
+told so. The SFTP server runs beside the file manager in the server's
+data-manager pod — the one that holds its volume whether the game runs or not —
+published on a NodePort, and these limits keep it within its own memory limit
+(128 Mi). A flood can still slow SFTP down for as long as it lasts; the game
+server, in a pod of its own, keeps running. What a session changes -- an upload,
+a deletion, a rename -- is written to the sidecar's log, which the controller
+reads into the server's activity (`sftp.write`, `sftp.delete`, ...) under the
+account that made it.
 
 **An address an account gives itself is confirmed by a link** mailed to it,
 valid for a day, once the panel can send mail (SMTP and the public URL set).

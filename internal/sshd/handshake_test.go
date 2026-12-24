@@ -2,7 +2,6 @@ package sshd
 
 import (
 	"errors"
-	"io"
 	"net"
 	"os"
 	"testing"
@@ -74,44 +73,43 @@ func TestSilentConnectionIsDropped(t *testing.T) {
 	}
 }
 
-// Beyond the cap, a new connection is closed on accept rather than given a
-// goroutine. The slot is held only until the handshake resolves, so this bounds
-// what an unauthenticated flood can tie up.
+// Beyond the cap, a new connection takes the place of the oldest, which is
+// closed: what an unauthenticated flood can tie up stays bounded.
 func TestPendingHandshakeCap(t *testing.T) {
 	srv := startBare(t, Config{
-		HandshakeTimeout:     5 * time.Second,
+		HandshakeTimeout:     30 * time.Second,
 		MaxPendingHandshakes: 1,
 	})
-
-	// Occupy the single slot with a connection that never speaks.
+	banner := func(c net.Conn) error {
+		_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+		_, err := c.Read(make([]byte, 512))
+		return err
+	}
 	hog, err := net.Dial("tcp", srv.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer hog.Close()
-	// Wait until the server has actually accepted it and started the handshake
-	// (it writes its version banner first).
-	_ = hog.SetReadDeadline(time.Now().Add(3 * time.Second))
-	if _, err := hog.Read(make([]byte, 64)); err != nil {
+	// The server writes its version banner first.
+	if err := banner(hog); err != nil {
 		t.Fatalf("no banner from the server: %v", err)
 	}
-
 	second, err := net.Dial("tcp", srv.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer second.Close()
-	_ = second.SetReadDeadline(time.Now().Add(3 * time.Second))
-	n, err := second.Read(make([]byte, 64))
-	if err == nil {
-		t.Fatalf("second connection got %d bytes; it should have been closed unserved", n)
+	if err := banner(second); err != nil {
+		t.Fatalf("the second connection is not served: %v", err)
+	}
+	// The hog is cut. It may have been sent its key exchange before.
+	for {
+		if err = banner(hog); err != nil {
+			break
+		}
 	}
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Fatal("second connection was left hanging instead of closed")
-	}
-	if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
-		// A reset is equally acceptable; only a served or hung connection is not.
-		t.Logf("closed with %v", err)
+		t.Fatal("both connections are held: the cap is not applied")
 	}
 }
 
