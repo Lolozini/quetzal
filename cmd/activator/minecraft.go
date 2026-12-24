@@ -39,7 +39,19 @@ const (
 	// disconnect screen after joining wakes it.
 	mcAsleepMOTD   = "Asleep: join to wake it up"
 	mcWakingReason = "The server is waking up. Reconnect in a minute."
+	// And when their address has woken it as often as it may (wakesPerAddress):
+	// told that it was waking, they came back every minute to a server that
+	// stayed asleep.
+	mcLimitedReason = "The server is asleep, and your address has woken it as often as it may for now. Ask its owner to start it, or come back later."
 )
+
+// mcSleepingReason is what a player joining a sleeping server is told.
+func mcSleepingReason(w *waker, source string) string {
+	if w.refusing(source) {
+		return mcLimitedReason
+	}
+	return mcWakingReason
+}
 
 var errNotMinecraft = errors.New("not a Minecraft handshake")
 

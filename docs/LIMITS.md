@@ -146,7 +146,9 @@ talking to, never of a player it is.
 
 The limit of wakes counts the times a TCP connection from an address, or from an
 IPv6 /64, did wake the server. Past it that address wakes nothing until its hour
-is over; the others, and the panel's Start button, still do. Set it only where
+is over; the others, and the panel's Start button, still do. A Minecraft player
+of that address is told so when joining. Raise or remove the limit and the
+addresses it held back are let in within five minutes. Set it only where
 the server sees who connects (*Preserve client IP*, or a node that keeps the
 address): players behind one proxy, NAT or node share one count. It does nothing
 for a game's UDP ports: the source of a datagram can be forged, and counting it

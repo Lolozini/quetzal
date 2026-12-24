@@ -230,7 +230,7 @@ func (p *proxy) handleMinecraft(tc *tcpConn, backendAddr string) {
 	if err != nil {
 		_ = client.SetDeadline(time.Now().Add(mcTimeout))
 		if h.joining() {
-			_ = mcDisconnect(client, mcWakingReason)
+			_ = mcDisconnect(client, mcSleepingReason(p.waker, tc.ip))
 		} else {
 			_ = serveMCStatus(client, h)
 		}

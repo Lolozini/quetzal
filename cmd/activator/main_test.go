@@ -187,3 +187,34 @@ func TestPostCallbackTellsWhoIsLimited(t *testing.T) {
 		t.Errorf("limited server: %v", err)
 	}
 }
+
+// The panel's refusal holds for the rest of the address's hour, and the limit
+// may be raised or removed before: the panel is asked again after a few
+// minutes, where the players of an address stayed locked out for the hour.
+func TestARefusalIsAskedAgainBeforeLong(t *testing.T) {
+	now := time.Now()
+	limited, asked := true, 0
+	w := &waker{
+		cooldown: 15 * time.Second,
+		now:      func() time.Time { return now },
+		post: func(string) error {
+			if asked++; limited {
+				return wakeLimited{time.Hour}
+			}
+			return nil
+		},
+	}
+	if w.trigger("nat") || !w.refusing("nat") {
+		t.Fatal("the refused address is told it may wake the server")
+	}
+	now = now.Add(refusalMemory - time.Second)
+	if w.trigger("nat") || asked != 1 {
+		t.Fatalf("asked %d times within %s, want once", asked, refusalMemory)
+	}
+	// The limit is removed in the panel.
+	limited = false
+	now = now.Add(2 * time.Second)
+	if w.refusing("nat") || !w.trigger("nat") || asked != 2 {
+		t.Errorf("after %s: asked %d times, want the panel asked again and its yes passed on", refusalMemory, asked)
+	}
+}

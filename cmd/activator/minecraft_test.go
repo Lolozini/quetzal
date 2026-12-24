@@ -507,3 +507,37 @@ func TestAnsweredListsDoNotHoldPlaces(t *testing.T) {
 		}
 	}
 }
+
+// A player whose address has woken the server as often as it may is told so,
+// in both modes: "waking up, reconnect in a minute" sent them round in circles.
+func TestAPlayerOfARefusedAddressIsToldSo(t *testing.T) {
+	refused := func() *waker {
+		return &waker{cooldown: 15 * time.Second, post: func(string) error { return wakeLimited{time.Hour} }}
+	}
+	join := func(t *testing.T, addr string, w *waker) {
+		t.Helper()
+		// The first is the one the panel refuses: nothing may be known of it
+		// yet, and it reads one or the other.
+		c := dial(t, addr)
+		_ = joinAndReadReason(t, c)
+		_ = c.Close()
+		eventually(t, func() bool { return w.refusing("127.0.0.1") })
+		c = dial(t, addr)
+		if reason := joinAndReadReason(t, c); reason != mcLimitedReason {
+			t.Errorf("once it has: %q, want %q", reason, mcLimitedReason)
+		}
+		_ = c.Close()
+	}
+	t.Run("drop", func(t *testing.T) {
+		ln, port := listen(t)
+		w := refused()
+		go dropListen(ln, port, w, wakeGate{protocol: "minecraft", gamePort: port})
+		join(t, ln.Addr().String(), w)
+	})
+	t.Run("proxy", func(t *testing.T) {
+		ln, port := listen(t)
+		p := &proxy{waker: refused(), activity: &activity{}, gate: wakeGate{protocol: "minecraft", gamePort: port}}
+		go p.serveTCP(ln, closedAddr(t), port)
+		join(t, ln.Addr().String(), p.waker)
+	})
+}

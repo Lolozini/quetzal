@@ -236,7 +236,7 @@ func dropMinecraft(conn net.Conn, w *waker) {
 		return
 	}
 	name := readMCLoginName(conn)
-	_ = mcDisconnect(conn, mcWakingReason)
+	_ = mcDisconnect(conn, mcSleepingReason(w, sourceIP(conn.RemoteAddr())))
 	_ = conn.Close()
 	// The name is whatever the client sent: quoted, so it cannot break the line.
 	log.Printf("activator: %q joining from %s wakes the server", name, conn.RemoteAddr())
@@ -262,6 +262,13 @@ type waker struct {
 
 // maxSources bounds what a waker keeps of refused and missed addresses.
 const maxSources = 1024
+
+// refusalMemory is how long a waker goes by the panel's refusal of an address
+// before it asks again. The panel gives the time left of the address's hour,
+// and whoever set the limit may raise or remove it meanwhile: the players it
+// locked out, behind one address, stayed so for the rest of the hour. Asking
+// again costs the address nothing: a refusal is not counted.
+const refusalMemory = 5 * time.Minute
 
 // wakeLimited is the panel's answer that the address has woken the server as
 // often as it may for now (hibernation.wakesPerAddress).
@@ -338,7 +345,19 @@ func (w *waker) refuse(source string, now time.Time, wait time.Duration) {
 	if len(w.refused) >= maxSources {
 		return // the panel says it again next time
 	}
-	w.refused[source] = now.Add(wait)
+	w.refused[source] = now.Add(min(wait, refusalMemory))
+}
+
+// refusing reports whether the panel refused the address a moment ago, so
+// that it can be told so, not that the server is waking.
+func (w *waker) refusing(source string) bool {
+	now := time.Now
+	if w.now != nil {
+		now = w.now
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return now().Before(w.refused[source])
 }
 
 // postCallback POSTs {slug, token} to a control-plane callback URL, and for a
