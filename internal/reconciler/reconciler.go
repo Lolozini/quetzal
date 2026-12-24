@@ -773,7 +773,7 @@ func (r *Reconciler) ensureSFTP(ctx context.Context, s *models.Server) error {
 	// Each key with the account it belongs to: SFTP lets a key in under its
 	// account's name only, and its log says who did what.
 	names := map[uint]string{}
-	lines := make([]string, 0, len(keys))
+	lines := make([]accountLine, 0, len(keys))
 	for _, k := range keys {
 		name, ok := names[k.UserID]
 		if !ok {
@@ -784,10 +784,14 @@ func (r *Reconciler) ensureSFTP(ctx context.Context, s *models.Server) error {
 			name, names[k.UserID] = u.Username, u.Username
 		}
 		if line := authkeys.Line(k.PublicKey, []string{name}); line != "" {
-			lines = append(lines, line)
+			lines = append(lines, accountLine{account: k.UserID, line: line})
 		}
 	}
-	if err := r.apply(ctx, BuildSFTPAuthKeysConfigMap(s, lines)); err != nil {
+	kept, left := fitAuthorizedKeys(lines, s.OwnerID, maxAuthorizedKeysBytes)
+	if left > 0 {
+		r.warnOnce("authorized keys "+s.Slug, "server %s: %d SSH keys do not fit in what Kubernetes stores and are left out of its SFTP access", s.Slug, left)
+	}
+	if err := r.apply(ctx, BuildSFTPAuthKeysConfigMap(s, kept)); err != nil {
 		return fmt.Errorf("sftp configmap: %w", err)
 	}
 	// Draw the SFTP NodePort from the same pool as the game ports (stable per
@@ -809,6 +813,56 @@ func (r *Reconciler) ensureSFTP(ctx context.Context, s *models.Server) error {
 		return fmt.Errorf("sftp service: %w", err)
 	}
 	return nil
+}
+
+// maxAuthorizedKeysBytes bounds a server's authorized_keys: Kubernetes refuses
+// a ConfigMap over 1 MiB, its metadata included.
+const maxAuthorizedKeysBytes = 900 << 10
+
+// accountLine is a line of authorized_keys and the account it lets in.
+type accountLine struct {
+	account uint
+	line    string
+}
+
+// fitAuthorizedKeys returns the lines that fit in max bytes together, and how
+// many do not. Every account's first key goes in before any account's second,
+// the owner's before the others', so that nobody's keys crowd out another's.
+func fitAuthorizedKeys(lines []accountLine, owner uint, max int) (kept []string, left int) {
+	total := 0
+	for _, l := range lines {
+		total += len(l.line) + 1
+	}
+	if total > max {
+		rank, seen := make([]int, len(lines)), map[uint]int{}
+		order := make([]int, len(lines))
+		for i, l := range lines {
+			order[i], rank[i] = i, seen[l.account]
+			seen[l.account]++
+		}
+		sort.SliceStable(order, func(a, b int) bool {
+			i, j := order[a], order[b]
+			if rank[i] != rank[j] {
+				return rank[i] < rank[j]
+			}
+			return lines[i].account == owner && lines[j].account != owner
+		})
+		sorted := make([]accountLine, len(lines))
+		for n, i := range order {
+			sorted[n] = lines[i]
+		}
+		lines = sorted
+	}
+	size := 0
+	for _, l := range lines {
+		if size+len(l.line)+1 > max {
+			left++
+			continue
+		}
+		size += len(l.line) + 1
+		kept = append(kept, l.line)
+	}
+	return kept, left
 }
 
 // ensureSFTPHostKey creates a stable SSH host key Secret if absent.

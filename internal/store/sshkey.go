@@ -9,10 +9,31 @@ import (
 	"github.com/lolozini/quetzal/internal/models"
 )
 
+// MaxSSHKeysPerUser is how many SSH keys an account holds: far more than one
+// per machine its owner works from, while the keys of everyone with access to a
+// server's files go in one ConfigMap.
+const MaxSSHKeysPerUser = 50
+
+// ErrTooManySSHKeys is an account that holds MaxSSHKeysPerUser keys already.
+var ErrTooManySSHKeys = errors.New("too many SSH keys on this account")
+
 // AddSSHKey stores a user's SSH public key: ErrDuplicate when they already hold
-// it.
+// it, ErrTooManySSHKeys when they have no room for another. The account is
+// locked, so that keys sent together are counted one after the other.
 func (s *Store) AddSSHKey(k *models.SSHKey) error {
-	err := s.db.Create(k).Error
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if _, err := lockUser(tx, k.UserID); err != nil {
+			return err
+		}
+		var held int64
+		if err := tx.Model(&models.SSHKey{}).Where("user_id = ?", k.UserID).Count(&held).Error; err != nil {
+			return err
+		}
+		if held >= MaxSSHKeysPerUser {
+			return ErrTooManySSHKeys
+		}
+		return tx.Create(k).Error
+	})
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
 		return ErrDuplicate
 	}
@@ -126,7 +147,7 @@ func (s *Store) ListAuthorizedSSHKeys(serverID uint) ([]models.SSHKey, error) {
 		return nil, nil
 	}
 	var keys []models.SSHKey
-	if err := s.db.Where("user_id IN ?", allowed).Find(&keys).Error; err != nil {
+	if err := s.db.Where("user_id IN ?", allowed).Order("id asc").Find(&keys).Error; err != nil {
 		return nil, err
 	}
 	return keys, nil

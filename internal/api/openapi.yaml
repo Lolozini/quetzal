@@ -2988,7 +2988,9 @@ components:
         - setup_code_invalid
         - sftp_unreadable
         - ssh_key_invalid
+        - ssh_key_limit
         - ssh_key_taken
+        - ssh_key_too_large
         - startup_admin_only
         - startup_invalid
         - startup_too_long

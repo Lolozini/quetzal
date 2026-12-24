@@ -106,6 +106,10 @@ releases may include breaking changes).
   are to be shortened the next time they are edited.
 - A memory or CPU limit made of spaces is stored as no limit, and one stored so
   earlier is read as none.
+- An account holds at most 50 SSH keys (`ssh_key_limit`), each of 4 KiB at most
+  (`ssh_key_too_large`). Keys already there stay. The keys a server lets in are
+  held to what a ConfigMap takes, every account's first before any account's
+  second.
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)

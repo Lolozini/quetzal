@@ -25,6 +25,10 @@ func (s *Server) handleListSSHKeys(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, keys)
 }
 
+// maxSSHKeyBytes bounds one public key as authorized_keys has it: a 16384-bit
+// RSA key, the largest OpenSSH makes, takes 2.8 KiB.
+const maxSSHKeyBytes = 4 << 10
+
 func (s *Server) handleAddSSHKey(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r.Context())
 	var req struct {
@@ -53,6 +57,11 @@ func (s *Server) handleAddSSHKey(w http.ResponseWriter, r *http.Request) {
 		PublicKey:   strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))),
 		Fingerprint: ssh.FingerprintSHA256(pub),
 	}
+	if len(key.PublicKey) > maxSSHKeyBytes {
+		writeErr(w, http.StatusBadRequest, apierr.Newf("ssh_key_too_large", apierr.Params{"max": maxSSHKeyBytes >> 10},
+			"this SSH key is too long: at most %d KiB", maxSSHKeyBytes>>10))
+		return
+	}
 	// Once per account: with two rows for one key, deleting either left the key
 	// working through the other, so "revoke" revoked nothing.
 	if old, err := s.Store.SSHKeyByFingerprint(u.ID, key.Fingerprint); err == nil {
@@ -65,6 +74,11 @@ func (s *Server) handleAddSSHKey(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.AddSSHKey(key); err != nil {
 		if errors.Is(err, store.ErrDuplicate) {
 			writeCode(w, http.StatusConflict, "ssh_key_taken", "this key is already on your account")
+			return
+		}
+		if errors.Is(err, store.ErrTooManySSHKeys) {
+			writeErr(w, http.StatusConflict, apierr.Newf("ssh_key_limit", apierr.Params{"max": store.MaxSSHKeysPerUser},
+				"this account already has %d SSH keys, the most it can hold; delete one first", store.MaxSSHKeysPerUser))
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "could not store key")

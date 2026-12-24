@@ -1199,6 +1199,8 @@ export const fr: Record<string, string> = {
   "Variable {variable} cannot be edited.": "La variable {variable} ne peut pas être modifiée.",
   "Variable {variable} is too long: {size} KiB, at most {max}.": "La variable {variable} est trop longue : {size} Kio, au plus {max}.",
   "The server's variables are too long together: {size} KiB, at most {max}.": "Les variables du serveur sont trop longues au total : {size} Kio, au plus {max}.",
+  "This account already has {max} SSH keys, the most it can hold; delete one first.": "Ce compte a déjà {max} clés SSH, le maximum ; supprimez-en une d’abord.",
+  "This SSH key is too long: at most {max} KiB.": "Cette clé SSH est trop longue : au plus {max} Kio.",
   "Variable {variable} is required.": "La variable {variable} est obligatoire.",
   "Variable {variable}: {detail}": "Variable {variable} : {detail}",
   "Unknown variable: {variable}.": "Variable inconnue : {variable}.",
