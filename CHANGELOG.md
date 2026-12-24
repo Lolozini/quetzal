@@ -57,6 +57,9 @@ releases may include breaking changes).
   it stored it and never used it. Channels beyond the limits keep working. The
   refusals have codes: `channel_limit_reached`, `channel_setting_unknown`,
   `channel_setting_too_long`.
+- Setting up a server's channel on the panel's mail server, an account may have
+  60 addresses an hour checked against those of the server's members, its own
+  aside; past that the API answers 429.
 
 ### Fixed
 

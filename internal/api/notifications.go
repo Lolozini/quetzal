@@ -240,6 +240,34 @@ func (s *Server) checkMemberRecipients(serverID uint, to string) error {
 	return nil
 }
 
+// admitRecipients counts the addresses new to a server's channel on the panel's
+// mail server, and answers 429 past the limit. Whether one is refused says
+// whether a member of the server has it, and who may set up a channel need not
+// know the members' addresses: counted, they cannot be tried one after another.
+// The caller's own is not, nor those the channel already has, and an
+// administrator of the accounts sees them all anyway.
+func (s *Server) admitRecipients(w http.ResponseWriter, u *models.User, serverID uint, t models.ChannelType, cfg, prev map[string]string) bool {
+	if !panelRelayServerChannel(serverID, t, cfg) || u.HasAdminPerm(models.AdminPermUsers) {
+		return true
+	}
+	known := []string{strings.ToLower(u.Email)}
+	if prev != nil && panelRelayServerChannel(serverID, t, prev) {
+		known = append(known, notify.Recipients(strings.ToLower(prev["to"]))...)
+	}
+	key := strconv.FormatUint(uint64(u.ID), 10)
+	for _, addr := range notify.Recipients(strings.ToLower(cfg["to"])) {
+		if slices.Contains(known, addr) {
+			continue
+		}
+		known = append(known, addr)
+		if !s.ChannelRecipientLimiter.Allow(key) {
+			tooManyRequests(w, s.ChannelRecipientLimiter.RetryAfter(key))
+			return false
+		}
+	}
+	return true
+}
+
 // panelRelayServerChannel says whether a channel is a server's, sending
 // through the panel's SMTP server, which then ignores any "from" it holds.
 func panelRelayServerChannel(serverID uint, t models.ChannelType, cfg map[string]string) bool {
@@ -267,6 +295,9 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Config == nil {
 		req.Config = map[string]string{}
+	}
+	if !s.admitRecipients(w, userFrom(r.Context()), req.ServerID, req.Type, req.Config, nil) {
+		return
 	}
 	if bad := s.validateChannelConfig(userFrom(r.Context()), req.ServerID, req.Type, req.Config, nil); bad != nil {
 		writeErr(w, bad.code, bad.err)
@@ -437,6 +468,9 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 				}
 				break
 			}
+		}
+		if !s.admitRecipients(w, userFrom(r.Context()), c.ServerID, c.Type, merged, existing) {
+			return
 		}
 		if bad := s.validateChannelConfig(userFrom(r.Context()), c.ServerID, c.Type, merged, existing); bad != nil {
 			writeErr(w, bad.code, bad.err)
