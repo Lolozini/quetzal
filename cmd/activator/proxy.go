@@ -896,7 +896,9 @@ func (p *proxy) serveUDP(pc *net.UDPConn, backendAddr string) {
 		// a query (a client refreshing the server list before joining).
 		if !f.player && p.gate.playerPacket(kind) {
 			f.player = true
-			p.waker.trigger()
+			// Aside: the callback may take seconds to answer, and the table is
+			// locked. The waker's cooldown lets one through at a time.
+			go p.waker.trigger()
 			p.udp.queries.Remove(f.elem)
 			f.elem, f.in = p.udp.pending.PushBack(f), &p.udp.pending
 		}

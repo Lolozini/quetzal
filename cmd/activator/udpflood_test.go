@@ -491,3 +491,27 @@ func TestUnansweredFlowsGiveWayToAPlayerOfTheirOwnAddress(t *testing.T) {
 		})
 	}
 }
+
+// A wake callback that does not answer holds nothing up: the players the proxy
+// carries, and the new ones, are relayed meanwhile.
+func TestASlowWakeCallbackDoesNotStopTheTraffic(t *testing.T) {
+	be := udpBackend(t, answerAll)
+	p := floodProxy(100)
+	answer := make(chan struct{})
+	var calls atomic.Int32
+	p.waker = &waker{cooldown: 15 * time.Second, post: func() error {
+		calls.Add(1)
+		<-answer
+		return nil
+	}}
+	defer close(answer)
+	front := udpFront(t, p, be)
+	for i := range 3 {
+		if !carried(udpClient(t, front), "hello", 2*time.Second) {
+			t.Fatalf("player %d was not relayed while the panel did not answer", i+1)
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("%d callbacks at once, want 1", n)
+	}
+}
