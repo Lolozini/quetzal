@@ -23,6 +23,7 @@ import (
 	"github.com/lolozini/quetzal/internal/cluster"
 	"github.com/lolozini/quetzal/internal/console"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/reconciler"
 	"github.com/lolozini/quetzal/internal/transfer"
 )
@@ -173,7 +174,7 @@ func TestE2ETransferBetweenClusters(t *testing.T) {
 	until("the second transfer never reached the first cluster", func(s *models.Server) bool {
 		return s.Transfer == nil || s.Transfer.Phase == models.TransferRestoring && !gone(here)
 	})
-	if _, err := st.CancelServerTransfer(srv.ID, "cancelling"); err != nil {
+	if _, err := st.CancelServerTransfer(srv.ID, note.Of(note.Text("cancelling"))); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 	until("the cancelled transfer never ended", running)
