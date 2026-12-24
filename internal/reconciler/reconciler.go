@@ -304,6 +304,14 @@ func (r *Reconciler) ensureObjects(ctx context.Context, srv *models.Server, tmpl
 	if err := r.ensureSFTP(ctx, srv); err != nil {
 		return failed("SFTP access", err)
 	}
+	// Its port is another matter: nothing below needs it, so a pool with none
+	// left keeps SFTP from being reached and the rest of the server up to date.
+	// It is reported once the pass is through.
+	sftpErr := r.ensureSFTPService(ctx, srv)
+	if sftpErr != nil {
+		sftpErr = failed("SFTP access", sftpErr)
+		log.Printf("server %s: %v", srv.Slug, sftpErr)
+	}
 	if pvc := BuildPVC(srv); pvc != nil {
 		if err := r.ensurePVC(ctx, pvc); err != nil {
 			return failed("data volume", err)
@@ -373,7 +381,7 @@ func (r *Reconciler) ensureObjects(ctx context.Context, srv *models.Server, tmpl
 			return failed("Service", err)
 		}
 	}
-	return nil
+	return sftpErr
 }
 
 // stepStop is the step that takes a server's game down.
@@ -460,6 +468,9 @@ func failureNotice(err error) string {
 	}
 	if step == stepStop {
 		return "this server's game could not be stopped and may still be running; the controller retries and logs why"
+	}
+	if errors.Is(err, store.ErrNoFreeNodePort) {
+		return fmt.Sprintf("no node port is left for this server's %s; an administrator can widen the panel's range, or free some", step)
 	}
 	return fmt.Sprintf("this server's %s could not be put in place; the controller retries and logs why", step)
 }
@@ -766,8 +777,9 @@ func (r *Reconciler) ensureSFTP(ctx context.Context, s *models.Server) error {
 	}
 	// Existing SFTP connections re-check this ConfigMap; no source session
 	// remains authorized during a transfer. Pod termination is the hard
-	// snapshot barrier even if ConfigMap projection is delayed.
-	if s.Transfer != nil {
+	// snapshot barrier even if ConfigMap projection is delayed. Nor does any
+	// while the server is suspended, whether or not its sidecar is gone yet.
+	if s.Transfer != nil || s.DesiredState == models.StateSuspended {
 		keys = nil
 	}
 	// Each key with the account it belongs to: SFTP lets a key in under its
@@ -793,6 +805,15 @@ func (r *Reconciler) ensureSFTP(ctx context.Context, s *models.Server) error {
 	}
 	if err := r.apply(ctx, BuildSFTPAuthKeysConfigMap(s, kept)); err != nil {
 		return fmt.Errorf("sftp configmap: %w", err)
+	}
+	return nil
+}
+
+// ensureSFTPService publishes the SFTP sidecar. A suspended server has none:
+// it keeps the port it had and draws no new one.
+func (r *Reconciler) ensureSFTPService(ctx context.Context, s *models.Server) error {
+	if !s.SFTP.Enabled || r.ActivatorImage == "" || s.DesiredState == models.StateSuspended {
+		return nil
 	}
 	// Draw the SFTP NodePort from the same pool as the game ports (stable per
 	// server, no collision with Kubernetes' own auto-assignment).

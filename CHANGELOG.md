@@ -110,6 +110,9 @@ releases may include breaking changes).
   (`ssh_key_too_large`). Keys already there stay. The keys a server lets in are
   held to what a ConfigMap takes, every account's first before any account's
   second.
+- A server whose SFTP finds no node port left in the panel's range is kept up to
+  date all the same, and says what is missing. While a
+  server is suspended, its SFTP lets no key in and draws no port.
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)
