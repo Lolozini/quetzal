@@ -108,10 +108,31 @@ what its holders set: the clusters (the audit log's `cluster.create` and
   before; an edit of them, or a change of template, is refused until they fit.
 - An account holds 50 SSH keys at most, each of 4 KiB at most. Keys already
   there stay, beyond the limit too; no other can be added until there are fewer.
+  The same goes for API keys: 50 at most.
+- A request has two minutes to arrive, and a file being uploaded may stop for as
+  long.
 
 A script that starts a suspended server through the API gets a 409, as it did,
 and so does one whose request the suspension overtakes. `qctl set-state` still
 lifts a suspension.
+
+## Accounts and API keys after 0.21.5
+
+- **An API key no longer changes who administers the panel, nor its mail.** A
+  superadmin's key gets 403 (`session_required_admin`) for the email settings, the
+  security settings, creating, changing or deleting an admin role, and deleting an
+  account that has administrator standing. A script that did takes a signed-in
+  session. Ordinary accounts are managed by key as before.
+- **The mail server's password is to be typed again** when its host, port, TLS
+  mode or username changes.
+- **Giving an account its first administrator standing signs it out** and deletes
+  its API keys, its SSH keys, and its address if nobody confirmed it. Tell its
+  owner, who sets the address again from the account page.
+- **An administrator's password reset deletes the account's API keys and SSH
+  keys**, as a reset by mail already did.
+- `POST /api/me/password` takes `code` when the account has two-factor on.
+- With a proxy in front of the Ingress that adds to `X-Forwarded-For`, set
+  `trustedHops=2` in the chart.
 
 ## Upgrade with Helm
 
@@ -238,7 +259,7 @@ the changelog entry it points to has the reasons and the exceptions.
 | 0.18.0 | A game's image is looked up again at each start, so a tag that moved upstream (`:latest`) can bring a new game version at the next restart. An owner can no longer switch a server to a load balancer (403). On a cluster whose role cannot relabel namespaces, a server stops until its namespace carries a Pod Security level. |
 | 0.19.0 | A set `QUETZAL_SECRET_KEY` that is not 32 raw characters, 44 of base64 or 64 of hex stops the apiserver, controller and `qctl`. Session cookies are Secure as soon as `ingress.tls` is true (set `secureCookies=true` when TLS ends at a proxy). A namespace without a server row waits an hour before it is collected: read the restore warning above before restoring a database. The controller restarts if it makes no progress for ten minutes. The activator's proxy refuses connections beyond its limits. |
 | 0.20.0 | A script that changed an account's address or password, set up or switched off two-factor, or made or deleted API keys or SFTP keys with an API key gets 403 and must use a session. `PUT /api/me/email` takes `password` (and `code`). A password reset deletes the account's API keys and SFTP keys. The first start with a valid `QUETZAL_SECRET_KEY` seals secrets an instance had written in clear text. |
-| after 0.21.5 | Delegated admin roles lose what gave them every tenant's data; superadmins keep all of it. See [Delegated admin roles after 0.21.5](#delegated-admin-roles-after-0215). Variables and SSH keys are bounded: see [New limits after 0.21.5](#new-limits-after-0215). |
+| after 0.21.5 | Delegated admin roles lose what gave them every tenant's data; superadmins keep all of it. See [Delegated admin roles after 0.21.5](#delegated-admin-roles-after-0215). Variables and SSH keys are bounded: see [New limits after 0.21.5](#new-limits-after-0215). API keys lose the email settings, the security settings and admin roles: see [Accounts and API keys after 0.21.5](#accounts-and-api-keys-after-0215). |
 
 The per-address limit of 0.19.0 turned players behind a proxy or a NAT away: go to 0.20.0
 rather than stopping at 0.19.0 if you run servers in proxy mode.

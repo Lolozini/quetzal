@@ -553,6 +553,11 @@ public URL, which the `settings` permission can read but not write -- whoever
 picks the mail relay reads every password reset link the panel sends, which
 would otherwise be a way to take the superadmin's account.
 
+An ordinary account given a role, or made superadmin, starts afresh: its sessions
+and keys end, and an address nobody confirmed is removed. Its password stays, and
+its second factor. Whoever holds the `users` permission may have set that password,
+so have the account's owner change it, or reset it yourself, once it has its role.
+
 **Nor does a delegated role reach every tenant's data by a side road.** What
 decides where that data goes, or which code handles it, is the superadmin's:
 
