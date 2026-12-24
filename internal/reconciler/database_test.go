@@ -1,6 +1,7 @@
 package reconciler
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -195,5 +196,32 @@ func TestManagedDBRunsAsMySQLWithNothingToEscalateTo(t *testing.T) {
 	}
 	if c == nil || c.Capabilities == nil || len(c.Capabilities.Drop) != 1 || c.Capabilities.Drop[0] != "ALL" || len(c.Capabilities.Add) != 0 {
 		t.Errorf("capabilities = %+v, want all dropped and none added", c)
+	}
+}
+
+// managedDBDeployment is the Deployment of a managed host.
+func managedDBDeployment(t *testing.T) *appsv1.Deployment {
+	t.Helper()
+	objs, err := buildManagedDB(&models.DatabaseHost{ID: 4, Kind: models.DBHostManaged}, "pw", "inst")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range objs {
+		if d, ok := o.(*appsv1.Deployment); ok {
+			return d
+		}
+	}
+	t.Fatal("no Deployment")
+	return nil
+}
+
+// The servers sharing a managed host share its connections: none may take them
+// all, whenever its account was made.
+func TestManagedDBConnectionsAreShared(t *testing.T) {
+	args := managedDBDeployment(t).Spec.Template.Spec.Containers[0].Args
+	for _, want := range []string{"--skip-name-resolve", "--max-connections=600", "--max-user-connections=50"} {
+		if !slices.Contains(args, want) {
+			t.Errorf("args = %q, want %s", args, want)
+		}
 	}
 }

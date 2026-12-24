@@ -104,6 +104,13 @@ releases may include breaking changes).
     it gets the panel's default. An image chosen by a superadmin is written in
     the audit log. Nor does it move a host that holds databases to another
     address.
+- **Databases**: the servers given databases on one host no longer take its
+  capacity from each other, and what the panel removes there is gone. Read
+  [what changes](docs/UPGRADE.md#databases-after-0215) before upgrading: each
+  managed database restarts once.
+  - The account of a database has at most 50 connections open at a time, and a
+    managed host takes 600. On an external host, an account made before gets the
+    limit when its password is rotated.
 
 ## [0.21.5] - 2026-12-12
 

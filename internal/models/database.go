@@ -32,6 +32,12 @@ const (
 	DBTLSDisabled = "disabled"
 )
 
+// MaxDatabaseConnections is how many connections the account of one database
+// may have open at a time. The servers given a database on a host share its
+// connections, 151 on a MariaDB left as it comes: without a limit, one server
+// could take them all. A plugin's pool is 10 connections, as a rule.
+const MaxDatabaseConnections = 50
+
 // DatabaseHost is a MySQL/MariaDB server Quetzal can provision databases on.
 // Admin credentials are stored encrypted at rest and never returned by the API.
 type DatabaseHost struct {

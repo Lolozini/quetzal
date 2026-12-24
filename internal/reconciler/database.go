@@ -43,7 +43,26 @@ const (
 	dbDataVolume   = "data"
 	dbDataPath     = "/var/lib/mysql"
 	dbRootPassword = "MARIADB_ROOT_PASSWORD"
+
+	// managedDBConnections is how many connections a managed host takes: room
+	// for a server that uses all it may have (models.MaxDatabasesPerServer
+	// accounts of models.MaxDatabaseConnections) and for the others beside it.
+	managedDBConnections = 600
 )
+
+// managedDBArgs are the options a managed MariaDB is started with.
+func managedDBArgs() []string {
+	return []string{
+		// No name lookups for clients: the policy gives the database no DNS
+		// (BuildManagedDBNetworkPolicy). The official image sets it in its own
+		// configuration; this holds for any other image as well.
+		"--skip-name-resolve",
+		fmt.Sprintf("--max-connections=%d", managedDBConnections),
+		// For the accounts made before they had a limit of their own
+		// (dbprovision.Provision). The administrator's is exempt.
+		fmt.Sprintf("--max-user-connections=%d", models.MaxDatabaseConnections),
+	}
+}
 
 // ManagedDBServiceHost returns the in-cluster DNS name servers use to reach a
 // managed host (the address handed to game servers).
@@ -314,11 +333,7 @@ func buildManagedDB(h *models.DatabaseHost, rootPassword, instanceID string) ([]
 					Containers: []corev1.Container{{
 						Name:  "mariadb",
 						Image: image,
-						// No name lookups for clients: the policy gives the
-						// database no DNS (BuildManagedDBNetworkPolicy). The
-						// official image sets it in its own configuration; this
-						// holds for any other image as well.
-						Args:  []string{"--skip-name-resolve"},
+						Args:  managedDBArgs(),
 						Ports: []corev1.ContainerPort{{Name: "mysql", ContainerPort: ManagedDBPort}},
 						Env: []corev1.EnvVar{{
 							Name: dbRootPassword,
