@@ -3961,6 +3961,16 @@ components:
         nodeCount: { type: integer }
         lastCheckedAt: { type: string, format: date-time }
         statusMessage: { type: string }
+        networkPolicies:
+          type: string
+          enum: [enforced, ignored]
+          description: >-
+            Whether the cluster applies NetworkPolicies, as the controller found
+            when it last started or the cluster's kubeconfig was replaced;
+            "ignored" means that nothing separates the servers from each other
+            and from the cluster, and stands until a check finds otherwise.
+            Absent when it could not tell, and for whoever does not manage
+            clusters.
     ClusterNode:
       type: object
       properties:

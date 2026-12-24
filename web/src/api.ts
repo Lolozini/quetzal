@@ -618,6 +618,7 @@ export interface Cluster {
   nodeCount?: number;
   lastCheckedAt?: string;
   statusMessage?: string;
+  networkPolicies?: "enforced" | "ignored";
 }
 
 export interface StorageClassInfo {

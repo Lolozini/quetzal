@@ -141,6 +141,8 @@ spec:
             # back to the apiserver Service to wake a server.
             - name: QUETZAL_IMAGE
               value: {{ include "quetzal.image" . | quote }}
+            - name: QUETZAL_NETWORK_POLICY_CHECK
+              value: {{ .Values.networkPolicyCheck | quote }}
             - name: QUETZAL_APISERVER_URL
               value: "http://{{ include "quetzal.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}"
             # The ClusterRole to bind in each namespace the controller creates,

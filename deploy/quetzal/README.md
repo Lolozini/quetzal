@@ -67,6 +67,7 @@ instead of being ignored. The ones most installs set:
 | `nodePort.min`, `nodePort.max` | the cluster's range | The node ports Quetzal hands out to game servers. Narrow it to a block reserved for Quetzal and open on your firewall. |
 | `service.externalTrafficPolicy` | `""` | For a panel published by a NodePort or a LoadBalancer: `Local` keeps the visitors' addresses, which sign-in attempts are counted by. Only the node running the panel then answers. |
 | `maxVolumeSize` | `100Gi` | The largest data volume a server may ask for when someone without the servers admin permission creates it. Each account's total is its storage quota. |
+| `networkPolicyCheck` | `true` | Find out, each time the controller starts, whether each cluster applies NetworkPolicies, and warn in the panel and in the log when one does not. Runs two short-lived pods per cluster. |
 | `scratchLimit` | `10Gi` | What each game, and each install, may write outside its server's volume, on the node's disk; `"0"` for no limit. Changing it restarts the running servers. |
 | `egressAllow` | none | Private address ranges game servers may reach, on top of the internet. |
 | `resources` | 10m CPU and 64Mi requested per container, no limit | Requests and limits for the apiserver and the controller. The requests keep the pod out of BestEffort; set a memory limit that fits the number of servers you run. |

@@ -65,6 +65,7 @@ clusters.in_cluster numeric
 clusters.kubeconfig_enc text
 clusters.last_checked_at datetime
 clusters.name text
+clusters.network_policies text
 clusters.node_count integer
 clusters.reachable numeric
 clusters.slug text

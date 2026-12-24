@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lolozini/quetzal/internal/backup"
@@ -39,6 +40,7 @@ type deps struct {
 	dnsServers     []string
 	clusterDomain  string
 	namespacedRole string
+	policyCheck    bool // find out, at the start, whether clusters apply NetworkPolicies
 }
 
 // run runs the controller's loops until ctx ends: one per cluster, which does
@@ -176,15 +178,34 @@ func (d *deps) clusterPass(ctx context.Context, c models.Cluster, line *metrics.
 	bmgr.Only = only
 	hmgr := hibernate.New(d.st, connProbe(d.reg))
 	hmgr.Only, hmgr.Beat = only, line.Beat
+	// The credentials the check of NetworkPolicies last ran with: new ones may
+	// lead to another cluster. One check at a time, for they share a namespace.
+	var checkedWith *string
+	var checking atomic.Bool
 
-	return func(ctx context.Context, t *clusterloop.Turn) {
+	return func(pass context.Context, t *clusterloop.Turn) {
+		// Read before its clients are made: were the credentials replaced in
+		// between, what the check finds is not recorded, and it runs again.
+		now, err := d.st.GetCluster(c.ID)
+		if err != nil {
+			log.Printf("cluster %s: %v", c.Slug, err)
+			return
+		}
 		clients, err := d.reg.For(c.ID)
 		if err != nil {
 			log.Printf("cluster %s: %v", c.Slug, err)
 			return
 		}
+		if d.policyCheck && (checkedWith == nil || *checkedWith != now.KubeconfigEnc) && checking.CompareAndSwap(false, true) {
+			// Beside the loop, which waits for nothing it finds.
+			checkedWith = &now.KubeconfigEnc
+			go func() {
+				defer checking.Store(false)
+				_ = guarded("network policy check", func() error { d.checkPolicies(ctx, *now, clients); return nil })
+			}()
+		}
 		step(line, "reconcile", func() error {
-			return d.reconcileCluster(ctx, c.ID, clients, memo, watcher, line, t)
+			return d.reconcileCluster(pass, c.ID, clients, memo, watcher, line, t)
 		})
 		if t.Kicked {
 			return
@@ -195,15 +216,44 @@ func (d *deps) clusterPass(ctx context.Context, c models.Cluster, line *metrics.
 			name string
 			fn   func()
 		}{
-			{"backups", func() { bmgr.Process(ctx) }},
-			{"hibernation", func() { hmgr.Tick(ctx) }},
-			{"sftp activity", func() { collectSFTPActivity(ctx, clients, d.st, c.ID, line) }},
+			{"backups", func() { bmgr.Process(pass) }},
+			{"hibernation", func() { hmgr.Tick(pass) }},
+			{"sftp activity", func() { collectSFTPActivity(pass, clients, d.st, c.ID, line) }},
 		} {
 			if t.IsDown() {
 				return
 			}
 			step(line, s.name, func() error { s.fn(); return nil })
 		}
+	}
+}
+
+// checkPolicies records whether a cluster applies NetworkPolicies, and says so
+// when it does not. It stops nothing: the servers of a cluster that never did
+// ran the day before.
+func (d *deps) checkPolicies(ctx context.Context, c models.Cluster, clients cluster.Clients) {
+	rec := reconciler.New(clients.Client, d.st)
+	rec.Memo = reconciler.NewMemo()
+	rec.ActivatorImage = d.activator.image
+	rec.NamespacedRole = cluster.NamespacedRole(&c, d.namespacedRole)
+	found, err := rec.CheckNetworkPolicies(ctx, 2*time.Second)
+	switch {
+	case ctx.Err() != nil:
+		return
+	case err != nil:
+		log.Printf("cluster %s: could not tell whether it applies NetworkPolicies: %v", c.Slug, err)
+		// A warning stands until a check says otherwise; an assurance does not.
+		if c.NetworkPolicies != models.PoliciesEnforced {
+			return
+		}
+		found = ""
+	case found == "":
+		return
+	case found == models.PoliciesIgnored:
+		log.Printf("WARNING: cluster %s does not apply NetworkPolicies: its network plugin ignores them, so every server can reach the others, the cluster's network and its API. Install one that applies them (Calico, Cilium, kube-router...) before giving servers to people you do not trust; see docs/INSTALL.md", c.Slug)
+	}
+	if err := d.st.SetClusterPolicies(&c, found); err != nil {
+		log.Printf("cluster %s: record whether it applies NetworkPolicies: %v", c.Slug, err)
 	}
 }
 

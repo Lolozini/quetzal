@@ -40,4 +40,19 @@ type Cluster struct {
 	NodeCount     int        `json:"nodeCount,omitempty"`
 	LastCheckedAt *time.Time `json:"lastCheckedAt,omitempty"`
 	StatusMessage string     `json:"statusMessage,omitempty"`
+
+	// NetworkPolicies is whether the cluster applies NetworkPolicies, found out
+	// by the controller when it starts (reconciler.CheckNetworkPolicies). Empty
+	// until it could tell.
+	NetworkPolicies PolicyEnforcement `gorm:"size:16" json:"networkPolicies,omitempty"`
 }
+
+// PolicyEnforcement is what a cluster does of its NetworkPolicies.
+type PolicyEnforcement string
+
+const (
+	PoliciesEnforced PolicyEnforcement = "enforced"
+	// PoliciesIgnored is a network plugin that takes the policies and does not
+	// apply them: nothing separates the servers.
+	PoliciesIgnored PolicyEnforcement = "ignored"
+)

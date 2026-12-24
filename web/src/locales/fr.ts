@@ -363,6 +363,8 @@ export const fr: Record<string, string> = {
   remote: "distant",
   reachable: "joignable",
   unreachable: "injoignable",
+  "This cluster does not apply NetworkPolicies: every server on it can reach the others and the cluster's network. Install a network plugin that applies them, then restart the controller.":
+    "Ce cluster n'applique pas les NetworkPolicy : chaque serveur peut y joindre les autres et le réseau du cluster. Installez un plugin réseau qui les applique, puis redémarrez le contrôleur.",
   "not checked yet": "pas encore vérifié",
   Main: "Principal",
   "pass the player's address to the game (PROXY protocol)": "transmettre l'adresse du joueur au jeu (PROXY protocol)",

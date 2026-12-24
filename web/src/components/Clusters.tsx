@@ -162,6 +162,11 @@ export function Clusters({ isSuperadmin = false }: { isSuperadmin?: boolean }) {
                   </span>
                   {c.version && <span className="muted" style={{ fontSize: 12 }}> {c.version}</span>}
                   {c.statusMessage && <div className="muted" style={{ fontSize: 12 }} title={c.statusMessage}>{c.statusMessage.slice(0, 60)}</div>}
+                  {c.networkPolicies === "ignored" && (
+                    <div className="notice warn" style={{ marginTop: 8, whiteSpace: "normal", maxWidth: 360 }}>
+                      {t("This cluster does not apply NetworkPolicies: every server on it can reach the others and the cluster's network. Install a network plugin that applies them, then restart the controller.")}
+                    </div>
+                  )}
                 </td>
                 <td>{c.nodeCount ?? "—"}</td>
                 <td>{c.defaultStorageClass || <span className="muted">{t("(cluster default)")}</span>}</td>

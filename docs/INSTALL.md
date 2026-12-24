@@ -14,6 +14,14 @@ Ingress.
   version is set in the `Makefile`), and the reference install runs on **1.36**. Nothing else it uses is newer than
   1.23 — there are no native sidecars, no admission webhooks, no custom
   resources.
+- **A network plugin (CNI) that applies NetworkPolicies**, ingress and egress:
+  Calico, Cilium, kube-router (which K3s embeds) and the like. Everything that
+  keeps a game server away from the others, from the cluster's API and from your
+  network is a NetworkPolicy, and Kubernetes accepts them whether or not anything
+  applies them: with Flannel alone, for one, they do nothing and nothing fails.
+  The controller finds out each time it starts and warns, in the panel under
+  *Admin → Clusters* and in its log; it does not stop the servers. The chart's
+  `networkPolicyCheck: false` turns that off.
 - [Helm](https://helm.sh/) v3.
 - A storage class for persistent volumes. Single-node setups can use a
   local provisioner such as [local-path](https://github.com/rancher/local-path-provisioner).
@@ -506,7 +514,9 @@ escalation (an egg's install step is the one exception, covered further down), a
 NetworkPolicy allows DNS and the public internet only — not the cluster network,
 not the node, public address included, not your LAN. (An IPv4 address of your
 cluster that is neither private nor a node's, such as a public pod range or a
-managed API server's, is part of the internet to them.) DNS means the cluster's resolver: its CoreDNS or
+managed API server's, is part of the internet to them.) All of it takes a
+network plugin that applies NetworkPolicies (see [Prerequisites](#prerequisites)):
+without one, none of this paragraph holds. DNS means the cluster's resolver: its CoreDNS or
 kube-dns pods, a cache on the node at a link-local address (NodeLocal
 DNSCache and the like), and the resolver address the controller was given.
 If your pods are pointed at a resolver elsewhere, on the LAN say, add its

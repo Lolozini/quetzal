@@ -40,7 +40,9 @@ activator, the Helm chart in `deploy/quetzal`, and the images published at
 
 An administrator with full rights is trusted with the cluster. Escalation from
 a scoped admin role, a server owner, a subuser, an API key or a game server is
-in scope. So is reaching the cluster's network from a game server.
+in scope. So is reaching the cluster's network from a game server, on a cluster
+whose network plugin applies NetworkPolicies, which Quetzal requires (see
+[Prerequisites](docs/INSTALL.md#prerequisites)).
 
 Out of scope: vulnerabilities in game server images and in third-party eggs you
 import. Report those to their authors.
