@@ -4,9 +4,11 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"strings"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/store"
 )
@@ -69,8 +71,9 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
-	if strings.TrimSpace(req.Name) == "" {
-		writeCode(w, http.StatusBadRequest, "name_required", "name is required")
+	name, err := cleanServerName(req.Name)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	raw := make([]byte, 24)
@@ -81,12 +84,17 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	token := apiKeyPrefix + hex.EncodeToString(raw)
 	key := &models.APIKey{
 		UserID: u.ID,
-		Name:   req.Name,
+		Name:   name,
 		Prefix: token[:len(apiKeyPrefix)+8],
 		Hash:   hashToken(token),
 	}
-	if err := s.Store.CreateAPIKey(key); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.Store.CreateAPIKeyFrom(callerOf(r), key); err != nil {
+		if errors.Is(err, store.ErrTooManyAPIKeys) {
+			writeErr(w, http.StatusConflict, apierr.Newf("api_key_limit", apierr.Params{"max": store.MaxAPIKeysPerUser},
+				"this account already has %d API keys, the most it can hold; delete one first", store.MaxAPIKeysPerUser))
+			return
+		}
+		writeRefusal(w, err)
 		return
 	}
 	s.audit(r, 0, "apikey.create", key.Name)

@@ -184,6 +184,10 @@ releases may include breaking changes).
 - An administrator's reset of a password ends the account's API keys and SSH
   keys, as a reset by mail does. When an administrator changes an account's
   address, the one it had gets a mail about it.
+- An API key is made only while the session that asks for it lasts, as an SSH
+  key is. An account holds at most 50 (`api_key_limit`); those already there
+  stay and work. The name of an API key or an SSH key is one line of 190
+  characters at most.
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)

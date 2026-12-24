@@ -2494,6 +2494,7 @@ paths:
     post:
       tags: [APIKeys]
       summary: Create an API key (token shown once)
+      description: From a signed-in session. An account holds 50 at most (409 `api_key_limit`).
       requestBody:
         required: true
         content:
@@ -2501,7 +2502,7 @@ paths:
             schema:
               type: object
               required: [name]
-              properties: { name: { type: string } }
+              properties: { name: { type: string, maxLength: 190 } }
       responses:
         "201":
           description: Created
@@ -2801,6 +2802,7 @@ components:
         - already_configured
         - already_owner
         - annotations_admin_only
+        - api_key_limit
         - archive_format_unsupported
         - authentication_required
         - backup_credentials_required

@@ -22,6 +22,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   already_configured: (t) => t("already configured"),
   already_owner: (t) => t("you already own this server"),
   annotations_admin_only: (t) => t("only an administrator can set service annotations"),
+  api_key_limit: (t, p) => t("This account already has {max} API keys, the most it can hold; delete one first.", p),
   archive_format_unsupported: (t) => t("not an archive that can be extracted (.zip, .tar, .tar.gz/.tgz, .tar.bz2, .tar.xz)"),
   authentication_required: (t) => t("authentication required"),
   backup_credentials_required: (t) => t("accessKey, secretKey and repoPassword are required on first setup"),
