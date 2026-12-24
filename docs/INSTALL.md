@@ -150,7 +150,9 @@ issue it by giving the Ingress a `cert-manager.io/cluster-issuer` annotation
 through `ingress.annotations`. With `ingress.tls` on, the session cookies are
 marked Secure. When TLS ends at a load balancer or proxy in front of the
 cluster instead, leave `ingress.tls` off and set `secureCookies=true`. Without
-either, the panel and its sign-ins travel in clear text.
+either, the panel and its sign-ins travel in clear text. With such a proxy, if it
+adds to `X-Forwarded-For`, set `trustedHops=2` as well: the sign-in limits would
+otherwise count everyone as its address.
 
 See the [chart's README](../deploy/quetzal/README.md) and
 [values.yaml](../deploy/quetzal/values.yaml) for every option.

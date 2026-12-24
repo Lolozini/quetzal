@@ -70,6 +70,7 @@ instead of being ignored. The ones most installs set:
 | `resources` | 10m CPU and 64Mi requested per container, no limit | Requests and limits for the apiserver and the controller. The requests keep the pod out of BestEffort; set a memory limit that fits the number of servers you run. |
 | `extraEnv` | none | Environment for the panel. Set `TZ`: schedules run in the panel's local time. |
 | `trustProxy` | on with the Ingress | Trust `X-Forwarded-For` for rate limiting. |
+| `trustedHops` | `1` | How many proxies add to it before the panel: `2` with a proxy or load balancer in front of the Ingress. |
 | `admissionPolicy.enabled` | on | Keeps the panel's account inside the namespaces it creates. |
 
 ## Security

@@ -45,3 +45,28 @@ func TestClientIP(t *testing.T) {
 		t.Errorf("no XFF clientIP = %q, want 10.0.0.1", got)
 	}
 }
+
+// Behind a proxy in front of the ingress, the client is as many entries from the
+// right as there are proxies.
+func TestClientIPBehindSeveralProxies(t *testing.T) {
+	s := &Server{TrustProxy: true, TrustedHops: 2}
+	for _, c := range []struct {
+		lines []string
+		want  string
+	}{
+		{[]string{"9.9.9.9, 5.6.7.8, 10.0.0.1"}, "5.6.7.8"},
+		{[]string{"9.9.9.9", "5.6.7.8", "10.0.0.1"}, "5.6.7.8"},
+		{[]string{"5.6.7.8, 10.0.0.1, "}, "5.6.7.8"},
+		{[]string{"5.6.7.8"}, "5.6.7.8"},
+		{nil, "10.9.8.7"},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = "10.9.8.7:1234"
+		for _, l := range c.lines {
+			r.Header.Add("X-Forwarded-For", l)
+		}
+		if got := s.clientIP(r); got != c.want {
+			t.Errorf("%q: %s, want %s", c.lines, got, c.want)
+		}
+	}
+}

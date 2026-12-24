@@ -102,6 +102,7 @@
     },
     "secureCookies": { "type": "boolean" },
     "trustProxy": { "type": "boolean" },
+    "trustedHops": { "type": "integer", "minimum": 1 },
     "leaderElection": { "type": "boolean" },
     "resync": { "type": "string", "pattern": "^[0-9]+(ms|s|m|h)$" },
     "egressAllow": { "type": "array", "items": { "type": "string" } },

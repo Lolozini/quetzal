@@ -124,6 +124,9 @@ releases may include breaking changes).
   `servers`; it added the servers' own.
 - A permission named several times in an invitation or a grant counts once, and
   permissions are kept in one order.
+- Behind a proxy in front of the Ingress, the sign-in limits can count each
+  client apart: `trustedHops` in the chart (`QUETZAL_TRUSTED_HOPS`) says how many
+  proxies add to `X-Forwarded-For`. It is 1 unless set, as before.
 
 ### Security
 

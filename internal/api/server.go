@@ -130,6 +130,9 @@ type Server struct {
 	// TrustProxy honors X-Forwarded-For when deriving the client IP (set when
 	// served behind a reverse proxy such as Traefik).
 	TrustProxy bool
+	// TrustedHops is how many proxies a request goes through on its way here,
+	// each trusted to add the address it was reached from (0 = one).
+	TrustedHops int
 
 	upgrader websocket.Upgrader
 	// processKey signs device cookies when there is no secret key (deviceKey).
@@ -229,16 +232,22 @@ func (s *Server) GCRateLimiters() {
 // last, so any client-supplied X-Forwarded-For sits to the left and is ignored.
 // A proxy may instead add its own X-Forwarded-For header line (HAProxy's
 // "option forwardfor"), so the rightmost entry is read from the LAST line: the
-// first line may be entirely the client's. This assumes a single trusted proxy
-// hop.
+// first line may be entirely the client's.
+//
+// Behind several trusted proxies (TrustedHops), each adds the address it was
+// reached from, and the client's is as many entries from the right. A request
+// with fewer entries than that did not come through all of them: its leftmost
+// one is the closest to the client there is.
 func (s *Server) clientIP(r *http.Request) string {
 	if s.TrustProxy {
-		if vals := r.Header.Values("X-Forwarded-For"); len(vals) > 0 && vals[len(vals)-1] != "" {
-			xff := vals[len(vals)-1]
-			if i := strings.LastIndexByte(xff, ','); i >= 0 {
-				return strings.TrimSpace(xff[i+1:])
+		var hops []string
+		for _, a := range strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",") {
+			if a = strings.TrimSpace(a); a != "" {
+				hops = append(hops, a)
 			}
-			return strings.TrimSpace(xff)
+		}
+		if len(hops) > 0 {
+			return hops[max(0, len(hops)-max(1, s.TrustedHops))]
 		}
 	}
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {

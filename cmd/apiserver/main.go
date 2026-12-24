@@ -111,6 +111,7 @@ func main() {
 	}
 	apiSrv.WakeKey = secretKey
 	apiSrv.TrustProxy = env("QUETZAL_TRUST_PROXY", "") == "true"
+	apiSrv.TrustedHops = envInt("QUETZAL_TRUSTED_HOPS", 1)
 	// Only for `npm run dev` against this API; a deployed panel leaves it unset.
 	apiSrv.DevOrigin = env("QUETZAL_DEV_ORIGIN", "") == "true"
 	// Where to run Jobs that must outlive the namespace they act on.
