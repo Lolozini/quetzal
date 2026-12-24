@@ -341,6 +341,12 @@ incompatible change refuses to start on it ("the database was migrated by a
 newer version of Quetzal") instead of misreading it. 0.21.5 and earlier do not
 check.
 
+What a backup or a schedule's last run says is stored twice from the version
+after 0.22.0 on: the sentence, and the codes the panel translates. 0.22.0 writes
+the sentence alone. Back on the newer version, a row 0.22.0 wrote over shows
+that sentence, in English, until it is written again: the codes left beside it
+are those of another message, and are not read.
+
 **A restored database does not know the servers made since it was taken.** Their
 namespaces and volumes stay on the cluster, but the panel no longer lists them.
 From 0.21.5 on, the controller collects only the namespaces of servers that this

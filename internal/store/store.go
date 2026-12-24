@@ -114,6 +114,9 @@ func Open(cfg Config) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
+	if err := db.Callback().Query().After("gorm:after_query").Register("quetzal:notes_of_their_message", notesOfTheirMessage); err != nil {
+		return nil, err
+	}
 	if len(cfg.SecretKey) == 0 {
 		log.Printf("warning: QUETZAL_SECRET_KEY not set; server secrets will NOT be encrypted at rest")
 	}
@@ -1511,6 +1514,7 @@ func (s *Store) CreateBackup(b *models.Backup) error {
 				return ErrTooManyBackupsPending
 			}
 		}
+		b.Notes = b.Notes.Beside(b.Message)
 		return tx.Create(b).Error
 	})
 }
@@ -1553,6 +1557,7 @@ func (s *Store) createWhileStopped(b *models.Backup) error {
 		if err := offlineOperationActive(tx, b.ServerID); err != nil {
 			return err
 		}
+		b.Notes = b.Notes.Beside(b.Message)
 		return tx.Create(b).Error
 	})
 }
@@ -1574,7 +1579,7 @@ var SuspendedMessage = note.New("operation_server_suspended", "it never started:
 // afterwards runs.
 func (s *Store) CallOffPendingOperations(serverID uint) error {
 	return s.db.Model(&models.Backup{}).Where("server_id = ? AND phase = ?", serverID, models.BackupPending).
-		Updates(map[string]any{"phase": models.BackupFailed, "message": SuspendedMessage.String(), "notes": note.Of(SuspendedMessage), "completed_at": time.Now()}).Error
+		Updates(map[string]any{"phase": models.BackupFailed, "message": SuspendedMessage.String(), "notes": note.Of(SuspendedMessage).Beside(SuspendedMessage.String()), "completed_at": time.Now()}).Error
 }
 
 // ClaimBackup moves a pending operation to Running under jobName -- and, for a
@@ -1608,7 +1613,8 @@ func (s *Store) ClaimBackup(id uint, jobName, target string, databases []string,
 	}
 	if len(notes) > 0 {
 		cols = append(cols, "message", "notes")
-		upd.Message, upd.Notes = notes.String(), notes.Coded()
+		upd.Message = notes.String()
+		upd.Notes = notes.Coded().Beside(upd.Message)
 	}
 	claimed := false
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -1782,7 +1788,7 @@ func offlineOperationActive(tx *gorm.DB, serverID uint) error {
 func (s *Store) UpdateBackup(b *models.Backup) error {
 	return s.db.Model(&models.Backup{}).Where("id = ?", b.ID).
 		Updates(map[string]any{
-			"phase": b.Phase, "size_bytes": b.SizeBytes, "message": b.Message, "notes": b.Notes,
+			"phase": b.Phase, "size_bytes": b.SizeBytes, "message": b.Message, "notes": b.Notes.Beside(b.Message),
 			"job_name": b.JobName, "completed_at": b.CompletedAt, "target": b.Target,
 		}).Error
 }
@@ -1808,7 +1814,7 @@ func (s *Store) CompleteBackup(b *models.Backup, from models.BackupPhase, keepLa
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		res := tx.Model(&models.Backup{}).Where("id = ? AND phase = ?", b.ID, from).
 			Updates(map[string]any{"phase": b.Phase, "size_bytes": b.SizeBytes,
-				"message": b.Message, "notes": b.Notes, "completed_at": b.CompletedAt})
+				"message": b.Message, "notes": b.Notes.Beside(b.Message), "completed_at": b.CompletedAt})
 		if res.Error != nil {
 			return res.Error
 		}
@@ -1942,6 +1948,7 @@ func (s *Store) CreateSchedule(sc *models.Schedule) error {
 		if n >= models.MaxSchedulesPerServer {
 			return ErrTooManySchedules
 		}
+		sc.LastNotes = sc.LastNotes.Beside(sc.LastStatus)
 		return tx.Create(sc).Error
 	})
 }
@@ -2045,7 +2052,7 @@ func (s *Store) FinishScheduleRun(id uint, run *models.ScheduleRun, status strin
 	res := s.db.Model(&models.Schedule{}).
 		Where("id = ? AND enabled = ? AND generation = ? AND run IS NOT NULL", id, true, run.Generation).
 		Select("run", "last_run", "last_status", "last_notes").
-		Updates(models.Schedule{LastRun: &run.Fired, LastStatus: status, LastNotes: notes})
+		Updates(models.Schedule{LastRun: &run.Fired, LastStatus: status, LastNotes: notes.Beside(status)})
 	return res.RowsAffected == 1, res.Error
 }
 
@@ -2399,6 +2406,39 @@ func logText(s string) string {
 		return s
 	}
 	return string(c[:maxLogText/2]) + "…" + string(c[len(c)-maxLogText/2:])
+}
+
+// notesOfTheirMessage drops, from every backup and schedule read, the notes
+// that are no longer those of the message beside them (note.List.For): the two
+// rows whose message a version from before the notes writes again.
+func notesOfTheirMessage(tx *gorm.DB) {
+	if tx.Error != nil {
+		return
+	}
+	backup := func(b *models.Backup) { b.Notes = b.Notes.For(b.Message) }
+	schedule := func(sc *models.Schedule) { sc.LastNotes = sc.LastNotes.For(sc.LastStatus) }
+	switch dest := tx.Statement.Dest.(type) {
+	case *models.Backup:
+		backup(dest)
+	case *[]models.Backup:
+		for i := range *dest {
+			backup(&(*dest)[i])
+		}
+	case *[]*models.Backup:
+		for _, b := range *dest {
+			backup(b)
+		}
+	case *models.Schedule:
+		schedule(dest)
+	case *[]models.Schedule:
+		for i := range *dest {
+			schedule(&(*dest)[i])
+		}
+	case *[]*models.Schedule:
+		for _, sc := range *dest {
+			schedule(sc)
+		}
+	}
 }
 
 // logNotes is logText for notes. They are dropped rather than cut: the text

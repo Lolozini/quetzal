@@ -9,7 +9,10 @@
 package note
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"database/sql/driver"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +31,9 @@ type Note struct {
 	Cause List `json:"cause,omitempty"`
 
 	text string
+	// of is, on the first note of a list, the mark of the message it is stored
+	// beside (see Beside and For).
+	of string
 }
 
 // New is a note that always reads the same.
@@ -182,14 +188,44 @@ func (l List) each(f func(Note) Note) List {
 // GormDataType is the kind of column a list is kept in.
 func (List) GormDataType() string { return "text" }
 
-// Value stores the list as JSON, and none as an empty text.
+// Value stores the list as JSON, and none as an empty text. Before the JSON is
+// the mark of the message the list is stored beside, when it has one (Beside).
 func (l List) Value() (driver.Value, error) {
 	l = l.Coded()
 	if len(l) == 0 {
 		return "", nil
 	}
 	b, err := json.Marshal([]Note(l))
-	return string(b), err
+	return l[0].of + string(b), err
+}
+
+// Beside is the list as it is stored beside message, a text of its own column
+// that says the same: marked as that message's, for For to tell later.
+func (l List) Beside(message string) List {
+	if len(l) == 0 {
+		return l
+	}
+	l = append(List(nil), l...)
+	l[0].of = mark(message)
+	return l
+}
+
+// For is the list when it was stored with message, and none when the message
+// has changed since. A version from before the notes, run again over the
+// database, rewrites a message and leaves the notes beside it; back on a later
+// one they would be read as what the new message says -- a backup that failed
+// shown as the one that had completed. A list stored with no mark is believed.
+func (l List) For(message string) List {
+	if len(l) == 0 || l[0].of == "" || l[0].of == mark(message) {
+		return l
+	}
+	return nil
+}
+
+// mark tells one message from another in sixteen characters.
+func mark(message string) string {
+	sum := sha256.Sum256([]byte(message))
+	return hex.EncodeToString(sum[:8])
 }
 
 // Scan reads what Value stored.
@@ -208,5 +244,13 @@ func (l *List) Scan(v any) error {
 	if len(b) == 0 {
 		return nil
 	}
-	return json.Unmarshal(b, (*[]Note)(l))
+	of := ""
+	if i := bytes.IndexByte(b, '['); i > 0 {
+		of, b = string(b[:i]), b[i:]
+	}
+	if err := json.Unmarshal(b, (*[]Note)(l)); err != nil || len(*l) == 0 {
+		return err
+	}
+	(*l)[0].of = of
+	return nil
 }

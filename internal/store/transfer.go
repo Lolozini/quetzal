@@ -87,6 +87,7 @@ func (s *Store) CreateTransferOperation(id uint, direction models.BackupDirectio
 			return ErrTransferChanged
 		}
 		b.ClusterID = &clusterID
+		b.Notes = b.Notes.Beside(b.Message)
 		if err := tx.Create(b).Error; err != nil {
 			return err
 		}
@@ -152,7 +153,7 @@ func (s *Store) CancelServerTransfer(id uint, why note.List) (*models.Server, er
 		t.Cancelled, t.Message, t.Notes = true, why.String(), why.Coded()
 		if err := tx.Model(&models.Backup{}).
 			Where("server_id = ? AND id IN ? AND phase = ?", id, []uint{t.BackupID, t.RestoreID}, models.BackupPending).
-			Updates(map[string]any{"phase": models.BackupFailed, "message": t.Message, "notes": t.Notes, "completed_at": time.Now()}).Error; err != nil {
+			Updates(map[string]any{"phase": models.BackupFailed, "message": t.Message, "notes": t.Notes.Beside(t.Message), "completed_at": time.Now()}).Error; err != nil {
 			return err
 		}
 		return tx.Model(&models.Server{}).Where("id = ?", id).Select("transfer").
@@ -174,7 +175,7 @@ func (s *Store) FinishCancelledTransferOperation(serverID, operationID uint) err
 			return ErrTransferChanged
 		}
 		return tx.Model(&models.Backup{}).Where("id = ? AND server_id = ? AND phase = ?", operationID, serverID, models.BackupRunning).
-			Updates(map[string]any{"phase": models.BackupFailed, "message": t.Message, "notes": t.Notes, "completed_at": time.Now()}).Error
+			Updates(map[string]any{"phase": models.BackupFailed, "message": t.Message, "notes": t.Notes.Beside(t.Message), "completed_at": time.Now()}).Error
 	})
 }
 
