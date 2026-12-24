@@ -135,7 +135,7 @@ const texts: Record<string, (t: TFunc, p: Params) => string> = {
     };
     return `${text}. ${next[p.outcome] ?? ""}`.trim();
   },
-  network_updated: (t, p) => t("published as {expose}, ports: {ports}", p),
+  network_updated: (t, p) => extras(t, t("published as {expose}, ports: {ports}", p), [p.nodePorts && t("node ports chosen: {nodePorts}", p)]),
   no_node_for_data: (t, p) => withDetail(t, t("no node can hold its data"), p),
   no_node_for_game: (t, p) => withDetail(t, t("no node can run it"), p),
   node_not_responding: (t, p) => t("the node {node}, which holds its data, is not responding", p),

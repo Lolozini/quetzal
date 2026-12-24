@@ -1158,6 +1158,15 @@ paths:
                   maxLength: 190
                   description: New display name (trimmed; one line)
                 expose: { $ref: "#/components/schemas/Expose" }
+                nodePorts:
+                  type: object
+                  additionalProperties: { type: integer }
+                  description: >-
+                    Node ports to move ports of the server to, keyed by port
+                    number ({"25565": 30010}); TCP and UDP on one number share
+                    theirs. In the panel's range, and not given to a server
+                    already (409 `node_port_taken`). The ports left out keep
+                    theirs. Administrators with the servers permission only.
                 hibernation: { $ref: "#/components/schemas/Hibernation" }
                 sftp:
                   type: object
@@ -3132,7 +3141,12 @@ components:
         - name_too_long
         - name_without_slug
         - no_pending_email
+        - node_port_out_of_range
+        - node_port_taken
+        - node_port_unknown_port
+        - node_ports_admin_only
         - node_ports_exhausted
+        - node_ports_unused
         - not_found
         - notification_delivery_failed
         - notifications_disabled

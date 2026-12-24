@@ -30,6 +30,9 @@ releases may include breaking changes).
   back otherwise keeps it up. TCP only, as the source of a UDP packet can be
   forged. Off by default, since players behind one
   proxy, NAT or node share an address. See [LIMITS.md](docs/LIMITS.md#wake-on-connect-and-the-proxy).
+- An administrator can choose the node port of a server's port, among the free ones
+  of the panel's range, on the server's page (`nodePorts` in
+  `PATCH /api/servers/{id}`). It was drawn at random, and could not be changed.
 
 ### Changed
 
