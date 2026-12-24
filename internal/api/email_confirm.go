@@ -13,6 +13,7 @@ import (
 	"github.com/lolozini/quetzal/internal/auth"
 	"github.com/lolozini/quetzal/internal/mailtmpl"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/notify"
 	"github.com/lolozini/quetzal/internal/store"
 )
@@ -145,6 +146,6 @@ func (s *Server) handleConfirmEmail(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.audit(r.WithContext(context.WithValue(r.Context(), userCtxKey, u)), 0, "user.email", "confirmed "+u.Email)
+	s.auditNote(r.WithContext(context.WithValue(r.Context(), userCtxKey, u)), 0, "user.email", note.Newf("email_confirmed", note.Params{"email": u.Email}, "confirmed %s", u.Email))
 	writeJSON(w, http.StatusOK, map[string]string{"email": u.Email})
 }

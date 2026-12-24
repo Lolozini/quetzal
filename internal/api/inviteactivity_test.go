@@ -63,7 +63,7 @@ func TestAServersActivityMasksInvitedAddresses(t *testing.T) {
 	for _, path := range []string{"/audit", "/events"} {
 		r := doMethod(t, sees, http.MethodGet, url+path, nil)
 		b, _ := io.ReadAll(r.Body)
-		if r.StatusCode != http.StatusOK || strings.Count(string(b), "@example.com") != 7 {
+		if r.StatusCode != http.StatusOK || strings.Count(string(b), "@example.com") != 9 { // 7 in the text, 2 in the notes
 			t.Fatalf("%s = %d %s", path, r.StatusCode, b)
 		}
 		for _, name := range []string{"carol", "dave", "erin", "frank"} {

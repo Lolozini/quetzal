@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lolozini/quetzal/internal/apierr"
+	"github.com/lolozini/quetzal/internal/note"
 )
 
 // File operations beyond the one-path basics: copying, acting on several
@@ -80,7 +81,7 @@ func (s *Server) handleBulkDelete(w http.ResponseWriter, r *http.Request) {
 		cmd = append(cmd, dir+"/"+f)
 	}
 	err := s.fileJobExec(r, srv, cs, cfg, pod, fileStreamTimeout, cmd, io.Discard)
-	s.auditFiles(r, srv, "files.delete", describeBulk(req.Root, req.Files), err)
+	s.auditFiles(r, srv, "files.delete", bulkNote(req.Root, req.Files, ""), err)
 	if err != nil {
 		writeFileOpError(w, "delete failed", err)
 		return
@@ -118,7 +119,7 @@ func (s *Server) handleBulkMove(w http.ResponseWriter, r *http.Request) {
 		cmd = append(cmd, dir+"/"+f)
 	}
 	err := s.fileJobExec(r, srv, cs, cfg, pod, fileStreamTimeout, cmd, io.Discard)
-	s.auditFiles(r, srv, "files.move", describeBulk(req.Root, req.Files)+" -> "+req.Destination, err)
+	s.auditFiles(r, srv, "files.move", bulkNote(req.Root, req.Files, req.Destination), err)
 	if err != nil {
 		writeFileOpError(w, "move failed", err)
 		return
@@ -187,12 +188,12 @@ func (s *Server) handleCopyFile(w http.ResponseWriter, r *http.Request) {
 	}
 	var out strings.Builder
 	if err := s.fileJobExec(r, srv, cs, cfg, pod, fileStreamTimeout, cmd, &out); err != nil {
-		s.auditFiles(r, srv, "files.copy", strings.TrimPrefix(rel, "/"), err)
+		s.auditFiles(r, srv, "files.copy", note.Text(strings.TrimPrefix(rel, "/")), err)
 		writeFileOpError(w, "copy failed", err)
 		return
 	}
 	name := path.Base(out.String())
-	s.auditFiles(r, srv, "files.copy", strings.TrimPrefix(rel, "/")+" -> "+name, nil)
+	s.auditFiles(r, srv, "files.copy", note.Text(strings.TrimPrefix(rel, "/")+" -> "+name), nil)
 	writeJSON(w, http.StatusOK, map[string]string{"name": name})
 }
 
@@ -221,7 +222,7 @@ func (s *Server) handleCompressFiles(w http.ResponseWriter, r *http.Request) {
 	name := "archive-" + time.Now().UTC().Format("2006-01-02-150405") + ".tar.gz"
 	cmd := append(fileCommand(root, "compress", jail(root, req.Root), name), req.Files...)
 	err := s.fileJobExec(r, srv, cs, cfg, pod, fileStreamTimeout, cmd, io.Discard)
-	s.auditFiles(r, srv, "files.compress", describeBulk(req.Root, req.Files)+" -> "+name, err)
+	s.auditFiles(r, srv, "files.compress", bulkNote(req.Root, req.Files, name), err)
 	if err != nil {
 		writeFileOpError(w, "archive failed", err)
 		return
@@ -286,7 +287,7 @@ func (s *Server) handleDecompressFile(w http.ResponseWriter, r *http.Request) {
 	defer done()
 	cmd := fileCommand(root, "decompress", jail(root, req.Path), format)
 	err := s.fileJobExec(r, srv, cs, cfg, pod, fileStreamTimeout, cmd, io.Discard)
-	s.auditFiles(r, srv, "files.decompress", req.Path, err)
+	s.auditFiles(r, srv, "files.decompress", note.Text(req.Path), err)
 	if err != nil {
 		writeFileOpError(w, "extract failed", err)
 		return
@@ -294,18 +295,26 @@ func (s *Server) handleDecompressFile(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// describeBulk summarises a bulk request for the audit log.
-func describeBulk(root string, files []string) string {
+// bulkNote is what the activity says of a bulk request: the first few names, and
+// how many there are besides. to is where they went, if anywhere.
+func bulkNote(root string, files []string, to string) note.Note {
 	shown := files
 	if len(shown) > 5 {
 		shown = shown[:5]
 	}
+	p := note.Params{"files": shown}
 	d := strings.Join(shown, ", ")
-	if len(files) > len(shown) {
-		d += fmt.Sprintf(" and %d more", len(files)-len(shown))
+	if more := len(files) - len(shown); more > 0 {
+		d += fmt.Sprintf(" and %d more", more)
+		p["more"] = more
 	}
 	if root = strings.Trim(root, "/"); root != "" {
 		d = root + ": " + d
+		p["folder"] = root
 	}
-	return d
+	if to != "" {
+		d += " -> " + to
+		p["to"] = to
+	}
+	return note.Newf("files_selected", p, "%s", d)
 }

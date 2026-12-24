@@ -11,7 +11,7 @@ export type ErrorParams = Record<string, string | number>;
 
 // withDetail puts what another program said, which nobody can translate, after
 // the panel's own words.
-const withDetail = (t: TFunc, text: string, p: ErrorParams) => (p.detail ? t("{text}: {detail}", { text, detail: p.detail }) : text);
+export const withDetail = (t: TFunc, text: string, p: ErrorParams) => (p.detail ? t("{text}: {detail}", { text, detail: p.detail }) : text);
 
 const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   admin_account_superadmin_only: (t) => t("only a superadmin can modify an admin account"),

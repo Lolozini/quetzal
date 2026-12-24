@@ -10,6 +10,9 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+
+	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 )
 
 // The message of a backup or a restore is readable by anyone with view access
@@ -84,4 +87,63 @@ func MessageFor(msg string, databases, files bool) string {
 		return m
 	}
 	return msg
+}
+
+// PublicNotes is what an operation ended with, for whoever can see the server.
+func PublicNotes(b *models.Backup) note.List {
+	return note.Read(PublicMessage(b.Message), NotesFor(b.Message, b.Notes, false, false))
+}
+
+// NotesFor is MessageFor for the notes beside msg: where the message loses the
+// words it quotes, they lose their detail.
+func NotesFor(msg string, notes note.List, databases, files bool) note.List {
+	if MessageFor(msg, databases, files) == msg {
+		return notes
+	}
+	return notes.Without("detail")
+}
+
+// databaseCauses are the sentences the database steps' scripts end with. Their
+// values are the expression's groups, in the order of params.
+var databaseCauses = []struct {
+	code   string
+	params []string
+	says   *regexp.Regexp
+}{
+	{"database_unreachable", []string{"database", "detail"}, regexp.MustCompile(`^could not connect to database (\S+): ?(.*)$`)},
+	{"database_not_listed", []string{"database", "detail"}, regexp.MustCompile(`^could not list what database (\S+) holds: ?(.*)$`)},
+	{"database_not_emptied", []string{"database", "detail"}, regexp.MustCompile(`^database (\S+) could not be emptied: ?(.*)$`)},
+	{"database_not_dumped", []string{"database", "detail"}, regexp.MustCompile(`^database (\S+) could not be dumped: ?(.*)$`)},
+	{"database_not_loaded", []string{"database", "detail"}, regexp.MustCompile(`^database (\S+) could not be loaded, and holds part of the backup: ?(.*)$`)},
+	{"import_stopped", []string{"database", "detail"}, regexp.MustCompile(`^the import stopped, and database (\S+) holds part of the file: ?(.*)$`)},
+	{"backup_without_dump", []string{"database"}, regexp.MustCompile(`^the backup holds no dump of database (\S+)$`)},
+	{"import_file_missing", []string{"file"}, regexp.MustCompile(`^(.+) is not in the server's files$`)},
+	{"import_file_outside", []string{"file"}, regexp.MustCompile(`^(.+) leads outside the server's files$`)},
+	{"import_file_not_regular", []string{"file"}, regexp.MustCompile(`^(.+) is not a file$`)},
+	{"import_file_unreadable", []string{"file"}, regexp.MustCompile(`^(.+) cannot be read$`)},
+	{"import_file_not_gzip", []string{"file"}, regexp.MustCompile(`^(.+) is not a gzip file, or it is damaged$`)},
+}
+
+// databaseNote gives a database step's failure its code.
+func databaseNote(line string) note.Note {
+	for _, c := range databaseCauses {
+		m := c.says.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		p := note.Params{}
+		for i, name := range c.params {
+			p[name] = m[i+1]
+		}
+		return note.Newf(c.code, p, "%s", line)
+	}
+	return outputNote(line)
+}
+
+// outputNote is a failure nothing above explains, in the Job's own words.
+func outputNote(line string) note.Note {
+	if line == "" {
+		return note.Note{}
+	}
+	return note.Newf("job_output", note.Params{"detail": line}, "%s", line)
 }

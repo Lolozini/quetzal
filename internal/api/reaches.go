@@ -7,6 +7,7 @@ import (
 
 	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 )
 
 // maxReaches bounds the servers one server may reach: a proxy in front of a
@@ -82,8 +83,8 @@ func (s *Server) closeLink(r *http.Request, srv, target *models.Server) {
 		log.Printf("server %s: stop it from reaching %s, after an access ended: %v", srv.Slug, target.Slug, err)
 		return
 	}
-	s.audit(r, srv.ID, "server.reaches", "no longer "+target.Slug)
-	s.audit(r, target.ID, "server.reaches", "no longer reached by "+srv.Slug)
+	s.auditNote(r, srv.ID, "server.reaches", note.Newf("link_ended", note.Params{"server": target.Slug}, "no longer %s", target.Slug))
+	s.auditNote(r, target.ID, "server.reaches", note.Newf("link_from_ended", note.Params{"server": srv.Slug}, "no longer reached by %s", srv.Slug))
 }
 
 // closeLinks looks again at the links to srv and from it, once an access to it

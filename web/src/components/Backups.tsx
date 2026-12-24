@@ -1,6 +1,7 @@
 import { useId, FormEvent, useEffect, useState } from "react";
 import { api, Backup, BackupConfig, BackupConfigInput, errorMessage } from "../api";
 import { useT, formatWhen } from "../i18n";
+import { noteText } from "../notes";
 
 // readOnly lists the backups without the means to make, restore or delete one,
 // for a server an administrator has suspended. canDatabases: the user may load
@@ -137,11 +138,11 @@ export function Backups({ id, readOnly = false, canDatabases = false }: { id: nu
                       </div>
                     )}
                   </td>
-                  <td title={b.message}>
+                  <td title={noteText(t, b.message, b.notes)}>
                     <span className={`badge ${phaseClass(b.phase)}`}>{t(b.phase)}</span>
                     {b.message && (
-                      <div className={b.phase === "Failed" || b.message.startsWith("delete failed") ? "error" : "muted"} style={{ fontSize: 11, marginTop: 2, maxWidth: 260 }}>
-                        {b.message}
+                      <div className={b.phase === "Failed" || b.notes?.[0]?.code === "backup_deletion_failed" ? "error" : "muted"} style={{ fontSize: 11, marginTop: 2, maxWidth: 260 }}>
+                        {noteText(t, b.message, b.notes)}
                       </div>
                     )}
                     {b.otherTarget && (

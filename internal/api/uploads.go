@@ -20,6 +20,7 @@ import (
 	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/console"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/store"
 )
 
@@ -318,9 +319,9 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if up.Kind == models.UploadArchive {
-		s.auditFiles(r, srv, "files.extract", up.Path+" ("+up.Format+")", err)
+		s.auditFiles(r, srv, "files.extract", note.Text(up.Path+" ("+up.Format+")"), err)
 	} else {
-		s.auditFiles(r, srv, "files.write", up.Path, err)
+		s.auditFiles(r, srv, "files.write", note.Text(up.Path), err)
 	}
 	if errors.As(err, new(nothingDone)) || err != nil && up.Kind == models.UploadFile {
 		// Everything arrived; only the last step failed, such as the

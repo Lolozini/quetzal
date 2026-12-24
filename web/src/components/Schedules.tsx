@@ -1,6 +1,7 @@
 import { useId, FormEvent, useEffect, useState } from "react";
 import { api, browserTimeZone, Schedule, ScheduleAction, ScheduleInput, ScheduleTask, errorMessage } from "../api";
 import { useT, formatWhen } from "../i18n";
+import { noteText } from "../notes";
 
 // chainOf normalizes a schedule into its task list (legacy single-action
 // schedules carry action/payload instead of tasks).
@@ -146,7 +147,7 @@ export function Schedules({ id, readOnly = false, canSetRetention, visible, onDi
                     {!!s.keepLast && <div className="muted" style={{ fontSize: 12 }}>{t("keeps its last {n} backups", { n: s.keepLast })}</div>}
                   </td>
                   <td>{s.enabled ? fmt(s.nextRun) : "—"}</td>
-                  <td title={s.lastStatus}>{s.lastRun ? fmt(s.lastRun) : t("never")}</td>
+                  <td title={noteText(t, s.lastStatus, s.lastNotes)}>{s.lastRun ? fmt(s.lastRun) : t("never")}</td>
                   <td style={{ whiteSpace: "nowrap" }}>
                     {!readOnly && (
                       <>

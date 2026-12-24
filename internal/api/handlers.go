@@ -34,6 +34,7 @@ import (
 	"github.com/lolozini/quetzal/internal/crypto"
 	"github.com/lolozini/quetzal/internal/egg"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/quantity"
 	"github.com/lolozini/quetzal/internal/reconciler"
 	"github.com/lolozini/quetzal/internal/stats"
@@ -1162,14 +1163,15 @@ func (s *Server) updateServerStartup(r *http.Request, srv *models.Server, startu
 	if err := s.Store.UpdateServerStartup(srv.ID, startup); err != nil {
 		return &httpErr{http.StatusInternalServerError, err}
 	}
-	detail := "back to the template's"
+	detail := note.New("startup_from_template", "back to the template's")
 	if startup != "" {
-		detail = startup
-		if len(detail) > 300 {
-			detail = detail[:300] + "…"
+		text := startup
+		if len(text) > 300 {
+			text = text[:300] + "…"
 		}
+		detail = note.Text(text)
 	}
-	s.audit(r, srv.ID, "server.startup", detail)
+	s.auditNote(r, srv.ID, "server.startup", detail)
 	srv.Startup = startup
 	return nil
 }
@@ -1413,7 +1415,7 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 		if !req.Hibernation.Enabled {
 			srv.Hibernated = false
 		}
-		s.audit(r, srv.ID, "server.hibernation", strconv.FormatBool(req.Hibernation.Enabled))
+		s.auditNote(r, srv.ID, "server.hibernation", onOff(req.Hibernation.Enabled, "true", "false"))
 	}
 	if req.SFTP != nil {
 		if err := s.Store.UpdateServerSFTP(srv.ID, *req.SFTP); err != nil {
@@ -1421,7 +1423,7 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		srv.SFTP = *req.SFTP
-		s.audit(r, srv.ID, "server.sftp", strconv.FormatBool(req.SFTP.Enabled))
+		s.auditNote(r, srv.ID, "server.sftp", onOff(req.SFTP.Enabled, "true", "false"))
 	}
 	if req.Reaches != nil {
 		slugs, herr := s.checkReaches(r, srv, *req.Reaches)
@@ -1439,7 +1441,7 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if target, err := s.Store.GetServerBySlug(slug); err == nil {
-				s.audit(r, target.ID, "server.reaches", "now reached by "+srv.Slug)
+				s.auditNote(r, target.ID, "server.reaches", note.Newf("link_from_added", note.Params{"server": srv.Slug}, "now reached by %s", srv.Slug))
 			}
 		}
 		srv.Reaches = slugs
@@ -1459,7 +1461,7 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		srv.EULAAccepted = *req.EULAAccepted
-		s.audit(r, srv.ID, "server.eula", strconv.FormatBool(*req.EULAAccepted))
+		s.auditNote(r, srv.ID, "server.eula", onOff(*req.EULAAccepted, "true", "false"))
 	}
 	if req.Env != nil {
 		if err := s.updateServerEnv(r, srv, *req.Env); err != nil {
@@ -1533,7 +1535,7 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 	}
 	srv.Expose = expose
 	srv.Ports = ports
-	s.audit(r, srv.ID, "server.update", fmt.Sprintf("expose=%s ports=%d", expose.ServiceType(), len(ports)))
+	s.auditNote(r, srv.ID, "server.update", note.Newf("network_updated", note.Params{"expose": string(expose.ServiceType()), "ports": len(ports)}, "expose=%s ports=%d", expose.ServiceType(), len(ports)))
 	writeJSON(w, http.StatusOK, s.viewOf(userFrom(r.Context()), srv))
 }
 
@@ -1707,19 +1709,23 @@ func (s *Server) handleReinstallServer(w http.ResponseWriter, r *http.Request) {
 		writePowerError(w, err)
 		return
 	}
-	detail := fmt.Sprintf("wipeData=%v", req.WipeData)
+	detail, p := fmt.Sprintf("wipeData=%v", req.WipeData), note.Params{"wipe": req.WipeData}
 	if len(keep) > 0 {
 		detail += " keep=" + strings.Join(keep, ",")
+		p["keep"] = keep
 	}
 	if switching {
+		p["fromTemplate"], p["template"], p["image"] = current.Slug, target.Slug, image
 		detail = fmt.Sprintf("template %s -> %s, image %s, %s", current.Slug, target.Slug, image, detail)
 		if dropStartup {
 			detail += ", its own startup command dropped"
+			p["startupDropped"] = true
 		}
 	} else if image != srv.Image {
+		p["fromImage"], p["image"] = srv.Image, image
 		detail = fmt.Sprintf("image %s -> %s, %s", srv.Image, image, detail)
 	}
-	s.audit(r, srv.ID, "server.reinstall", detail)
+	s.auditNote(r, srv.ID, "server.reinstall", note.Newf("reinstall_requested", p, "%s", detail))
 	status := "reinstalling"
 	if !installs {
 		status = "switched"
@@ -2227,7 +2233,7 @@ func (s *Server) handlePower(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "power_action_invalid", "action must be start|stop|restart|kill")
 		return
 	}
-	s.audit(r, srv.ID, "server.power", req.Action)
+	s.auditNote(r, srv.ID, "server.power", note.Newf("power_requested", note.Params{"action": req.Action}, "%s", req.Action))
 	writeJSON(w, http.StatusOK, map[string]string{"action": req.Action, "result": "accepted"})
 }
 
@@ -2301,7 +2307,7 @@ func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		s.audit(r, srv.ID, "server.wake", "wake-on-connect")
+		s.auditNote(r, srv.ID, "server.wake", note.New("woken_by_connection", "wake-on-connect"))
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

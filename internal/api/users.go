@@ -3,11 +3,9 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +13,7 @@ import (
 	"github.com/lolozini/quetzal/internal/auth"
 	"github.com/lolozini/quetzal/internal/mailtmpl"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/notify"
 	"github.com/lolozini/quetzal/internal/store"
 )
@@ -353,9 +352,9 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	known := map[uint]string{}
+	known := map[uint]note.Note{}
 	for i := range granted {
-		if k := s.passwordsKnown(granted[i].ServerID, target.ID, nil); k != "" {
+		if k := s.passwordsKnown(granted[i].ServerID, target.ID, nil); k.Code != "" {
 			known[granted[i].ServerID] = k
 		}
 	}
@@ -411,13 +410,14 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeRefusal(w, err)
 		return
 	}
-	detail := target.Username
+	detail := note.Text(target.Username)
 	if owned > 0 {
-		detail = fmt.Sprintf("%s (%d server(s) reassigned to %s)", target.Username, owned, me.Username)
+		detail = note.Newf("user_deleted_reassigned", note.Params{"username": target.Username, "servers": owned, "to": me.Username},
+			"%s (%d server(s) reassigned to %s)", target.Username, owned, me.Username)
 	}
-	s.audit(r, 0, "user.delete", detail)
+	s.auditNote(r, 0, "user.delete", detail)
 	for id, k := range known {
-		s.audit(r, id, "access.revoke", target.Username+k)
+		s.auditNote(r, id, "access.revoke", note.Newf("access_revoked", note.Params{"username": target.Username}, "%s", target.Username), k)
 	}
 	for i := range could {
 		if could[i].OwnerID != target.ID { // those have a new owner, an administrator
@@ -576,7 +576,7 @@ func (s *Server) handleSetMyEmail(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		s.audit(r, 0, "user.email", "cleared")
+		s.auditNote(r, 0, "user.email", note.New("email_cleared", "cleared"))
 		s.noticeToPreviousAddress(r, u, previous, "", mailtmpl.EmailChangeNotice)
 	default:
 		// Whether another account has the address is not this account's to
@@ -598,7 +598,7 @@ func (s *Server) handleSetMyEmail(w http.ResponseWriter, r *http.Request) {
 			}
 			// The address password resets go to: changing it and then asking
 			// for a reset is how a stolen session becomes a stolen account.
-			s.audit(r, 0, "user.email", "confirmation sent to "+email)
+			s.auditNote(r, 0, "user.email", note.Newf("email_confirmation_sent", note.Params{"email": email}, "confirmation sent to %s", email))
 			s.noticeToPreviousAddress(r, u, previous, email, mailtmpl.EmailChangeNotice)
 			break
 		}
@@ -797,7 +797,8 @@ func (s *Server) handleGrantAccess(w http.ResponseWriter, r *http.Request) {
 		writeRefusal(w, err)
 		return
 	}
-	s.audit(r, srv.ID, "access.grant", target.Username+": "+strings.Join(perms, ",")+known)
+	s.auditNote(r, srv.ID, "access.grant", note.Newf("access_granted", note.Params{"username": target.Username, "permissions": perms},
+		"%s: %s", target.Username, strings.Join(perms, ",")), known)
 	if before != nil && before.Has(models.PermSettings) && !slices.Contains(perms, models.PermSettings) {
 		s.closeLinks(r, srv)
 	}
@@ -819,7 +820,7 @@ func (s *Server) handleRevokeAccess(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.audit(r, srv.ID, "access.revoke", strconv.FormatUint(uint64(uid), 10)+known)
+	s.auditNote(r, srv.ID, "access.revoke", note.Newf("access_revoked", note.Params{"user": uid}, "%d", uid), known)
 	s.closeLinks(r, srv)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -828,15 +829,15 @@ func (s *Server) handleRevokeAccess(w http.ResponseWriter, r *http.Request) {
 // read the passwords of its databases no longer may, keeping only the
 // permissions keep: they go on working for whoever noted them. Changing them is
 // left to the owner, as the game has to be given the new ones.
-func (s *Server) passwordsKnown(serverID, userID uint, keep []string) string {
+func (s *Server) passwordsKnown(serverID, userID uint, keep []string) note.Note {
 	a, err := s.Store.GetServerAccess(serverID, userID)
 	if err != nil || !a.Has(models.PermDatabases) || slices.Contains(keep, models.PermDatabases) {
-		return ""
+		return note.Note{}
 	}
 	if ds, err := s.Store.ListServerDatabases(serverID); err != nil || len(ds) == 0 {
-		return ""
+		return note.Note{}
 	}
-	return "; could read the passwords of the server's databases: rotate them"
+	return note.New("database_passwords_known", "could read the passwords of the server's databases: rotate them")
 }
 
 // ---- audit ----
@@ -853,7 +854,7 @@ func (s *Server) handleServerAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i := range es {
-		es[i].Detail = maskInvited(es[i].Action, es[i].Detail)
+		es[i].Detail, es[i].Notes = maskInvited(es[i].Action, es[i].Detail), maskInvitedNotes(es[i].Action, es[i].Notes)
 	}
 	total, _ := s.Store.CountAudit(srv.ID)
 	writeCount(w, total)

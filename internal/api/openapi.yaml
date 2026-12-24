@@ -2803,6 +2803,178 @@ components:
             The values the sentence holds (a limit, a variable's name), when it
             holds any. "detail" is the text of an error that comes from elsewhere
             (Kubernetes, a mail server, a parser).
+    Note:
+      type: object
+      required: [code]
+      description: |
+        One thing a message says, for programs: the message is an English
+        sentence whose wording may change. A message whose words come from
+        elsewhere, or were stored before the codes, has no notes.
+      properties:
+        code: { $ref: "#/components/schemas/NoteCode" }
+        params:
+          type: object
+          additionalProperties: true
+          description: |
+            The values the sentence holds. "detail" is text from elsewhere
+            (Kubernetes, restic, a database client); it is left out for whoever
+            may not read it, as it is from the message.
+        cause:
+          type: array
+          items: { $ref: "#/components/schemas/Note" }
+    NoteCode:
+      type: string
+      description: |
+        A stable name for what a note says. A code keeps its meaning; new ones
+        appear, so fall back on the message for one you do not know.
+      enum:
+        - access_granted
+        - access_granted_by_invitation
+        - access_revoked
+        - admin_role_removed
+        - backup_completed
+        - backup_credentials_unreadable
+        - backup_deletion_failed
+        - backup_failed
+        - backup_keep_last
+        - backup_other_target
+        - backup_target_set
+        - backup_without_dump
+        - backups_not_configured
+        - cluster_new_kubeconfig
+        - container_config_failed
+        - container_crash_loop
+        - container_create_failed
+        - container_exited
+        - container_restarted
+        - container_waiting
+        - database_host_gone
+        - database_host_image
+        - database_not_dumped
+        - database_not_emptied
+        - database_not_listed
+        - database_not_loaded
+        - database_password_unreadable
+        - database_passwords_known
+        - database_unreachable
+        - databases_not_restored
+        - dumps_limit
+        - email_cleared
+        - email_confirmation_sent
+        - email_confirmed
+        - file_operation_failed
+        - files_selected
+        - game_exited
+        - game_out_of_memory
+        - ignore_file_invalid
+        - ignore_file_unreadable
+        - image_name_invalid
+        - image_pull_failed
+        - import_completed
+        - import_database_gone
+        - import_failed
+        - import_file_missing
+        - import_file_not_gzip
+        - import_file_not_regular
+        - import_file_outside
+        - import_file_unreadable
+        - import_requested
+        - import_server_running
+        - import_stopped
+        - install_step_failed
+        - install_step_running
+        - job_failed
+        - job_missing
+        - job_missing_pods_remain
+        - job_output
+        - job_replaced
+        - job_unreadable
+        - link_ended
+        - link_from_added
+        - link_from_ended
+        - namespaces_orphaned
+        - network_updated
+        - no_node_for_data
+        - no_node_for_game
+        - node_not_responding
+        - node_ports_exhausted
+        - object_failed
+        - object_refused
+        - operation_cancelled
+        - operation_evicted
+        - operation_memory_limit
+        - operation_server_suspended
+        - pod_refused
+        - port_moved
+        - power_requested
+        - reinstall_requested
+        - repository_password_wrong
+        - restarting
+        - restore_completed
+        - restore_exclusions_unreadable
+        - restore_failed
+        - restore_requested
+        - restore_volume_busy
+        - restored_backup_gone
+        - schedule_crashed
+        - schedule_empty
+        - schedule_overdue
+        - schedule_ran
+        - schedule_resumed
+        - schedule_saved
+        - schedule_server_deleted
+        - schedule_server_unreadable
+        - schedule_task
+        - scratch_limit
+        - server_crashed
+        - server_hibernated
+        - server_not_found
+        - server_out_of_memory
+        - server_running
+        - server_stopped
+        - sftp_no_image
+        - sftp_port_moved
+        - startup_from_template
+        - startup_line_awaited
+        - startup_line_invalid
+        - startup_line_missed
+        - startup_line_not_awaited
+        - stop_failed
+        - stop_refused
+        - store_bucket_missing
+        - store_certificate_untrusted
+        - store_keys_refused
+        - store_name_unresolved
+        - store_plain_http
+        - store_refused_connection
+        - store_unreachable
+        - task_backup_deleted
+        - task_backup_failed
+        - task_backup_unfinished
+        - task_failed
+        - task_ok
+        - task_server_unavailable
+        - task_skipped_suspended
+        - task_skipped_transfer
+        - task_unknown
+        - template_copied
+        - template_replaced
+        - template_updated
+        - transfer_backup_failed
+        - transfer_backup_lost
+        - transfer_cancel_requested
+        - transfer_cancelled
+        - transfer_cancelling
+        - transfer_completed
+        - transfer_requested
+        - transfer_restore_failed
+        - transfer_restore_lost
+        - turned_off
+        - turned_on
+        - two_factor_policy
+        - user_created_by_invitation
+        - user_deleted_reassigned
+        - woken_by_connection
     ErrorCode:
       type: string
       description: |
@@ -3293,6 +3465,7 @@ components:
               protocol: { type: string, enum: [TCP, UDP] }
               address: { type: string, description: Where it is reached from }
               primary: { type: boolean }
+        notes: { type: array, items: { $ref: "#/components/schemas/Note" }, description: What message says, as codes }
         message:
           type: string
           description: >-
@@ -3380,6 +3553,7 @@ components:
         targetCluster: { type: integer }
         prevState: { type: string, enum: [Running, Stopped, Suspended] }
         startedAt: { type: string, format: date-time }
+        notes: { type: array, items: { $ref: "#/components/schemas/Note" }, description: What message says, as codes }
         message: { type: string }
         cancelled:
           type: boolean
@@ -3492,6 +3666,7 @@ components:
         phase: { type: string, enum: [Pending, Running, Succeeded, Failed] }
         path: { type: string }
         wipe: { type: boolean }
+        notes: { type: array, items: { $ref: "#/components/schemas/Note" }, description: What message says, as codes }
         message: { type: string, description: Why it failed, naming the line of the file when the client says }
         createdAt: { type: string, format: date-time }
         completedAt: { type: string, format: date-time }
@@ -3640,6 +3815,7 @@ components:
         keepLast: { type: integer, description: "Backups of this schedule to keep, counted apart from the server's others; absent when they follow the panel's retention" }
         nextRun: { type: string, format: date-time }
         lastRun: { type: string, format: date-time }
+        lastNotes: { type: array, items: { $ref: "#/components/schemas/Note" }, description: What lastStatus says, as codes }
         lastStatus: { type: string }
         run:
           type: object
@@ -3655,6 +3831,7 @@ components:
             done:
               type: array
               items: { type: string }
+            notes: { type: array, items: { $ref: "#/components/schemas/Note" }, description: What done says, as codes }
     ScheduleInput:
       type: object
       required: [name, cron, enabled]
@@ -3702,6 +3879,7 @@ components:
             succeeds, or returns to Succeeded carrying the reason it could not.
         sourceId: { type: integer }
         sizeBytes: { type: integer, format: int64 }
+        notes: { type: array, items: { $ref: "#/components/schemas/Note" }, description: What message says, as codes }
         message:
           type: string
           description: >-
@@ -3847,6 +4025,7 @@ components:
           type: string
           description: Slug of the server the action targeted, resolved at read time (global log only).
         action: { type: string }
+        notes: { type: array, items: { $ref: "#/components/schemas/Note" }, description: What detail says, as codes }
         detail: { type: string }
     Event:
       type: object
@@ -3857,6 +4036,7 @@ components:
         serverId: { type: integer }
         userId: { type: integer }
         username: { type: string }
+        notes: { type: array, items: { $ref: "#/components/schemas/Note" }, description: What message says, as codes }
         message: { type: string }
         data:
           type: object

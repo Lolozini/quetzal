@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/store"
 )
 
@@ -88,11 +89,12 @@ func (s *Server) handleImportDatabase(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	detail := fmt.Sprintf("%s into %s", rel, d.DatabaseName)
+	detail, what := fmt.Sprintf("%s into %s", rel, d.DatabaseName), note.Params{"file": rel, "database": d.DatabaseName}
 	if wipe {
 		detail += ", emptied first"
+		what["wipe"] = true
 	}
-	s.audit(r, srv.ID, "database.import", detail)
+	s.auditNote(r, srv.ID, "database.import", note.Newf("import_requested", what, "%s", detail))
 	writeJSON(w, http.StatusAccepted, b)
 }
 
@@ -155,6 +157,9 @@ func importView(b models.Backup) map[string]any {
 	}
 	if b.Message != "" {
 		v["message"] = b.Message
+	}
+	if len(b.Notes) > 0 {
+		v["notes"] = b.Notes
 	}
 	if b.CompletedAt != nil {
 		v["completedAt"] = b.CompletedAt

@@ -16,7 +16,7 @@ func TestEveryEmittedEventIsInTheCatalog(t *testing.T) {
 	files, _ := filepath.Glob("../*/*.go")
 	cmds, _ := filepath.Glob("../../cmd/*/*.go")
 	patterns := []*regexp.Regexp{
-		regexp.MustCompile(`\.audit\(.*?, "([a-z0-9.-]+)"`),
+		regexp.MustCompile(`\.audit(?:Note)?\(.*?, "([a-z0-9.-]+)"`),
 		regexp.MustCompile(`\.emit\(.*?, "([a-z0-9.-]+)"`),
 		regexp.MustCompile(`saveImport\(w, r, [^,]+, "([a-z0-9.-]+)"`),
 		regexp.MustCompile(`\bEvent[A-Z]\w*\s*=\s*"([a-z0-9.-]+)"`),

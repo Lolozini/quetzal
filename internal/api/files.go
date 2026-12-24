@@ -24,6 +24,7 @@ import (
 	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/console"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/reconciler"
 )
 
@@ -598,7 +599,7 @@ func (s *Server) handleExtractArchive(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), extractTimeout)
 	defer cancel()
 	err := s.spoolBody(ctx, r, srv, cs, cfg, pod, root, dir, format, body)
-	s.auditFiles(r, srv, "files.extract", relParam(r)+" ("+format+")", err)
+	s.auditFiles(r, srv, "files.extract", note.Text(relParam(r)+" ("+format+")"), err)
 	if err != nil {
 		writeFileOpError(w, "extract failed", err)
 		return
@@ -667,7 +668,7 @@ func (s *Server) handleWriteFile(w http.ResponseWriter, r *http.Request) {
 			err = again
 		}
 	}
-	s.auditFiles(r, srv, "files.write", relParam(r), err)
+	s.auditFiles(r, srv, "files.write", note.Text(relParam(r)), err)
 	if err != nil {
 		writeFileOpError(w, "write failed", err)
 		return
@@ -682,7 +683,7 @@ func (s *Server) handleMkdir(w http.ResponseWriter, r *http.Request) {
 	}
 	full := jail(root, r.URL.Query().Get("path"))
 	err := s.fileJobExec(r, srv, cs, cfg, pod, fileOpTimeout, fileCommand(root, "mkdir", full), io.Discard)
-	s.auditFiles(r, srv, "files.mkdir", relParam(r), err)
+	s.auditFiles(r, srv, "files.mkdir", note.Text(relParam(r)), err)
 	if err != nil {
 		writeFileOpError(w, "mkdir failed", err)
 		return
@@ -702,7 +703,7 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 	}
 	full := jail(root, rel)
 	err := s.fileJobExec(r, srv, cs, cfg, pod, fileStreamTimeout, fileCommand(root, "delete", full), io.Discard)
-	s.auditFiles(r, srv, "files.delete", rel, err)
+	s.auditFiles(r, srv, "files.delete", note.Text(rel), err)
 	if err != nil {
 		writeFileOpError(w, "delete failed", err)
 		return
@@ -723,7 +724,7 @@ func (s *Server) handleRenameFile(w http.ResponseWriter, r *http.Request) {
 	}
 	to := jail(root, toRel)
 	err := s.fileJobExec(r, srv, cs, cfg, pod, fileOpTimeout, fileCommand(root, "rename", from, to), io.Discard)
-	s.auditFiles(r, srv, "files.rename", relParam(r)+" -> "+toRel, err)
+	s.auditFiles(r, srv, "files.rename", note.Text(relParam(r)+" -> "+toRel), err)
 	if err != nil {
 		writeFileOpError(w, "rename failed", err)
 		return

@@ -14,6 +14,7 @@ import (
 	"github.com/lolozini/quetzal/internal/cluster"
 	"github.com/lolozini/quetzal/internal/egg"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/store"
 )
 
@@ -183,11 +184,11 @@ func (s *Server) handleUpdateCluster(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	detail := c.Slug
+	detail := note.Text(c.Slug)
 	if req.Kubeconfig != "" {
-		detail += " (new kubeconfig)"
+		detail = note.Newf("cluster_new_kubeconfig", note.Params{"cluster": c.Slug}, "%s (new kubeconfig)", c.Slug)
 	}
-	s.audit(r, 0, "cluster.update", detail)
+	s.auditNote(r, 0, "cluster.update", detail)
 	updated, _ := s.Store.GetCluster(c.ID)
 	writeJSON(w, http.StatusOK, updated)
 }

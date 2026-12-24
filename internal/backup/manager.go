@@ -22,6 +22,7 @@ import (
 	"github.com/lolozini/quetzal/internal/cluster"
 	"github.com/lolozini/quetzal/internal/dbprovision"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/reconciler"
 	"github.com/lolozini/quetzal/internal/store"
 )
@@ -102,12 +103,13 @@ func (m *Manager) processPending(ctx context.Context) {
 	}
 	// A database import talks to the database alone, and runs whether backups
 	// are configured or not; everything else needs the target.
-	var access, secret, pass, unusable string
+	var access, secret, pass string
+	var unusable note.Note
 	cfg, err := m.Store.GetBackupConfig()
 	if err != nil {
-		unusable = "backups are not configured"
+		unusable = note.New("backups_not_configured", "backups are not configured")
 	} else if access, secret, pass, err = m.Store.BackupSecrets(cfg); err != nil {
-		unusable = "decrypt backup credentials: " + err.Error()
+		unusable = note.Newf("backup_credentials_unreadable", note.Params{"detail": err.Error()}, "decrypt backup credentials: %v", err)
 	}
 	// Serialize per server: never run two operations for the same server at once
 	// (they would contend on that server's restic repository lock, or load a
@@ -125,12 +127,12 @@ func (m *Manager) processPending(ctx context.Context) {
 			continue
 		}
 		imports := b.Direction == models.DirDatabaseImport
-		if !imports && unusable != "" {
+		if !imports && unusable.Code != "" {
 			m.finish(b, models.BackupFailed, 0, unusable)
 			continue
 		}
 		if err != nil {
-			m.finish(b, models.BackupFailed, 0, "server not found")
+			m.finish(b, models.BackupFailed, 0, note.New("server_not_found", "server not found"))
 			continue
 		}
 		if tr := srv.Transfer; tr != nil && (tr.Cancelled || (tr.BackupID != b.ID && tr.RestoreID != b.ID)) {
@@ -142,7 +144,7 @@ func (m *Manager) processPending(ctx context.Context) {
 		// target can change between the request and this tick.
 		if b.Direction == models.DirRestore {
 			if src, err := m.Store.GetBackup(b.SourceID); err == nil && src.Target != "" && src.Target != TargetID(cfg) {
-				m.finish(b, models.BackupFailed, 0, OtherTargetMessage)
+				m.finish(b, models.BackupFailed, 0, note.New("backup_other_target", OtherTargetMessage))
 				continue
 			}
 		}
@@ -170,7 +172,7 @@ func (m *Manager) processPending(ctx context.Context) {
 				// rather than left to run whenever the pod goes -- days later,
 				// over everything the game wrote meanwhile.
 				if m.now().Sub(b.CreatedAt) > restoreWait {
-					m.finish(b, models.BackupFailed, 0, fmt.Sprintf(
+					m.finish(b, models.BackupFailed, 0, note.Newf("restore_volume_busy", note.Params{"minutes": int(restoreWait / time.Minute)},
 						"it never started: the server's data was still in use %s after the request, so nothing was restored", restoreWait))
 				}
 				continue
@@ -187,7 +189,7 @@ func (m *Manager) processPending(ctx context.Context) {
 			}
 			if up {
 				if m.now().Sub(b.CreatedAt) > restoreWait {
-					m.finish(b, models.BackupFailed, 0, fmt.Sprintf(
+					m.finish(b, models.BackupFailed, 0, note.Newf("import_server_running", note.Params{"minutes": int(restoreWait / time.Minute)},
 						"it never started: the server was still running %s after the request, so nothing was imported", restoreWait))
 				}
 				continue
@@ -205,18 +207,18 @@ func (m *Manager) processPending(ctx context.Context) {
 			}
 		}
 		dbs, err := m.operationDatabases(srv, b)
-		var stop opFailure
+		var stop note.Note
 		if errors.As(err, &stop) {
-			m.finish(b, models.BackupFailed, 0, stop.msg)
+			m.finish(b, models.BackupFailed, 0, stop)
 			continue
 		}
 		if err != nil {
 			log.Printf("backup %d: %v (retrying)", b.ID, err)
 			continue
 		}
-		excludes, ignored, note, err := m.exclusions(ctx, clients, srv, b)
+		excludes, ignored, ignoreNotes, err := m.exclusions(ctx, clients, srv, b)
 		if errors.As(err, &stop) {
-			m.finish(b, models.BackupFailed, 0, stop.msg)
+			m.finish(b, models.BackupFailed, 0, stop)
 			continue
 		}
 		if err != nil {
@@ -256,7 +258,7 @@ func (m *Manager) processPending(ctx context.Context) {
 			log.Printf("backup %d: encode Job: %v", b.ID, err)
 			continue
 		}
-		claimed, err := m.Store.ClaimBackup(b.ID, JobName(p), target, names, ignored, note, string(intent), clusterID)
+		claimed, err := m.Store.ClaimBackup(b.ID, JobName(p), target, names, ignored, ignoreNotes, string(intent), clusterID)
 		if err != nil {
 			log.Printf("backup: claim %d: %v", b.ID, err)
 			continue
@@ -268,8 +270,8 @@ func (m *Manager) processPending(ctx context.Context) {
 		if ignored != "" {
 			b.Ignored = ignored
 		}
-		if note != "" {
-			b.Message = note
+		if len(ignoreNotes) > 0 {
+			b.Message, b.Notes = plainNotes(ignoreNotes)
 		}
 		if target != "" {
 			b.Target = target
@@ -326,7 +328,7 @@ func (m *Manager) processRunning(ctx context.Context) {
 			continue // transient; retry next tick
 		}
 		if b.JobUID != "" && b.JobUID != string(job.UID) {
-			m.holdOperation(b, "the operation Job was replaced; an administrator must inspect its pods before releasing the server")
+			m.holdOperation(b, "job_replaced", "the operation Job was replaced; an administrator must inspect its pods before releasing the server")
 			continue
 		}
 		if job.Spec.TTLSecondsAfterFinished != nil {
@@ -346,30 +348,32 @@ func (m *Manager) processRunning(ctx context.Context) {
 		switch {
 		case done:
 			size := int64(0)
-			msg := m.restoreNote(b)
+			said := note.Of(m.restoreNote(b))
 			if b.Direction == models.DirBackup {
 				size = ParseBackupSize(podLogs(ctx, cs, srv.Namespace, b.JobName))
-				msg = b.Message // why it copied every file, when it did
+				said = note.Read(b.Message, b.Notes) // why it copied every file, when it did
 			}
-			if err := m.complete(b, models.BackupSucceeded, size, msg, retentionPolicy(job)); err != nil {
+			if err := m.complete(b, models.BackupSucceeded, size, said, retentionPolicy(job)); err != nil {
 				continue
 			}
 			m.cleanupFinished(ctx, cs, srv.Namespace, b)
 		case failed:
-			step, logs := failedStep(ctx, cs, srv.Namespace, b.JobName)
-			var msg string
-			if isDatabaseContainer(step) {
-				msg = databaseFailure(logs)
-				log.Printf("backup: %s #%d of %s failed in %s: %s", b.Direction, b.ID, srv.Slug, step, msg)
-			} else {
+			step, logs, said := failedStep(ctx, cs, srv.Namespace, b.JobName)
+			switch {
+			case said.Code != "":
+				log.Printf("backup: %s #%d of %s failed: %s", b.Direction, b.ID, srv.Slug, said)
+			case isDatabaseContainer(step):
+				said = databaseNote(databaseFailure(logs))
+				log.Printf("backup: %s #%d of %s failed in %s: %s", b.Direction, b.ID, srv.Slug, step, said)
+			default:
 				repo := jobRepository(ctx, cs, srv.Namespace, b.ID, Repository(cfg, srv.Slug))
 				log.Printf("backup: %s #%d of %s failed: %s", b.Direction, b.ID, srv.Slug, failureLine(logs, repo))
-				msg = failureMessage(logs, repo)
+				said = failureNote(logs, repo)
 			}
-			if msg == "" {
-				msg = string(b.Direction) + " job failed"
+			if said.Code == "" {
+				said = note.Newf("job_failed", note.Params{"direction": b.Direction}, "%s job failed", b.Direction)
 			}
-			if err := m.finish(b, models.BackupFailed, 0, msg); err != nil {
+			if err := m.finish(b, models.BackupFailed, 0, said); err != nil {
 				continue
 			}
 			m.cleanupFinished(ctx, cs, srv.Namespace, b)
@@ -388,7 +392,7 @@ func operationCluster(b *models.Backup, srv *models.Server) uint {
 // here expires automatically: it is the evidence needed to commit the result.
 func (m *Manager) resumeSubmission(ctx context.Context, cs kubernetes.Interface, ns string, b *models.Backup) {
 	if b.JobUID != "" || b.JobSpec == "" {
-		m.holdOperation(b, "the operation Job is missing; an administrator must inspect and drain its pods before releasing the server (the operation will not be replayed)")
+		m.holdOperation(b, "job_missing", "the operation Job is missing; an administrator must inspect and drain its pods before releasing the server (the operation will not be replayed)")
 		return
 	}
 	pods, err := cs.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: "job-name=" + b.JobName})
@@ -396,12 +400,12 @@ func (m *Manager) resumeSubmission(ctx context.Context, cs kubernetes.Interface,
 		return
 	}
 	if len(pods.Items) != 0 {
-		m.holdOperation(b, "the operation Job is missing but its pods remain; an administrator must recover the Job evidence before releasing the server")
+		m.holdOperation(b, "job_missing_pods_remain", "the operation Job is missing but its pods remain; an administrator must recover the Job evidence before releasing the server")
 		return
 	}
 	var job batchv1.Job
 	if err := json.Unmarshal([]byte(b.JobSpec), &job); err != nil {
-		m.holdOperation(b, "the stored operation Job cannot be decoded; administrator intervention is required")
+		m.holdOperation(b, "job_unreadable", "the stored operation Job cannot be decoded; administrator intervention is required")
 		return
 	}
 	created, err := cs.BatchV1().Jobs(ns).Create(ctx, &job, metav1.CreateOptions{})
@@ -416,10 +420,10 @@ func (m *Manager) resumeSubmission(ctx context.Context, cs kubernetes.Interface,
 	}
 }
 
-func (m *Manager) holdOperation(b *models.Backup, message string) {
+func (m *Manager) holdOperation(b *models.Backup, code, message string) {
 	if err := m.Store.DB().Model(&models.Backup{}).
 		Where("id = ? AND phase = ?", b.ID, models.BackupRunning).
-		Update("message", message).Error; err != nil {
+		Updates(map[string]any{"message": message, "notes": note.Of(note.New(code, message))}).Error; err != nil {
 		log.Printf("backup %d: record blocked operation: %v", b.ID, err)
 	}
 }
@@ -445,16 +449,12 @@ func retentionPolicy(job *batchv1.Job) int {
 	return 0
 }
 
-// opFailure ends an operation that cannot run as asked -- its database, or
-// that database's host, is gone -- where any other error is waited out.
-type opFailure struct{ msg string }
-
-func (e opFailure) Error() string { return e.msg }
-
 // operationDatabases resolves the databases an operation works on: every
 // database of the server for a backup; for a restore asked for them, those of
 // its snapshot the server still has (by name); for an import, the one it
-// loads.
+// loads. A note.Note ends an operation that cannot run as asked -- its
+// database, or that database's host, is gone -- where any other error is waited
+// out.
 func (m *Manager) operationDatabases(srv *models.Server, b *models.Backup) ([]DatabaseParams, error) {
 	var dbs []models.ServerDatabase
 	switch {
@@ -467,7 +467,7 @@ func (m *Manager) operationDatabases(srv *models.Server, b *models.Backup) ([]Da
 	case b.Direction == models.DirRestore && b.WithDatabases:
 		src, err := m.Store.GetBackup(b.SourceID)
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, opFailure{"the backup it restores no longer exists"}
+			return nil, note.New("restored_backup_gone", "the backup it restores no longer exists")
 		}
 		if err != nil {
 			return nil, fmt.Errorf("read the backup: %w", err)
@@ -484,7 +484,7 @@ func (m *Manager) operationDatabases(srv *models.Server, b *models.Backup) ([]Da
 	case b.Direction == models.DirDatabaseImport:
 		d, err := m.Store.GetServerDatabase(b.DatabaseID)
 		if errors.Is(err, store.ErrNotFound) || (err == nil && d.ServerID != srv.ID) {
-			return nil, opFailure{"the database it was to load no longer exists"}
+			return nil, note.New("import_database_gone", "the database it was to load no longer exists")
 		}
 		if err != nil {
 			return nil, fmt.Errorf("read the database: %w", err)
@@ -496,14 +496,14 @@ func (m *Manager) operationDatabases(srv *models.Server, b *models.Backup) ([]Da
 		d := &dbs[i]
 		host, err := m.Store.GetDatabaseHost(d.HostID)
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, opFailure{fmt.Sprintf("the host of database %s no longer exists", d.DatabaseName)}
+			return nil, note.Newf("database_host_gone", note.Params{"database": d.DatabaseName}, "the host of database %s no longer exists", d.DatabaseName)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("read the host of database %s: %w", d.DatabaseName, err)
 		}
 		pw, err := m.Store.ServerDatabasePassword(d)
 		if err != nil {
-			return nil, opFailure{fmt.Sprintf("the password of database %s cannot be read: %v", d.DatabaseName, err)}
+			return nil, note.Newf("database_password_unreadable", note.Params{"database": d.DatabaseName, "detail": err.Error()}, "the password of database %s cannot be read: %v", d.DatabaseName, err)
 		}
 		// A managed host's own image: the admin's choice of registry and
 		// release, already on the cluster. Any other host is reached with the
@@ -527,10 +527,10 @@ func (m *Manager) operationDatabases(srv *models.Server, b *models.Backup) ([]Da
 
 // exclusions is what an operation leaves alone, as restic exclude patterns: a
 // backup, the paths its server's IgnoreFile lists, with the list to record
-// and, when the list cannot be applied, the note that says why the backup
+// and, when the list cannot be applied, the notes that say why the backup
 // copies every file instead; a restore, the paths its snapshot left out. An
-// opFailure ends the operation; another error asks to come back next tick.
-func (m *Manager) exclusions(ctx context.Context, c cluster.Clients, srv *models.Server, b *models.Backup) (excludes, ignored, note string, err error) {
+// note.Note as an error ends the operation; another error asks to come back next tick.
+func (m *Manager) exclusions(ctx context.Context, c cluster.Clients, srv *models.Server, b *models.Backup) (excludes, ignored string, notes note.List, err error) {
 	switch {
 	case b.Direction == models.DirBackup && !b.Full:
 		read := m.ReadIgnore
@@ -540,35 +540,35 @@ func (m *Manager) exclusions(ctx context.Context, c cluster.Clients, srv *models
 		list, rerr := read(ctx, c, srv, m.dataRoot(srv))
 		switch {
 		case errors.Is(rerr, errNoDataManager) && m.now().Sub(b.CreatedAt) < ignoreWait:
-			return "", "", "", rerr
+			return "", "", nil, rerr
 		case rerr != nil:
-			return "", "", fmt.Sprintf("every file was copied: %s could not be read: %v", IgnoreFile, rerr), nil
+			return "", "", note.Of(note.Newf("ignore_file_unreadable", note.Params{"file": IgnoreFile, "detail": rerr.Error()}, "every file was copied: %s could not be read: %v", IgnoreFile, rerr)), nil
 		}
 		ex, xerr := ResticExcludes(list, mountPath)
 		if xerr != nil {
-			return "", "", fmt.Sprintf("every file was copied: %s was not applied: %v", IgnoreFile, xerr), nil
+			return "", "", note.Of(note.Newf("ignore_file_invalid", note.Params{"file": IgnoreFile, "detail": xerr.Error()}, "every file was copied: %s was not applied: %v", IgnoreFile, xerr)), nil
 		}
 		if ex == "" {
-			return "", "", "", nil
+			return "", "", nil, nil
 		}
-		return ex, list, "", nil
+		return ex, list, nil, nil
 	case b.Direction == models.DirRestore:
 		src, gerr := m.Store.GetBackup(b.SourceID)
 		if errors.Is(gerr, store.ErrNotFound) {
-			return "", "", "", opFailure{"the backup it restores is gone"}
+			return "", "", nil, note.New("restored_backup_gone", "the backup it restores is gone")
 		}
 		if gerr != nil {
-			return "", "", "", gerr
+			return "", "", nil, gerr
 		}
 		ex, xerr := ResticExcludes(src.Ignored, "")
 		if xerr != nil {
 			// Restored without them, the volume would lose what the snapshot
 			// left out: the game's own files, as often as not.
-			return "", "", "", opFailure{fmt.Sprintf("nothing was restored: the paths backup #%d left out could not be read back: %v", src.ID, xerr)}
+			return "", "", nil, note.Newf("restore_exclusions_unreadable", note.Params{"backup": src.ID, "detail": xerr.Error()}, "nothing was restored: the paths backup #%d left out could not be read back: %v", src.ID, xerr)
 		}
-		return ex, "", "", nil
+		return ex, "", nil, nil
 	}
-	return "", "", "", nil
+	return "", "", nil, nil
 }
 
 // dataRoot is where a server's data manager mounts its files: the template's
@@ -582,13 +582,13 @@ func (m *Manager) dataRoot(srv *models.Server) string {
 
 // restoreNote says which of its snapshot's databases a restore did not load
 // back: those the server no longer has.
-func (m *Manager) restoreNote(b *models.Backup) string {
+func (m *Manager) restoreNote(b *models.Backup) note.Note {
 	if b.Direction != models.DirRestore || !b.WithDatabases {
-		return ""
+		return note.Note{}
 	}
 	src, err := m.Store.GetBackup(b.SourceID)
 	if err != nil {
-		return ""
+		return note.Note{}
 	}
 	var gone []string
 	for _, name := range src.Databases {
@@ -598,11 +598,11 @@ func (m *Manager) restoreNote(b *models.Backup) string {
 	}
 	switch len(gone) {
 	case 0:
-		return ""
+		return note.Note{}
 	case 1:
-		return fmt.Sprintf("database %s was not restored: the server no longer has it", gone[0])
+		return note.Newf("databases_not_restored", note.Params{"databases": gone}, "database %s was not restored: the server no longer has it", gone[0])
 	}
-	return fmt.Sprintf("databases %s were not restored: the server no longer has them", strings.Join(gone, ", "))
+	return note.Newf("databases_not_restored", note.Params{"databases": gone}, "databases %s were not restored: the server no longer has them", strings.Join(gone, ", "))
 }
 
 // processDeleting retains ownership until a targeted, idempotent forget has
@@ -650,7 +650,8 @@ func (m *Manager) processDeleting(ctx context.Context) {
 					}
 					m.cleanupForgotten(ctx, cs, srv.Namespace, b)
 				} else if failed {
-					b.Message = "snapshot deletion failed; retrying (the snapshot may already have been removed)"
+					said := note.New("backup_deletion_failed", "snapshot deletion failed; retrying (the snapshot may already have been removed)")
+					b.Message, b.Notes = said.String(), note.Of(said)
 					if err := m.Store.UpdateBackup(b); err != nil {
 						continue
 					}
@@ -895,8 +896,9 @@ func podLogs(ctx context.Context, cs kubernetes.Interface, ns, jobName string) s
 // the last attempt that ran one, and what it printed. A pod with init
 // containers stops at the first of them that fails -- a database that could
 // not be dumped, before restic ever ran -- and its own logs say nothing of it.
-// Without a failed container it falls back to the pod's logs (podLogs).
-func failedStep(ctx context.Context, cs kubernetes.Interface, ns, jobName string) (container, logs string) {
+// Without a failed container it falls back to the pod's logs (podLogs). When a
+// limit stopped it, limit says which, and there are no logs.
+func failedStep(ctx context.Context, cs kubernetes.Interface, ns, jobName string) (container, logs string, limit note.Note) {
 	pods, err := cs.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: "job-name=" + jobName})
 	if err == nil {
 		order := make([]*corev1.Pod, 0, len(pods.Items))
@@ -909,22 +911,22 @@ func failedStep(ctx context.Context, cs kubernetes.Interface, ns, jobName string
 		for _, p := range order {
 			name := failedContainer(p)
 			// Its log stops where the limit stopped it, and does not say so.
-			if reason := overLimit(p); reason != "" {
-				return name, reason
+			if over := overLimit(p); over.Code != "" {
+				return name, "", over
 			}
 			if name == "" {
 				continue
 			}
 			data, err := containerLog(ctx, cs, ns, p.Name, name)
 			if err == nil && strings.TrimSpace(data) != "" {
-				return name, data
+				return name, data, note.Note{}
 			}
 			if reason := containerFailure(p); reason != "" {
-				return name, reason
+				return name, reason, note.Note{}
 			}
 		}
 	}
-	return "", podLogs(ctx, cs, ns, jobName)
+	return "", podLogs(ctx, cs, ns, jobName), note.Note{}
 }
 
 // failedContainer names the container of a pod that exited in error, init
@@ -957,16 +959,16 @@ func containerFailure(pod *corev1.Pod) string {
 	return strings.TrimSpace(pod.Status.Reason + " " + pod.Status.Message)
 }
 
-func (m *Manager) finish(b *models.Backup, phase models.BackupPhase, size int64, msg string) error {
-	return m.complete(b, phase, size, msg, 0)
+func (m *Manager) finish(b *models.Backup, phase models.BackupPhase, size int64, said note.Note) error {
+	return m.complete(b, phase, size, note.Of(said), 0)
 }
 
-func (m *Manager) complete(b *models.Backup, phase models.BackupPhase, size int64, msg string, keepLast int) error {
+func (m *Manager) complete(b *models.Backup, phase models.BackupPhase, size int64, said note.List, keepLast int) error {
 	now := m.now()
 	from := b.Phase
 	b.Phase = phase
 	b.SizeBytes = size
-	b.Message = plainText(msg)
+	b.Message, b.Notes = plainNotes(said)
 	b.CompletedAt = &now
 	if err := m.Store.CompleteBackup(b, from, keepLast); err != nil {
 		log.Printf("backup: finish %d: %v", b.ID, err)
@@ -985,40 +987,46 @@ func (m *Manager) announce(b *models.Backup) {
 	if err != nil {
 		return
 	}
-	var typ, text string
+	var typ string
+	var said note.List
 	switch {
 	case b.Direction == models.DirDatabaseImport:
 		db := fmt.Sprintf("#%d", b.DatabaseID)
 		if d, err := m.Store.GetServerDatabase(b.DatabaseID); err == nil {
 			db = d.DatabaseName
 		}
+		p := note.Params{"file": b.Path, "database": db}
 		if b.Phase == models.BackupSucceeded {
-			typ, text = models.EventDatabaseImported, fmt.Sprintf("%s loaded into database %s", b.Path, db)
+			typ, said = models.EventDatabaseImported, note.Of(note.Newf("import_completed", p, "%s loaded into database %s", b.Path, db))
 		} else {
-			typ, text = models.EventDatabaseImportFailed, fmt.Sprintf("loading %s into database %s failed: %s", b.Path, db, PublicMessage(b.Message))
+			typ, said = models.EventDatabaseImportFailed, note.Of(note.Newf("import_failed", p, "loading %s into database %s failed", b.Path, db).Because(PublicNotes(b)...))
 		}
 	case b.Direction == models.DirRestore && b.Phase == models.BackupSucceeded:
-		typ, text = models.EventRestoreSucceeded, fmt.Sprintf("restored backup #%d", b.SourceID)
+		typ = models.EventRestoreSucceeded
+		p, text := note.Params{"backup": b.SourceID}, fmt.Sprintf("restored backup #%d", b.SourceID)
 		if len(b.Databases) > 0 {
+			p["databases"] = b.Databases
 			text += ", with " + databaseList(b.Databases)
 		}
-		if b.Message != "" {
-			text += "; " + b.Message
-		}
+		said = note.Of(note.Newf("restore_completed", p, "%s", text)).And(note.Read(b.Message, b.Notes)...)
 	case b.Direction == models.DirRestore:
-		typ, text = models.EventRestoreFailed, fmt.Sprintf("restoring backup #%d failed: %s", b.SourceID, PublicMessage(b.Message))
+		typ, said = models.EventRestoreFailed, note.Of(note.Newf("restore_failed", note.Params{"backup": b.SourceID}, "restoring backup #%d failed", b.SourceID).Because(PublicNotes(b)...))
 	case b.Phase == models.BackupSucceeded:
-		typ, text = models.EventBackupSucceeded, fmt.Sprintf("backup #%d completed", b.ID)
+		typ = models.EventBackupSucceeded
+		p, text := note.Params{"backup": b.ID}, fmt.Sprintf("backup #%d completed", b.ID)
 		if b.SizeBytes > 0 {
+			p["bytes"] = b.SizeBytes
 			text += fmt.Sprintf(" (%s)", byteSize(b.SizeBytes))
 		}
 		if len(b.Databases) > 0 {
+			p["databases"] = b.Databases
 			text += ", with " + databaseList(b.Databases)
 		}
+		said = note.Of(note.Newf("backup_completed", p, "%s", text))
 	default:
-		typ, text = models.EventBackupFailed, fmt.Sprintf("backup #%d failed: %s", b.ID, PublicMessage(b.Message))
+		typ, said = models.EventBackupFailed, note.Of(note.Newf("backup_failed", note.Params{"backup": b.ID}, "backup #%d failed", b.ID).Because(PublicNotes(b)...))
 	}
-	if err := m.Store.AddEvent(&models.Event{ServerID: srv.ID, Type: typ, Message: srv.Slug + ": " + text}); err != nil {
+	if err := m.Store.AddEvent(&models.Event{ServerID: srv.ID, Type: typ, Message: srv.Slug + ": " + said.String(), Notes: said.Coded()}); err != nil {
 		log.Printf("backup: announce %d: %v", b.ID, err)
 	}
 }
@@ -1053,12 +1061,14 @@ func byteSize(n int64) string {
 // failureMessage says why a restic run failed, for the backup's record: what
 // to check when the cause is one restic's error only hints at, the error line
 // itself, with the repository's location redacted, otherwise.
-func failureMessage(logs, repo string) string {
+func failureMessage(logs, repo string) string { return failureNote(logs, repo).String() }
+
+func failureNote(logs, repo string) note.Note {
 	line := failureLine(logs, repo)
-	if cause := failureCause(line); cause != "" {
+	if cause := failureCause(line); cause.Code != "" {
 		return cause
 	}
-	return redactRepository(line, repo)
+	return outputNote(redactRepository(line, repo))
 }
 
 // failureLine picks, from a failed restic run's output, the line that says what
@@ -1116,33 +1126,34 @@ func exitError(line string) (string, bool) {
 // line itself.
 var failureCauses = []struct {
 	signs []string
+	code  string
 	cause string
 }{
-	{[]string{"connection refused"},
+	{[]string{"connection refused"}, "store_refused_connection",
 		"the object store refused the connection: it is not running, or the backup settings give the wrong address or port"},
-	{[]string{"i/o timeout", "no route to host", "network is unreachable", "TLS handshake timeout"},
+	{[]string{"i/o timeout", "no route to host", "network is unreachable", "TLS handshake timeout"}, "store_unreachable",
 		"the object store did not answer: a firewall or a network policy between the cluster and it may drop the traffic, or the backup settings give the wrong address"},
-	{[]string{"no such host", "server misbehaving"},
+	{[]string{"no such host", "server misbehaving"}, "store_name_unresolved",
 		"the object store's name does not resolve from the cluster: check the endpoint in the backup settings"},
-	{[]string{"server gave HTTP response to HTTPS client", "does not look like a TLS handshake"},
+	{[]string{"server gave HTTP response to HTTPS client", "does not look like a TLS handshake"}, "store_plain_http",
 		"the object store answers in plain HTTP while the backup settings ask for TLS"},
-	{[]string{"x509:"},
+	{[]string{"x509:"}, "store_certificate_untrusted",
 		"the backup job does not trust the object store's TLS certificate"},
-	{[]string{"signature we calculated does not match", "InvalidAccessKeyId", "Access Key Id you provided does not exist", "Access Denied", "AccessDenied"},
+	{[]string{"signature we calculated does not match", "InvalidAccessKeyId", "Access Key Id you provided does not exist", "Access Denied", "AccessDenied"}, "store_keys_refused",
 		"the object store refused the backup keys: check the access key and secret key in the backup settings"},
-	{[]string{"bucket does not exist", "NoSuchBucket"},
+	{[]string{"bucket does not exist", "NoSuchBucket"}, "store_bucket_missing",
 		"the bucket does not exist: create it on the object store, or correct its name in the backup settings"},
-	{[]string{"wrong password or no key found"},
+	{[]string{"wrong password or no key found"}, "repository_password_wrong",
 		"the repository password does not open this server's backups: they were made with another one"},
 }
 
-func failureCause(line string) string {
+func failureCause(line string) note.Note {
 	for _, c := range failureCauses {
 		for _, sign := range c.signs {
 			if strings.Contains(line, sign) {
-				return c.cause
+				return note.New(c.code, c.cause)
 			}
 		}
 	}
-	return ""
+	return note.Note{}
 }

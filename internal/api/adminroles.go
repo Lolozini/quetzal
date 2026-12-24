@@ -9,6 +9,7 @@ import (
 
 	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/store"
 )
 
@@ -206,7 +207,7 @@ func (s *Server) handleSetUserAdminRole(w http.ResponseWriter, r *http.Request) 
 		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
-	detail := target.Username + ": none"
+	detail := note.Newf("admin_role_removed", note.Params{"username": target.Username}, "%s: none", target.Username)
 	err := s.Store.AsCaller(callerOf(r), []uint{target.ID}, func(tx *store.Store, caller *models.User) error {
 		now, err := tx.GetUser(target.ID)
 		if err != nil {
@@ -223,7 +224,7 @@ func (s *Server) handleSetUserAdminRole(w http.ResponseWriter, r *http.Request) 
 			if err != nil {
 				return &httpErr{http.StatusBadRequest, apierr.New("role_unknown", "no such role")}
 			}
-			detail = target.Username + ": " + role.Name
+			detail = note.Text(target.Username + ": " + role.Name)
 		}
 		return tx.SetUserAdminRole(target.ID, req.RoleID)
 	})
@@ -235,7 +236,7 @@ func (s *Server) handleSetUserAdminRole(w http.ResponseWriter, r *http.Request) 
 		writeRefusal(w, err)
 		return
 	}
-	s.audit(r, 0, "user.adminrole", detail)
+	s.auditNote(r, 0, "user.adminrole", detail)
 	s.closeLinksOf(r, target.ID)
 	updated, _ := s.Store.GetUser(target.ID)
 	writeJSON(w, http.StatusOK, updated)

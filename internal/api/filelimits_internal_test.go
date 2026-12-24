@@ -17,6 +17,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 )
 
 // holdOps makes the pod commands named hang until release, and signals each.
@@ -321,7 +322,7 @@ func TestANameThatIsNotTextIsRecorded(t *testing.T) {
 	s := h.s
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r = r.WithContext(context.WithValue(r.Context(), userCtxKey, &models.User{ID: 1, Username: "alice"}))
-	s.auditFiles(r, h.srv, "files.delete", "caf\xe9\x00.txt", nil)
+	s.auditFiles(r, h.srv, "files.delete", note.Text("caf\xe9\x00.txt"), nil)
 	if got := h.audited(t, "files.delete"); len(got) != 1 || got[0] != "alice: caf\uFFFD\uFFFD.txt" {
 		t.Errorf("recorded %q", got)
 	}

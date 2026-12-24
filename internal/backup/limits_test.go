@@ -108,7 +108,7 @@ func TestAnOperationSaysWhichLimitEndedIt(t *testing.T) {
 				Name: "p", Labels: map[string]string{"job-name": "j"}}, Status: c.status}, metav1.CreateOptions{}); err != nil {
 				t.Fatal(err)
 			}
-			if _, got := failedStep(context.Background(), cs, dbNS, "j"); !strings.Contains(got, c.want) {
+			if _, _, got := failedStep(context.Background(), cs, dbNS, "j"); !strings.Contains(got.String(), c.want) {
 				t.Errorf("said %q, want %s named", got, c.want)
 			}
 		})

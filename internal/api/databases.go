@@ -12,6 +12,7 @@ import (
 	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/dbprovision"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/reconciler"
 	"github.com/lolozini/quetzal/internal/store"
 )
@@ -185,11 +186,11 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	detail := h.Name
+	detail := note.Text(h.Name)
 	if h.Image != "" && h.Image != reconciler.DefaultMariaDBImage {
-		detail += " (image " + h.Image + ")"
+		detail = hostImage(h)
 	}
-	s.audit(r, 0, "dbhost.create", detail)
+	s.auditNote(r, 0, "dbhost.create", detail)
 	writeJSON(w, http.StatusCreated, s.checkedHost(r, h))
 }
 
@@ -243,7 +244,7 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 		}
 		h.Name = n
 	}
-	detail := h.Name // for the audit log
+	detail := note.Text(h.Name) // for the audit log
 	oldHost, oldPort := h.Host, h.Port
 	oldConnectHost, oldConnectPort := h.ConnectHost, h.ConnectPort
 	h.ConnectHost = strings.TrimSpace(req.ConnectHost)
@@ -335,7 +336,7 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 				return
 			}
 			h.Image = img
-			detail += " (image " + img + ")"
+			detail = hostImage(h)
 		}
 	}
 	// Only external hosts accept an admin-password change (managed roots are
@@ -352,7 +353,7 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 		}
 		return
 	}
-	s.audit(r, 0, "dbhost.update", detail)
+	s.auditNote(r, 0, "dbhost.update", detail)
 	writeJSON(w, http.StatusOK, s.checkedHost(r, h))
 }
 
@@ -735,4 +736,9 @@ func (s *Server) lookupServerDatabase(w http.ResponseWriter, r *http.Request, se
 		return nil, false
 	}
 	return d, true
+}
+
+// hostImage is what the activity says of a managed host with an image of its own.
+func hostImage(h *models.DatabaseHost) note.Note {
+	return note.Newf("database_host_image", note.Params{"host": h.Name, "image": h.Image}, "%s (image %s)", h.Name, h.Image)
 }

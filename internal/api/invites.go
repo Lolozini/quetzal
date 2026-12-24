@@ -16,6 +16,7 @@ import (
 	"github.com/lolozini/quetzal/internal/auth"
 	"github.com/lolozini/quetzal/internal/mailtmpl"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/notify"
 	"github.com/lolozini/quetzal/internal/store"
 )
@@ -71,6 +72,18 @@ func maskInvited(action, text string) string {
 		return text
 	}
 	return invitedAddress.ReplaceAllStringFunc(text, maskAddress)
+}
+
+// maskInvitedNotes is maskInvited for the notes beside the text.
+func maskInvitedNotes(action string, notes note.List) note.List {
+	return notes.Map(func(text string) string { return maskInvited(action, text) })
+}
+
+// grantedByInvitation is what the activity says of an accepted invitation.
+func grantedByInvitation(u *models.User, inv *models.ServerInvite) note.Note {
+	return note.Newf("access_granted_by_invitation",
+		note.Params{"username": u.Username, "permissions": inv.Permissions, "email": maskAddress(inv.Email)},
+		"%s: %s (invitation to %s)", u.Username, strings.Join(inv.Permissions, ","), maskAddress(inv.Email))
 }
 
 func (s *Server) handleListInvites(w http.ResponseWriter, r *http.Request) {
@@ -284,7 +297,7 @@ func (s *Server) handleAcceptInvite(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusNotFound, "invitation_expired", "this invitation is no longer valid")
 		return
 	}
-	s.audit(r, srv.ID, "access.grant", u.Username+": "+strings.Join(inv.Permissions, ",")+" (invitation to "+maskAddress(inv.Email)+")")
+	s.auditNote(r, srv.ID, "access.grant", grantedByInvitation(u, inv))
 	writeJSON(w, http.StatusOK, map[string]uint{"serverId": srv.ID})
 }
 
@@ -363,8 +376,8 @@ func (s *Server) handleRegisterFromInvite(w http.ResponseWriter, r *http.Request
 	}
 	// There was no session: the entries go under the account just made.
 	rr := r.WithContext(context.WithValue(r.Context(), userCtxKey, u))
-	s.audit(rr, 0, "user.create", u.Username+" (invitation to "+inv.Email+")")
-	s.audit(rr, srv.ID, "access.grant", u.Username+": "+strings.Join(inv.Permissions, ",")+" (invitation to "+maskAddress(inv.Email)+")")
+	s.auditNote(rr, 0, "user.create", note.Newf("user_created_by_invitation", note.Params{"username": u.Username, "email": inv.Email}, "%s (invitation to %s)", u.Username, inv.Email))
+	s.auditNote(rr, srv.ID, "access.grant", grantedByInvitation(u, inv))
 	if err := s.startSession(w, u); err != nil {
 		writeCredentialError(w, err)
 		return

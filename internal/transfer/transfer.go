@@ -10,7 +10,6 @@ package transfer
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"time"
 
@@ -21,6 +20,7 @@ import (
 	"github.com/lolozini/quetzal/internal/backup"
 	"github.com/lolozini/quetzal/internal/cluster"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/reconciler"
 	"github.com/lolozini/quetzal/internal/store"
 )
@@ -95,7 +95,7 @@ func (m *Manager) advance(ctx context.Context, srv *models.Server) {
 	// Cancellation first drains its linked operations on their original
 	// clusters; placement never changes under an executable restore.
 	if srv.Transfer.Cancelled {
-		m.rollback(ctx, srv, srv.Transfer.Message)
+		m.rollback(ctx, srv, note.Read(srv.Transfer.Message, srv.Transfer.Notes))
 		return
 	}
 	switch srv.Transfer.Phase {
@@ -128,7 +128,7 @@ func (m *Manager) advanceBackingUp(ctx context.Context, srv *models.Server) {
 	}
 	b, err := m.backup(t.BackupID)
 	if errors.Is(err, store.ErrNotFound) {
-		m.rollback(ctx, srv, "backup record lost")
+		m.rollback(ctx, srv, note.Of(note.New("transfer_backup_lost", "backup record lost")))
 		return
 	}
 	if err != nil {
@@ -146,7 +146,7 @@ func (m *Manager) advanceBackingUp(ctx context.Context, srv *models.Server) {
 			log.Printf("transfer %s: advance: %v", srv.Slug, err)
 		}
 	case models.BackupFailed:
-		m.rollback(ctx, srv, "backup failed: "+backup.PublicMessage(b.Message))
+		m.rollback(ctx, srv, note.Of(note.New("transfer_backup_failed", "backup failed").Because(backup.PublicNotes(b)...)))
 	}
 }
 
@@ -170,7 +170,7 @@ func (m *Manager) advanceRestoring(ctx context.Context, srv *models.Server) {
 	}
 	r, err := m.backup(t.RestoreID)
 	if errors.Is(err, store.ErrNotFound) {
-		m.rollback(ctx, srv, "restore record lost")
+		m.rollback(ctx, srv, note.Of(note.New("transfer_restore_lost", "restore record lost")))
 		return
 	}
 	if err != nil {
@@ -188,7 +188,7 @@ func (m *Manager) advanceRestoring(ctx context.Context, srv *models.Server) {
 		}
 		m.advanceCommitting(ctx, srv)
 	case models.BackupFailed:
-		m.rollback(ctx, srv, "restore failed: "+backup.PublicMessage(r.Message))
+		m.rollback(ctx, srv, note.Of(note.New("transfer_restore_failed", "restore failed").Because(backup.PublicNotes(r)...)))
 	}
 }
 
@@ -207,13 +207,13 @@ func (m *Manager) advanceCommitting(ctx context.Context, srv *models.Server) {
 		log.Printf("transfer %s: finish: %v", srv.Slug, err)
 		return
 	}
-	m.emit(srv, fmt.Sprintf("transfer to cluster %d complete", t.TargetCluster))
+	m.emit(srv, note.Newf("transfer_completed", note.Params{"cluster": t.TargetCluster}, "transfer to cluster %d complete", t.TargetCluster))
 }
 
 // rollback keeps the freeze until linked Jobs and pods have stopped. Pending
 // operations are terminated atomically before any cluster placement changes.
-func (m *Manager) rollback(ctx context.Context, srv *models.Server, msg string) {
-	current, err := m.Store.CancelServerTransfer(srv.ID, msg)
+func (m *Manager) rollback(ctx context.Context, srv *models.Server, why note.List) {
+	current, err := m.Store.CancelServerTransfer(srv.ID, why)
 	if err != nil {
 		log.Printf("transfer %s: cancel operations: %v", srv.Slug, err)
 		return
@@ -247,7 +247,7 @@ func (m *Manager) rollback(ctx context.Context, srv *models.Server, msg string) 
 		log.Printf("transfer %s: rollback: %v", srv.Slug, err)
 		return
 	}
-	m.emit(srv, "transfer cancelled: "+msg)
+	m.emit(srv, note.New("transfer_cancelled", "transfer cancelled").Because(why...))
 }
 
 func (m *Manager) stopOperation(ctx context.Context, srv *models.Server, id, clusterID uint) (bool, error) {
@@ -304,9 +304,10 @@ func (m *Manager) stopOperation(ctx context.Context, srv *models.Server, id, clu
 	return true, nil
 }
 
-func (m *Manager) emit(srv *models.Server, msg string) {
+func (m *Manager) emit(srv *models.Server, said note.Note) {
 	if err := m.Store.AddEvent(&models.Event{
-		ServerID: srv.ID, Type: models.EventServerTransfer, Message: srv.Slug + ": " + msg,
+		ServerID: srv.ID, Type: models.EventServerTransfer, Message: srv.Slug + ": " + said.String(),
+		Notes: note.Of(said).Coded(),
 	}); err != nil {
 		log.Printf("transfer %s: event: %v", srv.Slug, err)
 	}

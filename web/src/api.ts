@@ -1,5 +1,6 @@
 // Typed client for the Quetzal API. Cookies carry the session, so every
 // request uses credentials: "include".
+import type { Note } from "./notes";
 import { forgetConsoleHistory } from "./consoleHistory";
 import { ERROR_TEXTS, type ErrorParams } from "./errors";
 import type { TFunc } from "./i18n";
@@ -214,6 +215,7 @@ export interface DatabaseImport {
   path: string;
   wipe: boolean;
   message?: string;
+  notes?: Note[]; // the message as codes (notes.ts)
   createdAt: string;
   completedAt?: string;
 }
@@ -252,6 +254,7 @@ export interface AuditEntry {
   serverName?: string;
   action: string;
   detail?: string;
+  notes?: Note[]; // the detail as codes (notes.ts)
 }
 
 export interface APIKey {
@@ -333,6 +336,7 @@ export interface ServerStatus {
   // lolozini.fr:30025.
   portEndpoints?: PortEndpoint[];
   message?: string;
+  notes?: Note[]; // the message as codes (notes.ts)
   // The last error line of a crashed run's log, for readers who hold the
   // console only.
   crashLog?: string;
@@ -439,6 +443,7 @@ export interface TransferState {
   targetCluster: number;
   prevState: string;
   message?: string;
+  notes?: Note[]; // the message as codes (notes.ts)
   startedAt?: string;
   // Set once a cancel has been asked for; the controller undoes the move on its
   // next tick, so the flag outlives the request by a few seconds.
@@ -509,6 +514,7 @@ export interface Schedule {
   nextRun?: string;
   lastRun?: string;
   lastStatus?: string;
+  lastNotes?: Note[];
 }
 
 export interface ScheduleInput {
@@ -575,6 +581,7 @@ export interface Backup {
   sourceId?: number;
   sizeBytes?: number;
   message?: string;
+  notes?: Note[]; // the message as codes (notes.ts)
   createdAt: string;
   completedAt?: string;
   // Made to a backup target the panel no longer uses: it can't be restored.
@@ -690,6 +697,7 @@ export interface EventEntry {
   userId?: number;
   username?: string;
   message: string;
+  notes?: Note[]; // the message as codes (notes.ts)
   data?: Record<string, string>;
 }
 

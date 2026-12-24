@@ -1,6 +1,10 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"github.com/lolozini/quetzal/internal/note"
+)
 
 // TransferPhase tracks a server's migration between clusters. Data moves via the
 // backup target (restic → S3, cluster-agnostic): back up on the source, flip the
@@ -33,6 +37,7 @@ type TransferState struct {
 	PrevState DesiredState `json:"prevState"`
 	StartedAt time.Time    `json:"startedAt"`
 	Message   string       `json:"message,omitempty"`
+	Notes     note.List    `json:"notes,omitempty"`
 	// Cancelled is set by the API and acted on by the controller on its next
 	// tick. A transfer whose Job wedges otherwise pins the server for good --
 	// power, edits, suspension and backups all answer 409 while one is running,

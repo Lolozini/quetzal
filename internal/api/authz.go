@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 )
 
 // can reports whether a user holds a permission on a server. Admins and the
@@ -195,8 +196,15 @@ func (s *Server) requireAdminPerm(w http.ResponseWriter, r *http.Request, perm s
 // audit records a mutating action (best-effort; failures never block) and emits
 // a matching event so the action can fan out to notification channels.
 func (s *Server) audit(r *http.Request, serverID uint, action, detail string) {
+	s.auditNote(r, serverID, action, note.Text(detail))
+}
+
+// auditNote is audit for a detail that is a sentence, or a value the panel
+// words in the reader's language. A name or a path goes to audit.
+func (s *Server) auditNote(r *http.Request, serverID uint, action string, said ...note.Note) {
 	u := userFrom(r.Context())
-	e := &models.AuditEntry{ServerID: serverID, Action: action, Detail: detail}
+	l := note.Of(said...)
+	e := &models.AuditEntry{ServerID: serverID, Action: action, Detail: l.String(), Notes: l.Coded()}
 	if u != nil {
 		e.UserID = u.ID
 		e.Username = u.Username
@@ -204,15 +212,16 @@ func (s *Server) audit(r *http.Request, serverID uint, action, detail string) {
 	if err := s.Store.AddAudit(e); err != nil {
 		log.Printf("audit: %s by user %d on server %d not recorded: %v", action, e.UserID, serverID, err)
 	}
-	s.emit(r, serverID, action, detail, nil)
+	s.emit(r, serverID, action, l, nil)
 }
 
 // emit appends an event and, when notifications are enabled, nudges the
 // dispatcher for prompt delivery. Best-effort: failures never block the action.
 // For server-scoped events the server slug is prepended to the message so
 // notifications read naturally without a lookup downstream.
-func (s *Server) emit(r *http.Request, serverID uint, eventType, message string, data map[string]string) {
-	e := &models.Event{ServerID: serverID, Type: eventType, Message: message, Data: data}
+func (s *Server) emit(r *http.Request, serverID uint, eventType string, said note.List, data map[string]string) {
+	message := said.String()
+	e := &models.Event{ServerID: serverID, Type: eventType, Message: message, Notes: said.Coded(), Data: data}
 	if u := userFrom(r.Context()); u != nil {
 		e.UserID = u.ID
 		e.Username = u.Username
@@ -233,4 +242,13 @@ func (s *Server) emit(r *http.Request, serverID uint, eventType, message string,
 	if s.Dispatch != nil {
 		s.Dispatch.Notify()
 	}
+}
+
+// onOff is what the activity says of a switch, in the words its action has
+// always used.
+func onOff(on bool, yes, no string) note.Note {
+	if on {
+		return note.New("turned_on", yes)
+	}
+	return note.New("turned_off", no)
 }

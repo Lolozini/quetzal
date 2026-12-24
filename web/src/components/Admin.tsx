@@ -1,6 +1,7 @@
 import { useId, FormEvent, ReactNode, useEffect, useState } from "react";
 import { AdminPermInfo, AdminRole, api, AuditEntry, EmailSettingsInput, hasAdminPerm, NetworkSettings, SecuritySettings, User, errorMessage } from "../api";
 import { useT, formatWhen } from "../i18n";
+import { noteText } from "../notes";
 import { tlsHint } from "../smtp";
 import { Collapsible } from "./Collapsible";
 import { Clusters } from "./Clusters";
@@ -834,7 +835,7 @@ function GlobalAudit() {
                   <td>{e.username || t("system")}</td>
                   <td>{e.serverName || (e.serverId ? `#${e.serverId}` : "—")}</td>
                   <td><code>{e.action}</code></td>
-                  <td>{e.detail}</td>
+                  <td>{noteText(t, e.detail, e.notes)}</td>
                 </tr>
               ))}
             </tbody>

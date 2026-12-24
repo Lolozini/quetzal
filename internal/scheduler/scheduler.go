@@ -28,6 +28,7 @@ import (
 	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/backup"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/store"
 )
 
@@ -257,7 +258,7 @@ func (s *Scheduler) launch(ctx context.Context, sc models.Schedule, run models.S
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("scheduler: chain %d panicked: %v", sc.ID, r)
-				s.finish(&sc, &run, fmt.Sprintf("error: panic: %v", r))
+				s.finish(&sc, &run, note.Of(note.Newf("schedule_crashed", note.Params{"detail": fmt.Sprint(r)}, "error: panic: %v", r)))
 			}
 		}()
 		status, ended := s.runChain(ctx, &sc, &run, carried, resumed)
@@ -269,8 +270,8 @@ func (s *Scheduler) launch(ctx context.Context, sc models.Schedule, run models.S
 }
 
 // finish closes a chain: its run is over, and its result recorded.
-func (s *Scheduler) finish(sc *models.Schedule, run *models.ScheduleRun, status string) {
-	finished, err := s.Store.FinishScheduleRun(sc.ID, run, status)
+func (s *Scheduler) finish(sc *models.Schedule, run *models.ScheduleRun, status note.List) {
+	finished, err := s.Store.FinishScheduleRun(sc.ID, run, status.String(), status.Coded())
 	if err != nil {
 		log.Printf("scheduler: end chain %d: %v", sc.ID, err)
 		return
@@ -288,7 +289,7 @@ func (s *Scheduler) Wait() { s.wg.Wait() }
 // overwrote, and nowhere in the log an administrator reads: a server restarted
 // at four in the morning left no trace of why. A run whose server is gone is
 // not recorded: the schedule went with it.
-func (s *Scheduler) record(sc *models.Schedule, status string) {
+func (s *Scheduler) record(sc *models.Schedule, status note.List) {
 	srv, err := s.Store.GetServer(sc.ServerID)
 	if err != nil {
 		return
@@ -297,11 +298,12 @@ func (s *Scheduler) record(sc *models.Schedule, status string) {
 	if name == "" {
 		name = fmt.Sprintf("schedule #%d", sc.ID)
 	}
-	detail := fmt.Sprintf("%q: %s", name, status)
-	if err := s.Store.AddAudit(&models.AuditEntry{ServerID: srv.ID, Action: models.EventScheduleRun, Detail: detail}); err != nil {
+	ran := note.Newf("schedule_ran", note.Params{"schedule": name}, "%q", name).Because(status...)
+	detail, notes := ran.String(), note.Of(ran).Coded()
+	if err := s.Store.AddAudit(&models.AuditEntry{ServerID: srv.ID, Action: models.EventScheduleRun, Detail: detail, Notes: notes}); err != nil {
 		log.Printf("scheduler: audit %d: %v", sc.ID, err)
 	}
-	if err := s.Store.AddEvent(&models.Event{ServerID: srv.ID, Type: models.EventScheduleRun, Message: srv.Slug + ": " + detail}); err != nil {
+	if err := s.Store.AddEvent(&models.Event{ServerID: srv.ID, Type: models.EventScheduleRun, Message: srv.Slug + ": " + detail, Notes: notes}); err != nil {
 		log.Printf("scheduler: event %d: %v", sc.ID, err)
 	}
 }
@@ -318,23 +320,24 @@ const resumeLimit = 24 * time.Hour
 // suspension or deletion is respected. Progress is written to run, and to the
 // database, after each task; a cancelled context leaves the chain where it
 // was, for the next controller to carry on, and a long delay for a later Tick.
-func (s *Scheduler) runChain(ctx context.Context, sc *models.Schedule, run *models.ScheduleRun, carried, resumed bool) (string, bool) {
+func (s *Scheduler) runChain(ctx context.Context, sc *models.Schedule, run *models.ScheduleRun, carried, resumed bool) (note.List, bool) {
 	if _, err := s.Store.GetServer(sc.ServerID); err != nil {
 		// The server is gone (deleted out from under the schedule): remove the
 		// orphan so it stops firing and spamming errors.
 		if errors.Is(err, store.ErrNotFound) {
 			_ = s.Store.DeleteSchedule(sc.ID)
-			return "removed (server deleted)", true
+			return note.Of(note.New("schedule_server_deleted", "removed (server deleted)")), true
 		}
-		return "error: server: " + err.Error(), true
+		return note.Of(note.Newf("schedule_server_unreadable", note.Params{"detail": err.Error()}, "error: server: %v", err)), true
 	}
 	tasks := sc.TaskChain()
 	if len(tasks) == 0 {
-		return "error: no tasks", true
+		return note.Of(note.New("schedule_empty", "error: no tasks")), true
 	}
 	if resumed {
 		if late := s.now().Sub(run.Due); late > resumeLimit {
-			return summary(run, fmt.Sprintf("the controller restarted mid-chain and the rest was %s overdue; not run", late.Round(time.Minute))), true
+			return summary(run, note.Newf("schedule_overdue", note.Params{"minutes": int(late.Round(time.Minute) / time.Minute)},
+				"the controller restarted mid-chain and the rest was %s overdue; not run", late.Round(time.Minute))), true
 		}
 		log.Printf("scheduler: carrying on chain %d at task %d", sc.ID, run.Next+1)
 	}
@@ -348,54 +351,66 @@ func (s *Scheduler) runChain(ctx context.Context, sc *models.Schedule, run *mode
 			// Nothing is held meanwhile: a schedule deleted or changed during
 			// its delay leaves nothing behind.
 			s.park(sc.ID, run.Generation, resumed)
-			return "", false
+			return nil, false
 		} else if wait > 0 {
 			if err := s.sleep(ctx, wait); err != nil {
-				return "", false
+				return nil, false
 			}
 		}
-		ok, msg, live := s.step(ctx, sc, run, t)
+		ok, said, live := s.step(ctx, sc, run, t)
 		if !live || !ok && ctx.Err() != nil {
-			return "", false // cancelled, or cut short by the controller going away: run it again
+			return nil, false // cancelled, or cut short by the controller going away: run it again
 		}
-		if msg == serverUnavailable {
-			run.Done = append(run.Done, fmt.Sprintf("#%d %s: %s", i+1, t.Action, msg))
+		gone := said.Code == serverUnavailable.Code
+		aborted := !gone && !ok && !t.ContinueOnFailure
+		did(run, i+1, t.Action, said, aborted)
+		if gone || aborted {
 			break
 		}
-		entry := fmt.Sprintf("#%d %s: %s", i+1, t.Action, msg)
-		if !ok && !t.ContinueOnFailure {
-			run.Done = append(run.Done, entry+" — chain aborted")
-			break
-		}
-		run.Done = append(run.Done, entry)
 		run.Next, run.Backup = i+1, 0
 		if run.Next < len(tasks) {
 			run.Due = s.now().Add(time.Duration(tasks[run.Next].TimeOffset) * time.Second)
 		}
 		if !s.saveRun(sc.ID, run) {
-			return "", false
+			return nil, false
 		}
 	}
 	if resumed {
-		return summary(run, "carried on after the controller restarted"), true
+		return summary(run, note.New("schedule_resumed", "carried on after the controller restarted")), true
 	}
-	return summary(run, ""), true
+	return summary(run, note.Note{}), true
+}
+
+// did records what a task of the chain did. A chain begun by a version without
+// notes has none for its first tasks, and gets none for the others.
+func did(run *models.ScheduleRun, step int, action models.ScheduleAction, said note.Note, aborted bool) {
+	entry, p := fmt.Sprintf("#%d %s: %s", step, action, said), note.Params{"step": step, "action": string(action)}
+	if aborted {
+		entry += " — chain aborted"
+		p["aborted"] = true
+	}
+	n := note.Newf("schedule_task", p, "%s", entry)
+	n.Cause = note.Of(said)
+	if len(run.Notes) == len(run.Done) {
+		run.Notes = append(run.Notes, n)
+	}
+	run.Done = append(run.Done, entry)
 }
 
 // serverUnavailable is a step's result when its server cannot be read: the
 // chain ends there.
-const serverUnavailable = "error: server unavailable"
+var serverUnavailable = note.New("task_server_unavailable", "error: server unavailable")
 
 // step runs one task of a chain, and reports whether it succeeded and a short
 // message, or live false when the run was cancelled.
-func (s *Scheduler) step(ctx context.Context, sc *models.Schedule, run *models.ScheduleRun, t models.ScheduleTask) (ok bool, msg string, live bool) {
+func (s *Scheduler) step(ctx context.Context, sc *models.Schedule, run *models.ScheduleRun, t models.ScheduleTask) (ok bool, said note.Note, live bool) {
 	// The commands of a server go one at a time. Each asks its cluster for the
 	// server's pod, and all the servers of a remote cluster share one rate
 	// limit: a server with many schedules waits for itself, not the others.
 	if t.Action == models.SchedCommand {
 		done, err := s.takeTurn(ctx, sc.ServerID)
 		if err != nil {
-			return false, "", false
+			return false, said, false
 		}
 		defer done()
 	}
@@ -403,7 +418,7 @@ func (s *Scheduler) step(ctx context.Context, sc *models.Schedule, run *models.S
 	// task. Already dispatched side effects (notably backups) remain
 	// independent operations; cancelling never deletes their records.
 	if !s.active(sc.ID, run.Generation) {
-		return false, "", false
+		return false, said, false
 	}
 	srv, err := s.Store.GetServer(sc.ServerID)
 	if err != nil {
@@ -411,30 +426,34 @@ func (s *Scheduler) step(ctx context.Context, sc *models.Schedule, run *models.S
 	}
 	if t.Action == models.SchedBackup && run.Backup != 0 {
 		// Carried on while waiting for its backup: that one, not another.
-		ok, msg = result(s.awaitBackup(ctx, run.Backup, sc.ID, run.Generation))
-		return ok, msg, true
+		ok, said = result(s.awaitBackup(ctx, run.Backup, sc.ID, run.Generation))
+		return ok, said, true
 	}
-	ok, msg = s.runTask(ctx, srv, sc, t, func(id uint) error {
+	ok, said = s.runTask(ctx, srv, sc, t, func(id uint) error {
 		run.Backup = id
 		if !s.saveRun(sc.ID, run) {
 			return errors.New("schedule cancelled or checkpoint unavailable")
 		}
 		return s.awaitBackup(ctx, id, sc.ID, run.Generation)
 	})
-	return ok, msg, true
+	return ok, said, true
 }
 
-// summary is a chain's status: what each task did, and a note.
-func summary(run *models.ScheduleRun, note string) string {
+// summary is a chain's status: what each task did, and what there is to say
+// of the whole.
+func summary(run *models.ScheduleRun, remark note.Note) note.List {
 	out := strings.Join(run.Done, "; ")
 	switch {
-	case note == "":
+	case remark.Code == "":
 	case out == "":
-		out = note
+		out = remark.String()
 	default:
-		out += " (" + note + ")"
+		out += " (" + remark.String() + ")"
 	}
-	return out
+	if len(run.Notes) != len(run.Done) {
+		return note.Of(note.Text(out))
+	}
+	return note.Read(out, run.Notes.And(remark))
 }
 
 func (s *Scheduler) saveRun(id uint, run *models.ScheduleRun) bool {
@@ -453,15 +472,27 @@ func (s *Scheduler) active(id uint, generation uint64) bool {
 	return err == nil && active
 }
 
-func result(err error) (bool, string) {
-	if err != nil {
-		msg := []rune(err.Error())
-		if len(msg) > maxStepError {
-			msg = append(msg[:maxStepError:maxStepError], '…')
-		}
-		return false, "error: " + string(msg)
+func result(err error) (bool, note.Note) {
+	if err == nil {
+		return true, note.New("task_ok", "ok")
 	}
-	return true, "ok"
+	msg := cut(err.Error())
+	failed := note.Newf("task_failed", nil, "error: %s", msg)
+	var why note.Note
+	if errors.As(err, &why) {
+		failed.Cause = note.Of(why).Map(cut)
+	} else {
+		failed.Params = note.Params{"detail": msg}
+	}
+	return false, failed
+}
+
+func cut(msg string) string {
+	r := []rune(msg)
+	if len(r) <= maxStepError {
+		return msg
+	}
+	return string(r[:maxStepError]) + "…"
 }
 
 // maxStepError is how much of a step's error a chain's status keeps: the status
@@ -473,16 +504,16 @@ const maxStepError = 300
 // not touch any more than they can: a power action would lift the suspension,
 // and each backup's retention pushes out a snapshot from before it (skipped,
 // not a failure).
-func (s *Scheduler) runTask(ctx context.Context, srv *models.Server, sc *models.Schedule, t models.ScheduleTask, backupRequested func(uint) error) (bool, string) {
+func (s *Scheduler) runTask(ctx context.Context, srv *models.Server, sc *models.Schedule, t models.ScheduleTask, backupRequested func(uint) error) (bool, note.Note) {
 	if srv.Suspended() {
-		return true, "skipped (server suspended)"
+		return true, note.New("task_skipped_suspended", "skipped (server suspended)")
 	}
 	// Starting a server mid-transfer puts a pod back on the volume the transfer
 	// is waiting to have to itself, and the transfer then waits for good. The
 	// API refuses it; the scheduler has to as well.
 	if t.Action == models.SchedStart || t.Action == models.SchedRestart {
 		if srv.Transfer != nil {
-			return false, "skipped (the server is being transferred to another cluster)"
+			return false, note.New("task_skipped_transfer", "skipped (the server is being transferred to another cluster)")
 		}
 	}
 	var err error
@@ -501,7 +532,7 @@ func (s *Scheduler) runTask(ctx context.Context, srv *models.Server, sc *models.
 			err = backupRequested(id)
 		}
 	default:
-		return false, "error: unknown action " + string(t.Action)
+		return false, note.Newf("task_unknown", nil, "error: unknown action %s", t.Action)
 	}
 	return result(err)
 }
@@ -521,7 +552,7 @@ func (s *Scheduler) awaitBackup(ctx context.Context, id, scheduleID uint, genera
 		b, err := s.Store.GetBackup(id)
 		switch {
 		case errors.Is(err, store.ErrNotFound):
-			return errors.New("the backup was deleted before it finished")
+			return note.New("task_backup_deleted", "the backup was deleted before it finished")
 		case err != nil:
 			return err
 		}
@@ -530,10 +561,11 @@ func (s *Scheduler) awaitBackup(ctx context.Context, id, scheduleID uint, genera
 			// Deleting is a succeeded backup someone has since asked to remove.
 			return nil
 		case models.BackupFailed:
-			return fmt.Errorf("the backup failed: %s", backup.PublicMessage(b.Message))
+			// The status and the activity are read with view access alone.
+			return note.New("task_backup_failed", "the backup failed").Because(backup.PublicNotes(b)...)
 		}
 		if !s.now().Before(deadline) {
-			return fmt.Errorf("the backup had not finished after %s", backupWait)
+			return note.Newf("task_backup_unfinished", note.Params{"hours": int(backupWait / time.Hour)}, "the backup had not finished after %s", backupWait)
 		}
 		if err := s.sleep(ctx, backupPoll); err != nil {
 			return err

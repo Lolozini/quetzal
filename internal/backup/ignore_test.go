@@ -12,6 +12,7 @@ import (
 
 	"github.com/lolozini/quetzal/internal/cluster"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 )
 
 // noIgnoreFile reads a server that has no IgnoreFile.
@@ -300,7 +301,7 @@ func TestAnOperationEndsOnAnyMessage(t *testing.T) {
 	if err := st.CreateBackup(b); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.finish(b, models.BackupFailed, 0, "near 'caf\xe9\x00'"); err != nil {
+	if err := m.finish(b, models.BackupFailed, 0, note.Text("near 'caf\xe9\x00'")); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := st.GetBackup(b.ID); got.Phase != models.BackupFailed || got.Message != "near 'caf\uFFFD'" {

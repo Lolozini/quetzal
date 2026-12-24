@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/store"
 	"github.com/lolozini/quetzal/internal/testdb"
 )
@@ -48,7 +49,7 @@ func TestFinishAnnouncesTheOutcome(t *testing.T) {
 		if err := st.CreateBackup(b); err != nil {
 			t.Fatalf("backup row: %v", err)
 		}
-		m.finish(b, c.phase, c.size, c.msg)
+		m.finish(b, c.phase, c.size, note.Text(c.msg))
 
 		es, err := st.ListEventsForServer(srv.ID, 0, 1)
 		if err != nil || len(es) != 1 {

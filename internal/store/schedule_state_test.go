@@ -52,7 +52,7 @@ func TestScheduleClaimsAndCheckpointsAreGenerationBound(t *testing.T) {
 	if err := st.UpdateSchedule(current); !errors.Is(err, ErrScheduleActive) {
 		t.Fatalf("active task edit = %v, want ErrScheduleActive", err)
 	}
-	if finished, err := st.FinishScheduleRun(sc.ID, run, "original result"); err != nil || !finished {
+	if finished, err := st.FinishScheduleRun(sc.ID, run, "original result", nil); err != nil || !finished {
 		t.Fatalf("live finish rejected: %v, %v", finished, err)
 	}
 	if saved, err := st.SaveScheduleRun(sc.ID, run); err != nil || saved {
@@ -69,7 +69,7 @@ func TestScheduleClaimsAndCheckpointsAreGenerationBound(t *testing.T) {
 	if saved, err := st.SaveScheduleRun(sc.ID, run); err != nil || saved {
 		t.Fatalf("old checkpoint replaced new generation: %v, %v", saved, err)
 	}
-	if finished, err := st.FinishScheduleRun(sc.ID, run, "obsolete result"); err != nil || finished {
+	if finished, err := st.FinishScheduleRun(sc.ID, run, "obsolete result", nil); err != nil || finished {
 		t.Fatalf("old completion ended new generation: %v, %v", finished, err)
 	}
 	current, err = st.GetSchedule(sc.ID)

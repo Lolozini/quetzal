@@ -13,6 +13,7 @@ import (
 	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/backup"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/objectstore"
 	"github.com/lolozini/quetzal/internal/store"
 )
@@ -96,25 +97,29 @@ func changesBackupTarget(stored *models.BackupConfig, req backupConfigRequest) b
 
 // describeBackupTarget says where a backup target points, which of its secrets
 // a change replaced and the runner image it switched to, for the audit log.
-func describeBackupTarget(cfg *models.BackupConfig, req backupConfigRequest, imageChanged bool) string {
+func describeBackupTarget(cfg *models.BackupConfig, req backupConfigRequest, imageChanged bool) note.Note {
 	d := strings.TrimSpace(cfg.Endpoint) + "/" + strings.TrimSpace(cfg.Bucket)
 	if p := strings.Trim(strings.TrimSpace(cfg.Prefix), "/"); p != "" {
 		d += "/" + p
 	}
+	target := note.Params{"target": d}
 	var replaced []string
 	if req.AccessKey != "" || req.SecretKey != "" {
 		replaced = append(replaced, "new credentials")
+		target["credentials"] = true
 	}
 	if req.RepoPassword != "" {
 		replaced = append(replaced, "new repository password")
+		target["password"] = true
 	}
 	if imageChanged {
 		replaced = append(replaced, "runner image "+backup.Image(cfg))
+		target["image"] = backup.Image(cfg)
 	}
 	if len(replaced) > 0 {
 		d += " (" + strings.Join(replaced, ", ") + ")"
 	}
-	return d
+	return note.Newf("backup_target_set", target, "%s", d)
 }
 
 func (s *Server) handleSetBackupConfig(w http.ResponseWriter, r *http.Request) {
@@ -164,7 +169,7 @@ func (s *Server) handleSetBackupConfig(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		s.audit(r, 0, "backup.settings.update", "keep last "+strconv.Itoa(req.KeepLast))
+		s.auditNote(r, 0, "backup.settings.update", note.Newf("backup_keep_last", note.Params{"count": req.KeepLast}, "keep last %d", req.KeepLast))
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -199,7 +204,7 @@ func (s *Server) handleSetBackupConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	// Where every server's backups go, and with them its data, is recorded with
 	// the place it points to (never the secrets).
-	s.audit(r, 0, "backup.settings.update", describeBackupTarget(cfg, req, imageChanged))
+	s.auditNote(r, 0, "backup.settings.update", describeBackupTarget(cfg, req, imageChanged))
 	if warning != "" {
 		writeJSON(w, http.StatusOK, map[string]string{"warning": warning})
 		return
@@ -285,6 +290,7 @@ func (s *Server) handleListBackups(w http.ResponseWriter, r *http.Request) {
 		if !seesFiles {
 			bs[i].Ignored = ""
 		}
+		bs[i].Notes = backup.NotesFor(bs[i].Message, bs[i].Notes, seesDatabases, seesFiles)
 		bs[i].Message = backup.MessageFor(bs[i].Message, seesDatabases, seesFiles)
 	}
 	writeJSON(w, http.StatusOK, bs)
@@ -389,11 +395,12 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	detail := "from #" + strconv.FormatUint(uint64(src.ID), 10)
+	detail, from := "from #"+strconv.FormatUint(uint64(src.ID), 10), note.Params{"backup": src.ID}
 	if b.WithDatabases {
 		detail += ", with its databases"
+		from["databases"] = true
 	}
-	s.audit(r, src.ServerID, "backup.restore", detail)
+	s.auditNote(r, src.ServerID, "backup.restore", note.Newf("restore_requested", from, "%s", detail))
 	writeJSON(w, http.StatusAccepted, b)
 }
 
@@ -440,7 +447,7 @@ func (s *Server) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 			writeCode(w, http.StatusConflict, "backup_just_started", "this operation has just started; wait for it to finish before deleting it")
 			return
 		}
-		s.audit(r, b.ServerID, "backup.delete", "#"+strconv.FormatUint(uint64(b.ID), 10)+" (cancelled before it started)")
+		s.auditNote(r, b.ServerID, "backup.delete", note.Newf("operation_cancelled", note.Params{"backup": b.ID}, "#%d (cancelled before it started)", b.ID))
 		w.WriteHeader(http.StatusNoContent)
 		return
 	case models.BackupRunning:

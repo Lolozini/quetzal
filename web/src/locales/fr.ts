@@ -1260,4 +1260,330 @@ export const fr: Record<string, string> = {
     "C’est trop pour les supprimer seul : aucun n’est supprimé. Si la base a été restaurée depuis une sauvegarde, ce ne sont pas des orphelins : supprimez les namespaces à la main quand vous en êtes sûr.",
   "Each is deleted, volume included, after {hours} h unless its server comes back. If the database was just restored from a backup, stop the controller and check before then.":
     "Chacun est supprimé, volume compris, au bout de {hours} h, sauf si son serveur revient. Si la base vient d’être restaurée depuis une sauvegarde, arrêtez le contrôleur et vérifiez avant.",
+
+  // What a status, an operation or a line of the activity says (notes.ts)
+  "{username}: {permissions}":
+    "{username} : {permissions}",
+  "{username}: {permissions} (invitation to {email})":
+    "{username} : {permissions} (invitation à {email})",
+  "{username}: none":
+    "{username} : aucun",
+  "the stored backup credentials cannot be read":
+    "les identifiants de sauvegarde enregistrés ne peuvent pas être lus",
+  "snapshot deletion failed; retrying (the snapshot may already have been removed)":
+    "la suppression de l’instantané a échoué ; nouvel essai en cours (l’instantané est peut-être déjà supprimé)",
+  "backup #{backup} failed":
+    "la sauvegarde n° {backup} a échoué",
+  "keeps the last {count}":
+    "garde les {count} dernières",
+  "this backup was made to another backup target than the current one, which doesn't hold it: point the backup settings back at the target it was made to first":
+    "cette sauvegarde a été faite vers une autre cible que l’actuelle, qui ne la contient pas : remettez d’abord sa cible d’origine dans les réglages des sauvegardes",
+  "the backup holds no dump of database {database}":
+    "la sauvegarde ne contient pas de copie de la base {database}",
+  "{cluster} (new kubeconfig)":
+    "{cluster} (nouveau kubeconfig)",
+  "{container} cannot be configured":
+    "{container} ne peut pas être configuré",
+  "the container keeps stopping right after it starts (CrashLoopBackOff)":
+    "le conteneur s’arrête sans cesse juste après son démarrage (CrashLoopBackOff)",
+  "{container} cannot be created":
+    "{container} ne peut pas être créé",
+  "container exited (code {exitCode}) and was restarted: {restarts} so far":
+    "le conteneur s’est arrêté (code {exitCode}) et a été redémarré : {restarts} fois jusqu’ici",
+  "container restarted: {restarts} so far":
+    "conteneur redémarré : {restarts} fois jusqu’ici",
+  "the host of database {database} no longer exists":
+    "l’hôte de la base {database} n’existe plus",
+  "{host} (image {image})":
+    "{host} (image {image})",
+  "database {database} could not be dumped":
+    "la base {database} n’a pas pu être copiée",
+  "database {database} could not be emptied":
+    "la base {database} n’a pas pu être vidée",
+  "could not list what database {database} holds":
+    "impossible de lister le contenu de la base {database}",
+  "database {database} could not be loaded, and holds part of the backup":
+    "la base {database} n’a pas pu être rechargée et ne contient qu’une partie de la sauvegarde",
+  "the password of database {database} cannot be read":
+    "le mot de passe de la base {database} ne peut pas être lu",
+  "could read the passwords of the server's databases: rotate them":
+    "pouvait lire les mots de passe des bases du serveur : changez-les",
+  "could not connect to database {database}":
+    "connexion impossible à la base {database}",
+  "not restored, the server no longer has them: {databases}":
+    "non restaurées, le serveur ne les a plus : {databases}",
+  "the dumps of the server's databases take more than {limit}, the most a backup or a restore may use":
+    "les copies des bases du serveur dépassent {limit}, le maximum pour une sauvegarde ou une restauration",
+  "address removed":
+    "adresse retirée",
+  "confirmation sent to {email}":
+    "confirmation envoyée à {email}",
+  "confirmed {email}":
+    "{email} confirmée",
+  "every file was copied: {file} was not applied":
+    "tous les fichiers ont été copiés : {file} n’a pas été appliqué",
+  "every file was copied: {file} could not be read":
+    "tous les fichiers ont été copiés : {file} n’a pas pu être lu",
+  "the image name {image} for {container} is not valid":
+    "le nom d’image {image} pour {container} n’est pas valide",
+  "{file} loaded into database {database}":
+    "{file} chargé dans la base {database}",
+  "the database it was to load no longer exists":
+    "la base à charger n’existe plus",
+  "loading {file} into database {database} failed":
+    "le chargement de {file} dans la base {database} a échoué",
+  "{file} is not in the server's files":
+    "{file} n’est pas dans les fichiers du serveur",
+  "{file} is not a gzip file, or it is damaged":
+    "{file} n’est pas un fichier gzip, ou il est abîmé",
+  "{file} is not a file":
+    "{file} n’est pas un fichier",
+  "{file} leads outside the server's files":
+    "{file} mène hors des fichiers du serveur",
+  "{file} cannot be read":
+    "{file} ne peut pas être lu",
+  "it never started: the server was still running {minutes} min after the request, so nothing was imported":
+    "elle n’a jamais commencé : le serveur tournait encore {minutes} min après la demande, rien n’a été importé",
+  "the import stopped, and database {database} holds part of the file":
+    "l’importation s’est arrêtée et la base {database} ne contient qu’une partie du fichier",
+  "running {step}":
+    "étape {step} en cours",
+  "the operation failed without saying why":
+    "l’opération a échoué sans dire pourquoi",
+  "the operation's Job is missing; an administrator must inspect and drain its pods before releasing the server (the operation will not be replayed)":
+    "le Job de l’opération a disparu ; un administrateur doit examiner et vider ses pods avant de libérer le serveur (l’opération ne sera pas rejouée)",
+  "the operation's Job is missing but its pods remain; an administrator must recover the Job before releasing the server":
+    "le Job de l’opération a disparu mais ses pods restent ; un administrateur doit retrouver le Job avant de libérer le serveur",
+  "the operation's Job was replaced; an administrator must inspect its pods before releasing the server":
+    "le Job de l’opération a été remplacé ; un administrateur doit examiner ses pods avant de libérer le serveur",
+  "the stored operation cannot be read; an administrator has to step in":
+    "l’opération enregistrée est illisible ; un administrateur doit intervenir",
+  "no longer {server}":
+    "plus {server}",
+  "now reached by {server}":
+    "désormais joint par {server}",
+  "no longer reached by {server}":
+    "n’est plus joint par {server}",
+  "no node can hold its data":
+    "aucun nœud ne peut accueillir ses données",
+  "no node can run it":
+    "aucun nœud ne peut le faire tourner",
+  "the node {node}, which holds its data, is not responding":
+    "le nœud {node}, qui porte ses données, ne répond pas",
+  "no node port is left for this server's {object}; an administrator can widen the panel's range, or free some":
+    "plus aucun node port pour ce serveur ({object}) ; un administrateur peut élargir la plage du panel ou en libérer",
+  "this server's {object} could not be put in place; the controller retries and logs why":
+    "une ressource de ce serveur n’a pas pu être mise en place ({object}) ; le contrôleur réessaie et en écrit la raison dans ses logs",
+  "Kubernetes refused this server's {object}":
+    "Kubernetes a refusé une ressource de ce serveur ({object})",
+  "#{backup} (cancelled before it started)":
+    "n° {backup} (annulée avant d’avoir commencé)",
+  "the node stopped it":
+    "le nœud l’a arrêtée",
+  "it needed more than {limit} of memory, the most it may use":
+    "il lui fallait plus de {limit} de mémoire, son maximum",
+  "it never started: the server was suspended first":
+    "elle n’a jamais commencé : le serveur a été suspendu avant",
+  "the cluster refuses to create its pod":
+    "le cluster refuse de créer son pod",
+  "port {port} is published on node port {nodePort}: the cluster had already given node port {taken} to another Service":
+    "le port {port} est publié sur le node port {nodePort} : le cluster avait déjà donné le node port {taken} à un autre Service",
+  "the repository password does not open this server's backups: they were made with another one":
+    "le mot de passe du dépôt n’ouvre pas les sauvegardes de ce serveur : elles ont été faites avec un autre",
+  "restarting: the game is stopped first, and starts again once it is down":
+    "redémarrage : le jeu est d’abord arrêté, et repart une fois éteint",
+  "nothing was restored: the paths backup #{backup} left out could not be read back":
+    "rien n’a été restauré : les chemins écartés de la sauvegarde n° {backup} n’ont pas pu être relus",
+  "restoring backup #{backup} failed":
+    "la restauration de la sauvegarde n° {backup} a échoué",
+  "it never started: the server's data was still in use {minutes} min after the request, so nothing was restored":
+    "elle n’a jamais commencé : les données du serveur servaient encore {minutes} min après la demande, rien n’a été restauré",
+  "the backup it restores no longer exists":
+    "la sauvegarde à restaurer n’existe plus",
+  "the schedule stopped on an internal error":
+    "la planification s’est arrêtée sur une erreur interne",
+  "error: no tasks":
+    "erreur : aucune tâche",
+  "the controller restarted mid-chain and the rest was {minutes} min overdue; not run":
+    "le contrôleur a redémarré en cours de route et la suite avait {minutes} min de retard ; elle n’a pas été lancée",
+  "“{schedule}”":
+    "« {schedule} »",
+  "carried on after the controller restarted":
+    "reprise après un redémarrage du contrôleur",
+  "removed (server deleted)":
+    "retirée (serveur supprimé)",
+  "the server could not be read":
+    "le serveur n’a pas pu être lu",
+  "Kubernetes stopped the game: it wrote more than {limit} outside the server's files (/tmp, for one); an administrator can change this limit":
+    "Kubernetes a arrêté le jeu : il a écrit plus de {limit} hors des fichiers du serveur (dans /tmp par exemple) ; un administrateur peut changer cette limite",
+  "hibernated after inactivity":
+    "en hibernation après une période d’inactivité",
+  "ran out of memory (OOMKilled) and was restarted: {restarts} so far":
+    "a manqué de mémoire (OOMKilled) et a été redémarré : {restarts} fois jusqu’ici",
+  "is up and running":
+    "est démarré et prêt",
+  "is stopped":
+    "est arrêté",
+  "SFTP is enabled but no system image is configured (set QUETZAL_IMAGE); SFTP will not start":
+    "SFTP est activé mais aucune image système n’est configurée (définissez QUETZAL_IMAGE) ; SFTP ne démarrera pas",
+  "SFTP is published on node port {nodePort}: the cluster had already given node port {taken} to another Service":
+    "SFTP est publié sur le node port {nodePort} : le cluster avait déjà donné le node port {taken} à un autre Service",
+  "back to the template's":
+    "retour à celle du modèle",
+  "waiting for {lines} in the console, for up to {minutes} min":
+    "en attente de {lines} dans la console, pendant {minutes} min au plus",
+  "the template's startup line is invalid, so the server is not checked for it":
+    "la ligne de démarrage du modèle est invalide, le serveur n’est donc pas contrôlé",
+  "the console never showed {lines} within {minutes} min of starting; the template's startup line may be out of date":
+    "la console n’a jamais affiché {lines} dans les {minutes} min du démarrage ; la ligne de démarrage du modèle n’est peut-être plus à jour",
+  "the console did not show {lines} when this server last started, so it is not waited for this time; the template's startup line may be out of date":
+    "la console n’a pas affiché {lines} au dernier démarrage de ce serveur, on ne l’attend donc pas cette fois ; la ligne de démarrage du modèle n’est peut-être plus à jour",
+  "this server's game could not be stopped and may still be running; the controller retries and logs why":
+    "le jeu de ce serveur n’a pas pu être arrêté et tourne peut-être encore ; le contrôleur réessaie et en écrit la raison dans ses logs",
+  "Kubernetes refused to stop this server's game, which may still be running":
+    "Kubernetes a refusé d’arrêter le jeu de ce serveur, qui tourne peut-être encore",
+  "the bucket does not exist: create it on the object store, or correct its name in the backup settings":
+    "le bucket n’existe pas : créez-le sur le stockage objet, ou corrigez son nom dans les réglages des sauvegardes",
+  "the backup job does not trust the object store's TLS certificate":
+    "la sauvegarde ne fait pas confiance au certificat TLS du stockage objet",
+  "the object store refused the backup keys: check the access key and secret key in the backup settings":
+    "le stockage objet a refusé les clés de sauvegarde : vérifiez la clé d’accès et la clé secrète dans les réglages des sauvegardes",
+  "the object store's name does not resolve from the cluster: check the endpoint in the backup settings":
+    "le nom du stockage objet n’est pas résolu depuis le cluster : vérifiez l’adresse dans les réglages des sauvegardes",
+  "the object store answers in plain HTTP while the backup settings ask for TLS":
+    "le stockage objet répond en HTTP simple alors que les réglages des sauvegardes demandent TLS",
+  "the object store refused the connection: it is not running, or the backup settings give the wrong address or port":
+    "le stockage objet a refusé la connexion : il ne tourne pas, ou les réglages des sauvegardes donnent une mauvaise adresse ou un mauvais port",
+  "the object store did not answer: a firewall or a network policy between the cluster and it may drop the traffic, or the backup settings give the wrong address":
+    "le stockage objet n’a pas répondu : un pare-feu ou une network policy entre le cluster et lui bloque peut-être le trafic, ou les réglages des sauvegardes donnent une mauvaise adresse",
+  "the backup was deleted before it finished":
+    "la sauvegarde a été supprimée avant d’être finie",
+  "the backup failed":
+    "la sauvegarde a échoué",
+  "the backup had not finished after {hours} h":
+    "la sauvegarde n’était pas finie au bout de {hours} h",
+  "error":
+    "erreur",
+  "ok":
+    "ok",
+  "error: server unavailable":
+    "erreur : serveur indisponible",
+  "skipped (server suspended)":
+    "passée (serveur suspendu)",
+  "skipped (the server is being transferred to another cluster)":
+    "passée (le serveur est en cours de transfert vers un autre cluster)",
+  "error: unknown action":
+    "erreur : action inconnue",
+  "{template} (copy of {source})":
+    "{template} (copie de {source})",
+  "{template} (replaced version {version})":
+    "{template} (remplace la version {version})",
+  "its template was updated (version {version}): the server takes it at its next restart":
+    "son modèle a été mis à jour (version {version}) : le serveur le prendra à son prochain redémarrage",
+  "the record of its backup was lost":
+    "la trace de sa sauvegarde a été perdue",
+  "cancellation requested":
+    "annulation demandée",
+  "transfer cancelled":
+    "transfert annulé",
+  "cancelling":
+    "annulation en cours",
+  "transfer to cluster {cluster} complete":
+    "transfert vers le cluster {cluster} terminé",
+  "to cluster {cluster}":
+    "vers le cluster {cluster}",
+  "the restore failed":
+    "la restauration a échoué",
+  "the record of its restore was lost":
+    "la trace de sa restauration a été perdue",
+  "{username} (invitation to {email})":
+    "{username} (invitation à {email})",
+  "{username} (servers handed to {to}: {servers})":
+    "{username} (serveurs repris par {to} : {servers})",
+  "by a player's connection":
+    "par la connexion d’un joueur",
+  "account #{user}":
+    "compte n° {user}",
+  "backup #{backup} completed":
+    "sauvegarde n° {backup} terminée",
+  "new credentials":
+    "nouveaux identifiants",
+  "new repository password":
+    "nouveau mot de passe du dépôt",
+  "runner image {image}":
+    "image d’exécution {image}",
+  "{text} (failed, may be partly done)":
+    "{text} (échec, peut-être fait en partie)",
+  "{files} and {more} more":
+    "{files} et {more} de plus",
+  "the game exited with code {exitCode}, out of memory: give it more memory":
+    "le jeu s’est arrêté avec le code {exitCode}, faute de mémoire : donnez-lui-en plus",
+  "the game exited with code {exitCode}":
+    "le jeu s’est arrêté avec le code {exitCode}",
+  "the game ran out of memory (OOMKilled): give it more memory":
+    "le jeu a manqué de mémoire (OOMKilled) : donnez-lui-en plus",
+  "the game ran out of memory (OOMKilled)":
+    "le jeu a manqué de mémoire (OOMKilled)",
+  "the image or its tag does not exist":
+    "l’image ou son tag n’existe pas",
+  "the registry refused access (a private image?)":
+    "le registre a refusé l’accès (image privée ?)",
+  "the registry's rate limit was reached":
+    "la limite de téléchargements du registre est atteinte",
+  "the registry cannot be reached":
+    "le registre est injoignable",
+  "the image {image} for {container} cannot be downloaded; it is retried":
+    "l’image {image} pour {container} ne peut pas être téléchargée ; nouvel essai en cours",
+  "{file} into {database}, emptied first":
+    "{file} dans {database}, vidée avant",
+  "{file} into {database}":
+    "{file} dans {database}",
+  "{step} failed with code {exitCode} (attempt {attempt})":
+    "l’étape {step} a échoué avec le code {exitCode} (essai {attempt})",
+  "{step} failed with code {exitCode}":
+    "l’étape {step} a échoué avec le code {exitCode}",
+  "{count} of {total} server namespaces have no server in the database: {names}":
+    "{count} namespaces de serveur sur {total} n’ont pas de serveur dans la base : {names}",
+  "Each is deleted, volume included, after {delay} unless its server comes back.":
+    "Chacun est supprimé, volume compris, au bout de {delay}, sauf si son serveur revient.",
+  "Each is deleted, volume included.":
+    "Chacun est supprimé, volume compris.",
+  "published as {expose}, ports: {ports}":
+    "publié en {expose}, ports : {ports}",
+  "template {from} -> {to}":
+    "modèle {from} -> {to}",
+  "image {from} -> {to}":
+    "image {from} -> {to}",
+  "image {image}":
+    "image {image}",
+  "files deleted":
+    "fichiers supprimés",
+  "files kept":
+    "fichiers gardés",
+  "except {files}":
+    "sauf {files}",
+  "its own startup command dropped":
+    "sa commande de démarrage propre abandonnée",
+  "restored backup #{backup}":
+    "sauvegarde n° {backup} restaurée",
+  "from #{backup}, with its databases":
+    "depuis la n° {backup}, avec ses bases",
+  "from #{backup}":
+    "depuis la n° {backup}",
+  "crashed (restarts: {restarts})":
+    "a planté (redémarrages : {restarts})",
+  "crashed":
+    "a planté",
+  "turned on":
+    "activé",
+  "turned off":
+    "désactivé",
+  "administrators":
+    "administrateurs",
+  "everyone":
+    "tout le monde",
+  "with {databases}":
+    "avec {databases}",
+  "chain aborted":
+    "suite abandonnée",
 };

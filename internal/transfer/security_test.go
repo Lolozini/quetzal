@@ -13,6 +13,7 @@ import (
 
 	"github.com/lolozini/quetzal/internal/backup"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/reconciler"
 )
 
@@ -52,7 +53,7 @@ func TestCancelTransferTerminatesPendingRestoreBeforeRollback(t *testing.T) {
 	if rid == 0 {
 		t.Fatal("restore was not enqueued")
 	}
-	if _, err := h.st.CancelServerTransfer(s.ID, "cancelled"); err != nil {
+	if _, err := h.st.CancelServerTransfer(s.ID, note.Of(note.Text("cancelled"))); err != nil {
 		t.Fatal(err)
 	}
 	h.process()
@@ -67,7 +68,7 @@ func TestCancelTransferTerminatesPendingRestoreBeforeRollback(t *testing.T) {
 	if s.ClusterID != srcCluster || s.Transfer != nil {
 		t.Fatalf("rollback incomplete: %+v", s)
 	}
-	claimed, err := h.st.ClaimBackup(r.ID, "must-not-run-on-source", "", nil, "", "", "", srcCluster)
+	claimed, err := h.st.ClaimBackup(r.ID, "must-not-run-on-source", "", nil, "", nil, "", srcCluster)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +102,7 @@ func TestCancelTransferWaitsForRunningRestorePods(t *testing.T) {
 	if err := h.st.UpdateBackup(r); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.st.CancelServerTransfer(s.ID, "cancelled"); err != nil {
+	if _, err := h.st.CancelServerTransfer(s.ID, note.Of(note.Text("cancelled"))); err != nil {
 		t.Fatal(err)
 	}
 	h.process()
@@ -147,7 +148,7 @@ func TestCancelTransferRetainsFreezeOnCleanupFailure(t *testing.T) {
 	}
 	h.process()
 	s := h.reload(t)
-	if _, err := h.st.CancelServerTransfer(s.ID, "cancelled"); err != nil {
+	if _, err := h.st.CancelServerTransfer(s.ID, note.Of(note.Text("cancelled"))); err != nil {
 		t.Fatal(err)
 	}
 	h.dst.PrependReactor("delete", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
@@ -203,7 +204,7 @@ func TestTransferCommitClosesCancellationBeforeSourceDeletion(t *testing.T) {
 	deletes := 0
 	h.src.PrependReactor("delete", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
 		deletes++
-		if _, err := h.st.CancelServerTransfer(h.srv.ID, "too late"); err == nil {
+		if _, err := h.st.CancelServerTransfer(h.srv.ID, note.Of(note.Text("too late"))); err == nil {
 			t.Error("cancellation accepted after source cleanup began")
 		}
 		if deletes == 1 {

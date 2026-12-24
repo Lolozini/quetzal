@@ -44,7 +44,7 @@ func TestNoteInitReadsTheSetupContainers(t *testing.T) {
 		if h.installStep != "install" || h.installExit != 7 {
 			t.Errorf("step/exit = %q/%d, want install/7", h.installStep, h.installExit)
 		}
-		msg := installFailureMessage(h)
+		msg := installFailureMessage(h).String()
 		for _, want := range []string{"install", "7", "could not reach the download server"} {
 			if !strings.Contains(msg, want) {
 				t.Errorf("message %q should name %q", msg, want)
@@ -249,7 +249,7 @@ func TestNoteInitSeesAnInstallRetriedWithoutBackingOff(t *testing.T) {
 	if !h.installRetrying || h.installAttempts != 2 {
 		t.Errorf("retrying=%v attempts=%d, want true/2", h.installRetrying, h.installAttempts)
 	}
-	if msg := installFailureMessage(h); !strings.Contains(msg, "No loader found") ||
+	if msg := installFailureMessage(h).String(); !strings.Contains(msg, "No loader found") ||
 		!strings.Contains(msg, "attempt 2") {
 		t.Errorf("message does not say what failed and that it is being retried: %q", msg)
 	}

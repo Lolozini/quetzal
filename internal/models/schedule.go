@@ -1,6 +1,10 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"github.com/lolozini/quetzal/internal/note"
+)
 
 // ScheduleAction is what a schedule task does when it runs.
 type ScheduleAction string
@@ -88,6 +92,8 @@ type Schedule struct {
 	NextRun    *time.Time `json:"nextRun,omitempty"`
 	LastRun    *time.Time `json:"lastRun,omitempty"`
 	LastStatus string     `json:"lastStatus,omitempty"`
+	// LastNotes is LastStatus as codes.
+	LastNotes note.List `gorm:"type:text" json:"lastNotes,omitempty"`
 
 	// Run is the chain under way, nil when none is. It is kept in the
 	// database so that a controller restarted mid-chain -- an upgrade, a
@@ -109,8 +115,9 @@ type ScheduleRun struct {
 	Due        time.Time `json:"due"`   // when it runs, its delay included
 	// Backup is the backup the next task requested and waits for, so that a
 	// chain picked up again waits for it rather than taking another one.
-	Backup uint     `json:"backup,omitempty"`
-	Done   []string `json:"done,omitempty"` // what each task before it did
+	Backup uint      `json:"backup,omitempty"`
+	Done   []string  `json:"done,omitempty"`  // what each task before it did
+	Notes  note.List `json:"notes,omitempty"` // Done as codes
 }
 
 // TaskChain returns the schedule's ordered tasks, normalizing a legacy
