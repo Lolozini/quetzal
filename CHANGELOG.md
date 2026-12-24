@@ -103,6 +103,11 @@ releases may include breaking changes).
 
 ### Fixed
 
+- A schedule whose backup failed said why in full, in its last status, the
+  activity, the audit log and the `schedule.run` event: what a database client
+  answered was there for anyone who may see the server, where the backup itself
+  shows it only with the databases permission. They now say what the backup says
+  to everyone.
 - Deleting a server is all or nothing: its schedules, backups, members,
   notification channels and databases go in the same transaction as the
   server. When the last write failed, the server stayed without them.

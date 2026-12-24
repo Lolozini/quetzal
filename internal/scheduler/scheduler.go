@@ -26,6 +26,7 @@ import (
 	"github.com/robfig/cron/v3"
 
 	"github.com/lolozini/quetzal/internal/apierr"
+	"github.com/lolozini/quetzal/internal/backup"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/store"
 )
@@ -529,7 +530,7 @@ func (s *Scheduler) awaitBackup(ctx context.Context, id, scheduleID uint, genera
 			// Deleting is a succeeded backup someone has since asked to remove.
 			return nil
 		case models.BackupFailed:
-			return fmt.Errorf("the backup failed: %s", b.Message)
+			return fmt.Errorf("the backup failed: %s", backup.PublicMessage(b.Message))
 		}
 		if !s.now().Before(deadline) {
 			return fmt.Errorf("the backup had not finished after %s", backupWait)

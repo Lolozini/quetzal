@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -819,5 +820,39 @@ func TestALongStepErrorIsCut(t *testing.T) {
 	}
 	if _, msg := result(errors.New("short")); msg != "error: short" {
 		t.Errorf("a short error reads %q", msg)
+	}
+}
+
+// A schedule's status and its line in the activity take view access alone: they
+// quoted a database client's words, which the backup itself shows only with the
+// databases permission.
+func TestABackupStepsFailureIsPublic(t *testing.T) {
+	st := testStore(t)
+	srv := &models.Server{Slug: "s", Namespace: "ns", DesiredState: models.StateRunning}
+	_ = st.CreateServer(srv)
+	past := time.Now().Add(-time.Minute)
+	sc := &models.Schedule{ServerID: srv.ID, Name: "nightly", Cron: "* * * * *", Enabled: true, NextRun: &past,
+		Tasks: []models.ScheduleTask{{Action: models.SchedBackup}}}
+	_ = st.CreateSchedule(sc)
+	m := &mockExec{st: st, pending: true}
+	s := New(st, m)
+	s.Sleep = func(context.Context, time.Duration) error {
+		b, _ := st.GetBackup(m.backups[0])
+		b.Phase, b.Message = models.BackupFailed, "database s1_a could not be dumped: near 'secret-word'"
+		return st.UpdateBackup(b)
+	}
+	runTick(s, context.Background())
+
+	got, _ := st.GetSchedule(sc.ID)
+	es, _ := st.ListEventsForServer(srv.ID, 0, 1)
+	audit, _ := st.ListAuditForServer(srv.ID, 0, 1)
+	if len(es) != 1 || len(audit) != 1 {
+		t.Fatalf("%d events, %d audit entries", len(es), len(audit))
+	}
+	for where, v := range map[string]any{"schedule": got, "event": es[0], "audit": audit[0]} {
+		b, _ := json.Marshal(v)
+		if strings.Contains(string(b), "secret-word") || !strings.Contains(string(b), "database s1_a could not be dumped") {
+			t.Errorf("%s: %s", where, b)
+		}
 	}
 }
