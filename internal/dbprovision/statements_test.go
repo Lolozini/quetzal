@@ -140,6 +140,34 @@ func seesAll(q string) ([]string, bool) {
 	return nil, false
 }
 
+// A login that began before the password changed is checked against the old
+// one. MySQL lists it under no account until it is through: it is closed too.
+func TestLoginsUnderWayEndWithAPassword(t *testing.T) {
+	s := newStatementServer(t)
+	s.answer = func(q string) ([]string, bool) {
+		switch {
+		case strings.Contains(q, "PROCESSLIST") && strings.Contains(q, "USER = 'u1_abc'") && !strings.Contains(q, "USER = 'unauthenticated user'"):
+			return []string{"41"}, true
+		case strings.Contains(q, "PROCESSLIST"):
+			return []string{"41", "77"}, true
+		}
+		return nil, false
+	}
+	ctx := context.Background()
+	if err := RotatePassword(ctx, s.conn, "u1_abc", "%", "password2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.has("KILL"); !slices.Equal(got, []string{"KILL 41", "KILL 77"}) {
+		t.Errorf("a rotation closed %q, want the account's connection and the login under way", got)
+	}
+	if err := Deprovision(ctx, s.conn, "s1_abc", "u1_abc", "%"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.has("KILL"); len(got) != 4 {
+		t.Errorf("a rotation and a drop closed %q", got)
+	}
+}
+
 // An administrator without PROCESS is shown its own connections only, and no
 // error: a rotation then says that the others may still be open.
 func TestARotationThatSeesNoConnectionSaysSo(t *testing.T) {

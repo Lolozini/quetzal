@@ -318,10 +318,16 @@ var ErrSessionsOpen = errors.New("the password was changed, but the connections 
 const seesEveryConnection = "SELECT COUNT(*) FROM information_schema.USER_PRIVILEGES WHERE PRIVILEGE_TYPE = 'PROCESS'" +
 	" AND GRANTEE = CONCAT('''', REPLACE(CURRENT_USER(), '@', '''@'''), '''')"
 
-// endSessions closes the connections an account has open: the server checks a
-// password at login only. It fails when it cannot tell whether there are any.
+// endSessions closes the connections an account has open, and the logins that
+// may be its own: the server checks a password at login only, against what the
+// account was when the login began. It fails when it cannot tell whether there
+// are any.
 func endSessions(ctx context.Context, db *sql.DB, user string) error {
-	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT ID FROM information_schema.PROCESSLIST WHERE USER = '%s'", user))
+	// MariaDB lists a login under way by the account it names. MySQL lists it
+	// as below until it is through, and has read the old password by then: those
+	// are closed whoever they are, and a client that was logging in tries again.
+	rows, err := db.QueryContext(ctx, fmt.Sprintf(
+		"SELECT ID FROM information_schema.PROCESSLIST WHERE USER = '%s' OR USER = 'unauthenticated user'", user))
 	if err != nil {
 		return err
 	}
