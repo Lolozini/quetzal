@@ -78,9 +78,9 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
-	req.Name = strings.TrimSpace(req.Name)
-	if req.Name == "" {
-		writeCode(w, http.StatusBadRequest, "name_required", "name is required")
+	name, err := cleanServerName(req.Name)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	kind := req.Kind
@@ -93,7 +93,7 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 	}
 
 	h := &models.DatabaseHost{
-		Name: req.Name, Kind: kind,
+		Name: name, Kind: kind,
 		ConnectHost: strings.TrimSpace(req.ConnectHost), ConnectPort: req.ConnectPort,
 		MaxDatabases: req.MaxDatabases,
 	}
@@ -235,7 +235,12 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if n := strings.TrimSpace(req.Name); n != "" {
+	if n := strings.TrimSpace(req.Name); n != "" && n != h.Name {
+		n, err := cleanServerName(n)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
 		h.Name = n
 	}
 	detail := h.Name // for the audit log

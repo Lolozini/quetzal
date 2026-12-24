@@ -115,7 +115,12 @@ export function DatabaseHosts({ isSuperadmin = false }: { isSuperadmin?: boolean
                 <tr key={h.id}>
                   <td>{h.name}</td>
                   <td>{h.kind === "managed" ? t("managed") : t("external")}</td>
-                  <td><code>{h.host}:{h.port}</code></td>
+                  <td>
+                    <code>{h.host}:{h.port}</code>
+                    {(h.connectHost || h.connectPort > 0) && (
+                      <div className="muted">{t("servers reach it at")} <code>{h.connectHost || h.host}:{h.connectPort || h.port}</code></div>
+                    )}
+                  </td>
                   <td>{h.databases ?? 0}{h.maxDatabases ? ` / ${h.maxDatabases}` : ""}</td>
                   <td>
                     {/* Checked by the controller every few minutes, and at once for an

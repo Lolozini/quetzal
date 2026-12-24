@@ -372,6 +372,7 @@ export const fr: Record<string, string> = {
   "address not approved": "adresse non approuvée",
   "The panel and the servers reach this host at a private or in-cluster address only once a superadmin approves it.":
     "Le panel et les serveurs n'atteignent cet hôte à une adresse privée ou interne au cluster qu'une fois qu'un superadmin l'a approuvée.",
+  "servers reach it at": "les serveurs l'atteignent à",
   "Approve address": "Approuver l'adresse",
   'Let the panel, and the servers given a database there, reach {address}, even at a private or in-cluster address? Database host: "{name}"':
     "Permettre au panel, et aux serveurs qui y ont une base, d'atteindre {address}, même à une adresse privée ou interne au cluster ? Hôte de bases de données : « {name} »",
