@@ -10,6 +10,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/remotecommand"
 )
 
@@ -107,5 +110,30 @@ func TestAContainerThatDoesNotComeIsLookedForLessOften(t *testing.T) {
 	}
 	if d := pollDelay(2 * time.Minute); d != slowPoll {
 		t.Errorf("after two minutes = %s", d)
+	}
+}
+
+// A log is read up to a limit, asked of the cluster and kept to here.
+func TestALogIsBoundedInBytes(t *testing.T) {
+	cs := fake.NewSimpleClientset()
+	if _, err := ContainerLog(context.Background(), cs, "ns", "pod", "install", 500); err != nil {
+		t.Fatal(err)
+	}
+	asked := false
+	for _, a := range cs.Actions() {
+		if g, ok := a.(k8stesting.GenericAction); ok && a.GetSubresource() == "log" {
+			o := g.GetValue().(*corev1.PodLogOptions)
+			asked = o.LimitBytes != nil && *o.LimitBytes == maxLogBytes && *o.TailLines == 500
+		}
+	}
+	if !asked {
+		t.Error("the cluster was not given a limit in bytes")
+	}
+	got, err := readLog(strings.NewReader(strings.Repeat("é", maxLogBytes)))
+	if err != nil || len(got) > maxLogBytes+16 || !strings.HasSuffix(got, "[…]") || !utf8.ValidString(got) {
+		t.Errorf("a long log = %d bytes, %v", len(got), err)
+	}
+	if got, _ := readLog(strings.NewReader("done\n")); got != "done\n" {
+		t.Errorf("a short log = %q", got)
 	}
 }

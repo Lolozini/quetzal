@@ -107,13 +107,32 @@ var SetupContainers = []string{
 // which is the whole point: an install script that failed is gone by the time
 // anyone asks why.
 func ContainerLog(ctx context.Context, cs kubernetes.Interface, ns, pod, container string, tail int64) (string, error) {
-	opts := &corev1.PodLogOptions{Container: container}
+	limit := int64(maxLogBytes)
+	opts := &corev1.PodLogOptions{Container: container, LimitBytes: &limit}
 	if tail > 0 {
 		opts.TailLines = &tail
 	}
-	data, err := cs.CoreV1().Pods(ns).GetLogs(pod, opts).DoRaw(ctx)
+	stream, err := cs.CoreV1().Pods(ns).GetLogs(pod, opts).Stream(ctx)
 	if err != nil {
 		return "", err
+	}
+	defer stream.Close()
+	return readLog(stream)
+}
+
+// maxLogBytes bounds the log ContainerLog returns: a line has no length limit of
+// its own, so a number of lines bounds nothing.
+const maxLogBytes = 1 << 20
+
+// readLog reads a log up to maxLogBytes, whatever its sender makes of the limit
+// it was given.
+func readLog(r io.Reader) (string, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxLogBytes))
+	if err != nil {
+		return "", err
+	}
+	if len(data) == maxLogBytes {
+		return strings.ToValidUTF8(string(data), "") + "\n[…]", nil
 	}
 	return string(data), nil
 }
