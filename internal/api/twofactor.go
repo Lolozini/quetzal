@@ -50,6 +50,10 @@ func (s *Server) handle2FASetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Store.SetUserTOTPSecret(u.ID, secret); err != nil {
+		if errors.Is(err, store.ErrTOTPChanged) {
+			writeCode(w, http.StatusConflict, "two_factor_already_enabled", "two-factor authentication is already enabled")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "could not store secret")
 		return
 	}
@@ -104,7 +108,11 @@ func (s *Server) handle2FAEnable(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not generate recovery codes")
 		return
 	}
-	if err := s.Store.EnableUserTOTP(u.ID, hashes); err != nil {
+	if err := s.Store.ConfirmUserTOTP(u, hashes); err != nil {
+		if errors.Is(err, store.ErrTOTPChanged) {
+			writeCode(w, http.StatusConflict, "two_factor_changed", "the two-factor setup was started again meanwhile: start over, with the new code to scan")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "could not enable two-factor")
 		return
 	}

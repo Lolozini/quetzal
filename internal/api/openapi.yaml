@@ -3046,6 +3046,7 @@ components:
         - transfer_target_ambiguous
         - transfer_target_required
         - two_factor_already_enabled
+        - two_factor_changed
         - two_factor_code_invalid
         - two_factor_enrollment_required
         - two_factor_not_enabled

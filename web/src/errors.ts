@@ -257,6 +257,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   transfer_same_cluster: (t) => t("server is already on that cluster"),
   transfer_target_ambiguous: (t, p) => t("The cluster {cluster} and the target {targetCluster} are two different clusters.", p),
   transfer_target_required: (t) => t("name the target cluster"),
+  two_factor_changed: (t) => t("The two-factor setup was started again meanwhile. Start over, with the new code to scan."),
   two_factor_already_enabled: (t) => t("two-factor authentication is already enabled"),
   two_factor_code_invalid: (t) => t("invalid code"),
   two_factor_enrollment_required: (t) => t("this panel requires two-factor authentication — enable it in Account to continue"),

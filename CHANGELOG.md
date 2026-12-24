@@ -207,6 +207,10 @@ releases may include breaking changes).
   the databases' passwords, which stay valid until they are rotated.
 - Access to a server is given, and someone invited to it, only if the caller
   still owns or administers it when that is written, and it is not suspended.
+- Two-factor comes on with the secret its code was checked against, under the
+  password that was checked: a setup started again, or a password changed, while
+  it is being confirmed gets 409 (`two_factor_changed`). Starting a setup never
+  takes two-factor off.
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)
