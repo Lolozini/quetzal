@@ -799,6 +799,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ServerDatabase" }
+        "409": { description: The password is already being changed }
 
   /api/me/sshkeys:
     get:
@@ -2857,6 +2858,7 @@ components:
         - database_import_running
         - database_not_found
         - database_provision_failed
+        - database_rotation_active
         - database_rotation_failed
         - destination_required
         - egg_fetch_failed

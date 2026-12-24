@@ -150,4 +150,8 @@ type ServerDatabase struct {
 	// Remote is the MySQL "host" part of the user (allowed-from pattern). "%" by
 	// default (connect from anywhere with the credentials).
 	Remote string `json:"remote"`
+
+	// RotatingUntil, in Unix nanoseconds, is when the password rotation under
+	// way gives up its claim on the row; 0 when there is none.
+	RotatingUntil int64 `gorm:"not null;default:0" json:"-"`
 }

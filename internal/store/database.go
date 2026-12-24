@@ -226,48 +226,83 @@ func (s *Store) CreateServerDatabase(d *models.ServerDatabase, password string) 
 // failures. Compensation failures remain explicit in the returned error.
 var ErrDatabaseRotationRemote = errors.New("could not rotate database password")
 
-// RotateServerDatabasePassword serializes the remote mutation and local secret
-// across replicas. The local write runs first, so a persistence failure cannot
-// change the remote account. On a remote error, restore the previous secret
-// while still holding the lock; rotate must permit bounded recovery even after
-// the original request is canceled.
+// ErrDatabaseRotationActive means another rotation of the same password is
+// under way.
+var ErrDatabaseRotationActive = errors.New("this database's password is already being changed")
+
+// rotationClaim is how long a rotation keeps the others out: the time its two
+// calls to the host may take, and some. One that died leaves it to run out.
+const rotationClaim = time.Minute
+
+// RotateServerDatabasePassword changes the password on the host, then stores
+// it. No transaction is open while the host is asked: under SQLite it would
+// keep every other write of the panel waiting. A claim on the row keeps a
+// second rotation out instead, across replicas; it is written first, so a
+// database that takes no writes leaves the remote account as it was. When the
+// host fails, or the new password cannot be stored, the old one is put back;
+// rotate must permit that even after the original request is canceled.
 func (s *Store) RotateServerDatabasePassword(id uint, password string, rotate func(*models.ServerDatabase, string) error) error {
 	enc, err := s.sealValue(password)
 	if err != nil {
 		return err
 	}
-	remoteChanged := false
-	err = s.db.Transaction(func(tx *gorm.DB) error {
-		var current models.ServerDatabase
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, id).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrNotFound
-			}
-			return err
-		}
-		oldPassword, err := s.ServerDatabasePassword(&current)
-		if err != nil {
-			return err
-		}
-		if err := tx.Model(&current).Select("password_enc").
-			Updates(models.ServerDatabase{PasswordEnc: enc}).Error; err != nil {
-			return err
-		}
-		if err := rotate(&current, password); err != nil {
-			if restoreErr := rotate(&current, oldPassword); restoreErr != nil {
-				return fmt.Errorf("%w: %v; restoring the previous password failed: %v; remote credentials require reconciliation", ErrDatabaseRotationRemote, err, restoreErr)
-			}
-			return fmt.Errorf("%w: %w", ErrDatabaseRotationRemote, err)
-		}
-		remoteChanged = true
-		return nil
-	})
-	if err != nil && remoteChanged {
-		// COMMIT may have succeeded despite a lost response. The row lock is
-		// already gone: compensating now could overwrite a later rotation.
-		return fmt.Errorf("password rotation commit outcome is uncertain; remote credentials require reconciliation: %w", err)
+	now := time.Now()
+	claim := now.Add(rotationClaim).UnixNano()
+	res := s.db.Model(&models.ServerDatabase{}).
+		Where("id = ? AND rotating_until <= ?", id, now.UnixNano()).Update("rotating_until", claim)
+	if res.Error != nil {
+		return res.Error
 	}
-	return err
+	current, err := s.GetServerDatabase(id)
+	if err != nil {
+		return err
+	}
+	if res.RowsAffected == 0 {
+		return ErrDatabaseRotationActive
+	}
+	// Whatever is written next is written only while the claim is this one's.
+	held := func() *gorm.DB {
+		return s.db.Model(&models.ServerDatabase{}).Where("id = ? AND rotating_until = ?", id, claim)
+	}
+	oldPassword, err := s.ServerDatabasePassword(current)
+	if err != nil {
+		held().Update("rotating_until", 0)
+		return err
+	}
+	if err := rotate(current, password); err != nil {
+		restoreErr := rotate(current, oldPassword)
+		held().Update("rotating_until", 0)
+		if restoreErr != nil {
+			return fmt.Errorf("%w: %v; restoring the previous password failed: %v; remote credentials require reconciliation", ErrDatabaseRotationRemote, err, restoreErr)
+		}
+		return fmt.Errorf("%w: %w", ErrDatabaseRotationRemote, err)
+	}
+	res = held().Updates(map[string]any{"password_enc": enc, "rotating_until": 0})
+	if res.Error == nil && res.RowsAffected == 1 {
+		return nil
+	}
+	failure := res.Error
+	if failure == nil {
+		failure = errors.New("the database was deleted, or its password changed again, meanwhile")
+	}
+	// The write may have gone through and its answer been lost: what the row
+	// says decides which password the host should have.
+	stored, err := s.GetServerDatabase(id)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return ErrNotFound
+	case err != nil:
+		return fmt.Errorf("password rotation outcome is uncertain; remote credentials require reconciliation: %w", failure)
+	case stored.PasswordEnc == enc:
+		return nil
+	case stored.RotatingUntil != claim:
+		return fmt.Errorf("password rotation overtaken by another: %w", failure)
+	}
+	if err := rotate(current, oldPassword); err != nil {
+		return fmt.Errorf("store the new password: %w; restoring the previous one failed: %v; remote credentials require reconciliation", failure, err)
+	}
+	held().Update("rotating_until", 0)
+	return fmt.Errorf("store the new password: %w", failure)
 }
 
 // DeleteServerDatabase removes a database row.

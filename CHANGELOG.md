@@ -113,6 +113,9 @@ releases may include breaking changes).
     limit when its password is rotated.
   - The account of a new database has rights on that database alone. It could
     also create others whose name differs from it by one character.
+  - The panel no longer waits for a database host that changes a password
+    before it writes anything else, and a second change of the same password
+    meanwhile is refused (`database_rotation_active`).
 
 ## [0.21.5] - 2026-12-12
 

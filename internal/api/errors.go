@@ -44,6 +44,7 @@ var sentinelCodes = []struct {
 	{store.ErrConfirmationInvalid, "confirmation_invalid"},
 	{store.ErrDatabaseHostFull, "database_host_full"},
 	{store.ErrDatabaseHostNamespaceInUse, "database_host_namespace_taken"},
+	{store.ErrDatabaseRotationActive, "database_rotation_active"},
 	{store.ErrDatabaseRotationRemote, "database_rotation_failed"},
 	{store.ErrNoFreeNodePort, "node_ports_exhausted"},
 	{store.ErrScheduleActive, "schedule_active"},

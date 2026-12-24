@@ -228,6 +228,7 @@ server_databases.host_id integer
 server_databases.id integer
 server_databases.password_enc text
 server_databases.remote text
+server_databases.rotating_until integer
 server_databases.server_id integer
 server_databases.username text
 server_invites.created_at datetime

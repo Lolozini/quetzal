@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/lolozini/quetzal/internal/dbprovision"
 	"github.com/lolozini/quetzal/internal/models"
@@ -91,7 +90,7 @@ func TestConcurrentDatabaseRotationsKeepRemoteAndStoredSecretTogether(t *testing
 	}
 	original := rotateDatabasePassword
 	t.Cleanup(func() { rotateDatabasePassword = original })
-	entered, secondDone := make(chan struct{}), make(chan struct{})
+	entered, asked := make(chan struct{}), make(chan struct{})
 	var mu sync.Mutex
 	remotePassword, calls := "oldpassword", 0
 	rotateDatabasePassword = func(_ context.Context, _ dbprovision.Conn, _, _, password string) error {
@@ -102,12 +101,7 @@ func TestConcurrentDatabaseRotationsKeepRemoteAndStoredSecretTogether(t *testing
 		mu.Unlock()
 		if first {
 			close(entered)
-			// The old handler lets the second rotation commit before the first.
-			// A serialized handler instead makes it wait until this call returns.
-			select {
-			case <-secondDone:
-			case <-time.After(500 * time.Millisecond):
-			}
+			<-asked
 		}
 		return nil
 	}
@@ -120,12 +114,13 @@ func TestConcurrentDatabaseRotationsKeepRemoteAndStoredSecretTogether(t *testing
 	go func() { first <- call() }()
 	<-entered
 	two := call()
-	close(secondDone)
+	close(asked)
 	one := <-first
-	for _, rr := range []*httptest.ResponseRecorder{one, two} {
-		if rr.Code != http.StatusOK {
-			t.Errorf("rotate = %d %s", rr.Code, rr.Body)
-		}
+	if one.Code != http.StatusOK {
+		t.Errorf("first = %d %s", one.Code, one.Body)
+	}
+	if two.Code != http.StatusConflict || !strings.Contains(two.Body.String(), `"database_rotation_active"`) {
+		t.Errorf("second = %d %s, want 409 database_rotation_active", two.Code, two.Body)
 	}
 	stored, err := s.Store.GetServerDatabase(d.ID)
 	if err != nil {

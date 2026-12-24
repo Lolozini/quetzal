@@ -100,7 +100,7 @@ func TestDatabaseRotationAcrossStoreConnections(t *testing.T) {
 	if err := first.CreateServerDatabase(d, "oldpassword"); err != nil {
 		t.Fatal(err)
 	}
-	entered, secondDone := make(chan struct{}), make(chan struct{})
+	entered, asked := make(chan struct{}), make(chan struct{})
 	var mu sync.Mutex
 	remote := "oldpassword"
 	rotate := func(_ *models.ServerDatabase, next string) error {
@@ -109,10 +109,7 @@ func TestDatabaseRotationAcrossStoreConnections(t *testing.T) {
 		mu.Unlock()
 		if next == "passwordA" {
 			close(entered)
-			select {
-			case <-secondDone:
-			case <-time.After(500 * time.Millisecond):
-			}
+			<-asked
 		}
 		return nil
 	}
@@ -120,12 +117,22 @@ func TestDatabaseRotationAcrossStoreConnections(t *testing.T) {
 	go func() { result <- first.RotateServerDatabasePassword(d.ID, "passwordA", rotate) }()
 	<-entered
 	secondErr := second.RotateServerDatabasePassword(d.ID, "passwordB", rotate)
-	close(secondDone)
+	// The host is slow to answer: the panel writes the rest meanwhile.
+	start := time.Now()
+	writeErr := second.SetDatabaseHostStatus(h.ID, true, "")
+	took := time.Since(start)
+	close(asked)
 	if err := <-result; err != nil {
 		t.Fatal(err)
 	}
-	if secondErr != nil {
-		t.Fatal(secondErr)
+	if !errors.Is(secondErr, ErrDatabaseRotationActive) {
+		t.Errorf("a second rotation = %v, want it refused while the first is under way", secondErr)
+	}
+	if writeErr != nil || took > 2*time.Second {
+		t.Errorf("another write took %s (%v) while a host was asked", took, writeErr)
+	}
+	if err := second.RotateServerDatabasePassword(d.ID, "passwordB", rotate); err != nil {
+		t.Fatalf("a rotation after the first = %v", err)
 	}
 	stored, err := first.GetServerDatabase(d.ID)
 	if err != nil {
@@ -137,5 +144,63 @@ func TestDatabaseRotationAcrossStoreConnections(t *testing.T) {
 	}
 	if remote != "passwordB" || password != remote {
 		t.Error("cross-replica rotations lost credential consistency")
+	}
+}
+
+// A rotation whose process died does not keep the next ones out for good.
+func TestAnAbandonedRotationGivesWay(t *testing.T) {
+	s := newTestStore(t)
+	h := &models.DatabaseHost{Name: "host", Kind: models.DBHostExternal}
+	if err := s.CreateDatabaseHost(h, "adminpass"); err != nil {
+		t.Fatal(err)
+	}
+	d := &models.ServerDatabase{HostID: h.ID, DatabaseName: "db", Username: "user", Remote: "%", RotatingUntil: time.Now().Add(-time.Second).UnixNano()}
+	if err := s.CreateServerDatabase(d, "oldpassword"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RotateServerDatabasePassword(d.ID, "newpassword", func(*models.ServerDatabase, string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := s.GetServerDatabase(d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pw, _ := s.ServerDatabasePassword(stored); pw != "newpassword" || stored.RotatingUntil != 0 {
+		t.Errorf("stored %q, claimed until %d", pw, stored.RotatingUntil)
+	}
+}
+
+// The new password could not be stored: the host gets the old one back.
+func TestARotationThatIsNotStoredIsUndone(t *testing.T) {
+	s := newTestStore(t)
+	h := &models.DatabaseHost{Name: "host", Kind: models.DBHostExternal}
+	if err := s.CreateDatabaseHost(h, "adminpass"); err != nil {
+		t.Fatal(err)
+	}
+	d := &models.ServerDatabase{HostID: h.ID, DatabaseName: "db", Username: "user", Remote: "%"}
+	if err := s.CreateServerDatabase(d, "oldpassword"); err != nil {
+		t.Fatal(err)
+	}
+	failure, failing := errors.New("disk full"), false
+	if err := s.db.Callback().Update().Before("gorm:update").Register("test:fail_store", func(tx *gorm.DB) {
+		if failing && tx.Statement.Table == "server_databases" {
+			failing = false
+			tx.AddError(failure)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.db.Callback().Update().Remove("test:fail_store") })
+	remote := "oldpassword"
+	err := s.RotateServerDatabasePassword(d.ID, "newpassword", func(_ *models.ServerDatabase, next string) error {
+		failing = next == "newpassword"
+		remote = next
+		return nil
+	})
+	if !errors.Is(err, failure) || remote != "oldpassword" {
+		t.Errorf("rotation = %v, host left with %q", err, remote)
+	}
+	if err := s.RotateServerDatabasePassword(d.ID, "thirdpassword", func(*models.ServerDatabase, string) error { return nil }); err != nil {
+		t.Errorf("the next rotation = %v", err)
 	}
 }

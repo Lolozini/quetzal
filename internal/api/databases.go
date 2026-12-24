@@ -576,7 +576,9 @@ func (s *Server) handleRotateServerDatabase(w http.ResponseWriter, r *http.Reque
 		return rotateDatabasePassword(ctx, conn, current.Username, current.Remote, next)
 	})
 	if err != nil {
-		if errors.Is(err, store.ErrDatabaseRotationRemote) {
+		if errors.Is(err, store.ErrDatabaseRotationActive) {
+			writeErr(w, http.StatusConflict, err)
+		} else if errors.Is(err, store.ErrDatabaseRotationRemote) {
 			writeErr(w, http.StatusBadGateway, err)
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())

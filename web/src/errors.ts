@@ -85,6 +85,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   database_import_running: (t) => t("a database import of this server is waiting or running; it has to finish, or be cancelled from the databases, first"),
   database_not_found: (t) => t("database not found"),
   database_provision_failed: (t, p) => withDetail(t, t("could not provision database"), p),
+  database_rotation_active: (t) => t("this database's password is already being changed; try again in a minute"),
   database_rotation_failed: (t) => t("the database password could not be changed"),
   destination_required: (t) => t("missing 'to'"),
   egg_fetch_failed: (t, p) => withDetail(t, t("could not fetch egg"), p),
