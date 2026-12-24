@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -75,19 +76,43 @@ func (s *Server) auditFiles(r *http.Request, srv *models.Server, action, detail 
 	if errors.As(err, new(nothingDone)) {
 		return
 	}
+	// A file can have a name that is not text, which PostgreSQL refuses with
+	// the whole entry.
+	detail = strings.ReplaceAll(strings.ToValidUTF8(detail, "\uFFFD"), "\x00", "\uFFFD")
 	if err != nil {
 		detail += " (failed, may be partly done)"
 	}
 	s.audit(r, srv.ID, action, detail)
 }
 
-// fileExec runs a command of r's in the data manager of srv, for as long as r
-// may touch its files. It returns errFileAccessChanged when that is over.
-func (s *Server) fileExec(ctx context.Context, r *http.Request, srv *models.Server, cs kubernetes.Interface, cfg *rest.Config, pod string, cmd []string, stdin io.Reader, stdout io.Writer) error {
+func (s *Server) checkFileAccess(r *http.Request, srv *models.Server) error {
 	if ok, err := s.fileAccessStands(r, srv); err != nil {
 		return nothingDone{err}
 	} else if !ok {
 		return nothingDone{errFileAccessChanged}
+	}
+	return nil
+}
+
+// fileJobExec is fileExec for a command that works in the pod without exchanging
+// anything with the client: deleting, moving, copying, packing, unpacking. Such a
+// command goes on when its exec is cut, so cutting it, with the client or with
+// its access, would only lose sight of it: its place among the account's
+// operations would be free, and what it did would not be recorded.
+func (s *Server) fileJobExec(r *http.Request, srv *models.Server, cs kubernetes.Interface, cfg *rest.Config, pod string, cmd []string, stdout io.Writer) error {
+	if err := s.checkFileAccess(r, srv); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), fileStreamTimeout)
+	defer cancel()
+	return s.podExec(ctx, cs, cfg, srv.Namespace, pod, cmd, nil, stdout)
+}
+
+// fileExec runs a command of r's in the data manager of srv, for as long as r
+// may touch its files. It returns errFileAccessChanged when that is over.
+func (s *Server) fileExec(ctx context.Context, r *http.Request, srv *models.Server, cs kubernetes.Interface, cfg *rest.Config, pod string, cmd []string, stdin io.Reader, stdout io.Writer) error {
+	if err := s.checkFileAccess(r, srv); err != nil {
+		return err
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -197,10 +222,7 @@ func (s *Server) spoolBody(ctx context.Context, r *http.Request, srv *models.Ser
 	size := strconv.FormatInt(n, 10)
 	cmd := fileCommand(root, "upload-finish-file", tmp, dst, size)
 	if format != "" {
-		cmd = fileCommand(root, "upload-finish-archive", tmp, dst, size, format)
-		var cancel context.CancelFunc
-		ctx, cancel = jobContext(r)
-		defer cancel()
+		return s.fileJobExec(r, srv, cs, cfg, pod, fileCommand(root, "upload-finish-archive", tmp, dst, size, format), io.Discard)
 	}
 	return s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, io.Discard)
 }

@@ -664,7 +664,7 @@ func (s *Server) handleWriteFile(w http.ResponseWriter, r *http.Request) {
 		writeFileOpError(w, "write failed", err)
 		return
 	}
-	s.audit(r, srv.ID, "files.write", relParam(r))
+	s.auditFiles(r, srv, "files.write", relParam(r), nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -678,7 +678,7 @@ func (s *Server) handleMkdir(w http.ResponseWriter, r *http.Request) {
 		writeFileOpError(w, "mkdir failed", err)
 		return
 	}
-	s.audit(r, srv.ID, "files.mkdir", relParam(r))
+	s.auditFiles(r, srv, "files.mkdir", relParam(r), nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -693,10 +693,7 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	full := jail(root, rel)
-	// A world folder takes longer than a minute to delete on slow storage.
-	ctx, cancel := jobContext(r)
-	defer cancel()
-	err := s.fileExec(ctx, r, srv, cs, cfg, pod, fileCommand(root, "delete", full), nil, io.Discard)
+	err := s.fileJobExec(r, srv, cs, cfg, pod, fileCommand(root, "delete", full), io.Discard)
 	s.auditFiles(r, srv, "files.delete", rel, err)
 	if err != nil {
 		writeFileOpError(w, "delete failed", err)
@@ -721,7 +718,7 @@ func (s *Server) handleRenameFile(w http.ResponseWriter, r *http.Request) {
 		writeFileOpError(w, "rename failed", err)
 		return
 	}
-	s.audit(r, srv.ID, "files.rename", relParam(r)+" -> "+toRel)
+	s.auditFiles(r, srv, "files.rename", relParam(r)+" -> "+toRel, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 

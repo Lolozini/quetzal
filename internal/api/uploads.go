@@ -304,17 +304,12 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tmp, dst, size := s.uploadTemp(root, up), jail(root, up.Path), strconv.FormatInt(up.Size, 10)
-	var cmd []string
-	ctx, cancel := context.WithTimeout(r.Context(), fileOpTimeout)
+	var err error
 	if up.Kind == models.UploadArchive {
-		cmd = fileCommand(root, "upload-finish-archive", tmp, dst, size, up.Format)
-		cancel()
-		ctx, cancel = jobContext(r)
+		err = s.fileJobExec(r, srv, cs, cfg, pod, fileCommand(root, "upload-finish-archive", tmp, dst, size, up.Format), io.Discard)
 	} else {
-		cmd = fileCommand(root, "upload-finish-file", tmp, dst, size)
+		err = s.execFile(r.Context(), r, srv, cs, cfg, pod, fileCommand(root, "upload-finish-file", tmp, dst, size), nil, io.Discard)
 	}
-	defer cancel()
-	err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, io.Discard)
 	var ex *console.ExitError
 	if errors.As(err, &ex) && ex.Code() == fileOpConflict {
 		// Not all there yet: the upload stays, to be completed.
@@ -322,7 +317,7 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusConflict, "upload_incomplete", strings.TrimSpace(ex.Stderr))
 		return
 	}
-	if errors.Is(err, errFileAccessChanged) || err != nil && up.Kind == models.UploadFile {
+	if errors.As(err, new(nothingDone)) || err != nil && up.Kind == models.UploadFile {
 		// Everything arrived; only the last step failed, such as the
 		// destination's directory being removed meanwhile. The upload stays,
 		// so that finishing can be tried again rather than sending it all
@@ -337,7 +332,7 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 	if up.Kind == models.UploadArchive {
 		s.auditFiles(r, srv, "files.extract", up.Path+" ("+up.Format+")", err)
 	} else {
-		s.audit(r, srv.ID, "files.write", up.Path)
+		s.auditFiles(r, srv, "files.write", up.Path, nil)
 	}
 	if err != nil {
 		writeFileOpError(w, "extract failed", err)

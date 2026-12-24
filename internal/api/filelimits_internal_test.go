@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -198,6 +199,7 @@ func TestHeldWritesStayWithinTheirBudget(t *testing.T) {
 // A job goes on in the pod when its client leaves: it keeps its place, and is
 // recorded, until it ends.
 func TestAJobOutlivesItsClient(t *testing.T) {
+	watchOften(t)
 	h, c := newUploadHarness(t)
 	mkfile(t, filepath.Join(h.data, "f"), "x")
 	began, gate := make(chan struct{}, 8), make(chan struct{})
@@ -219,7 +221,13 @@ func TestAJobOutlivesItsClient(t *testing.T) {
 			t.Fatal("answered before the job ended")
 		}
 	}
-	time.Sleep(100 * time.Millisecond) // the panel has seen them leave
+	// Losing the access does not end it either: signing out and in again would
+	// give a place back.
+	if err := h.st.DeleteSessionsForUser(h.srv.OwnerID); err != nil {
+		t.Fatal(err)
+	}
+	c = uploadLogin(t, h.ts.URL, "alice")
+	time.Sleep(200 * time.Millisecond) // the panel has seen them leave, and checked
 	if code, out := send(t, c, http.MethodPost, h.files("/copy"), []byte(`{"path":"f"}`), ""); code != http.StatusTooManyRequests {
 		t.Errorf("a job beside those still running = %d %v, want 429", code, out)
 	}
@@ -304,5 +312,22 @@ func TestAnOperationThatStopsHalfwayIsRecorded(t *testing.T) {
 	}
 	if got := h.audited(t, "files.delete"); len(got) != 0 {
 		t.Errorf("recorded %q for a refused delete", got)
+	}
+}
+
+// A name that is not text is recorded all the same: PostgreSQL takes no other.
+func TestANameThatIsNotTextIsRecorded(t *testing.T) {
+	h, c := newUploadHarness(t)
+	s := h.s
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r = r.WithContext(context.WithValue(r.Context(), userCtxKey, &models.User{ID: 1, Username: "alice"}))
+	s.auditFiles(r, h.srv, "files.delete", "caf\xe9\x00.txt", nil)
+	if got := h.audited(t, "files.delete"); len(got) != 1 || got[0] != "alice: caf\uFFFD\uFFFD.txt" {
+		t.Errorf("recorded %q", got)
+	}
+	if code, _ := send(t, c, http.MethodPost, h.files("/mkdir?path=d%E9"), nil, ""); code < 400 {
+		if got := h.audited(t, "files.mkdir"); len(got) != 1 || got[0] != "alice: d\uFFFD" {
+			t.Errorf("recorded %q", got)
+		}
 	}
 }
