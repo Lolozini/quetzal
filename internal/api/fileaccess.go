@@ -142,8 +142,10 @@ func (s *Server) fileExec(ctx context.Context, r *http.Request, srv *models.Serv
 	if out, ok := stdout.(interface{ interrupt() }); ok {
 		defer context.AfterFunc(ctx, out.interrupt)()
 	}
+	// Both are read here: the watch may outlive the request by a moment, and a
+	// test that follows sets them.
+	t, patience := time.NewTicker(fileWatchInterval), fileWatchPatience
 	go func() {
-		t := time.NewTicker(fileWatchInterval)
 		defer t.Stop()
 		answered := time.Now()
 		for {
@@ -159,7 +161,7 @@ func (s *Server) fileExec(ctx context.Context, r *http.Request, srv *models.Serv
 				return
 			case err == nil:
 				answered = time.Now()
-			case time.Since(answered) >= fileWatchPatience:
+			case time.Since(answered) >= patience:
 				cancel(errFileAccessUnchecked)
 				return
 			}
