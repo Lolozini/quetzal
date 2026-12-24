@@ -108,6 +108,29 @@ what its holders set: the clusters (the audit log's `cluster.create` and
   before; an edit of them, or a change of template, is refused until they fit.
 - An account holds 50 SSH keys at most, each of 4 KiB at most. Keys already
   there stay, beyond the limit too; no other can be added until there are fewer.
+- A game, and an install, writes 10Gi at most outside its server's volume, from
+  its next start on. If a game of yours keeps more than that in `/tmp`, raise
+  the chart's `scratchLimit` with the upgrade.
+
+## Other changes after 0.21.5
+
+- Upgrading replaces the data manager of every server: SFTP sessions and file
+  operations under way end. Games go on.
+- An administrator who holds `notifications` and not `audit` gets a 403 from
+  `GET /api/events`; give the role `audit` if a script reads it. Channels work
+  as before.
+- A client that read the text of a 500, or the address in `cluster_unavailable`
+  and `pod_unreadable`, finds it in the panel's log.
+- A game or a plugin that called something on a node's **public** address --
+  another server's node port, a web server on the same machine -- no longer gets
+  there on a network plugin that let it through. Link the servers (*Reachable
+  servers*), or list the address in `egressAllow`.
+- A subuser with `settings` and not `files` can no longer add options through a
+  variable of the startup command. Whoever may need to is given `files`.
+- Remote clusters: apply the manifest of the Clusters page again to get the new
+  admission rule. The panel works without it.
+- A template imported long ago keeps its default password, Valheim's included:
+  change it in the template, and on the servers made from it.
 
 A script that starts a suspended server through the API gets a 409, as it did,
 and so does one whose request the suspension overtakes. `qctl set-state` still
@@ -193,14 +216,16 @@ an upgrade unless their desired spec changed; the release notes say when a
 version changes it.
 
 A server's pods run small helpers out of the Quetzal image: the config file
-renderer, the SFTP server and the wake-on-connect activator. A running pod keeps
-the helper image it started with, and gets the new one the next time it
+renderer, the SFTP server and the wake-on-connect activator. A running game's pod
+keeps the helper image it started with, and gets the new one the next time it
 restarts for another reason: a stop and start, hibernation, a changed setting.
 The activator is the exception: it takes the new image while its server
 sleeps, when nobody goes through it but a player waking the server, who at
 worst tries again. In wake-and-drop mode it only runs then, so it takes it with
 the upgrade; the transparent proxy carries every player while the game is up,
-and takes it the next time the server sleeps.
+and takes it the next time the server sleeps. The other is the data manager,
+the pod behind the file manager and SFTP: it is replaced by the upgrade itself,
+which ends the SFTP sessions and file operations under way, and no game.
 
 ## Rolling back
 
@@ -269,6 +294,7 @@ the changelog entry it points to has the reasons and the exceptions.
 | 0.20.0 | A script that changed an account's address or password, set up or switched off two-factor, or made or deleted API keys or SFTP keys with an API key gets 403 and must use a session. `PUT /api/me/email` takes `password` (and `code`). A password reset deletes the account's API keys and SFTP keys. The first start with a valid `QUETZAL_SECRET_KEY` seals secrets an instance had written in clear text. |
 | after 0.21.5 | Delegated admin roles lose what gave them every tenant's data; superadmins keep all of it. See [Delegated admin roles after 0.21.5](#delegated-admin-roles-after-0215). Variables and SSH keys are bounded: see [New limits after 0.21.5](#new-limits-after-0215). |
 | Unreleased | SFTP: at most 11 connections and 11 sessions for an account on a server, 16 in all; the data-manager pod of the servers with SFTP on restarts once, not the game. API: an account has at most 32 file operations under way and 3 copies, archives or extractions on a server (429 beyond), and 20 consoles; `HEAD` on a file's content or archive answers 405; a file operation answers 409 `file_access_changed` when its account loses the files while it runs. |
+| after 0.21.5 | Delegated admin roles lose what gave them every tenant's data; superadmins keep all of it. See [Delegated admin roles after 0.21.5](#delegated-admin-roles-after-0215). Variables and SSH keys are bounded: see [New limits after 0.21.5](#new-limits-after-0215), then [Other changes after 0.21.5](#other-changes-after-0215). |
 
 The per-address limit of 0.19.0 turned players behind a proxy or a NAT away: go to 0.20.0
 rather than stopping at 0.19.0 if you run servers in proxy mode.

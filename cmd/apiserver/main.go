@@ -94,6 +94,8 @@ func main() {
 	// configured limit stays the limit however many replicas run.
 	apiSrv.LoginLimiter.Share(st, "login:")
 	apiSrv.DeviceLimiter.Share(st, "device:")
+	apiSrv.TwoFactorLimiter.Share(st, "2fa:")
+	apiSrv.TwoFactorAccountLimiter.Share(st, "2fa-account:")
 	apiSrv.AuthIPLimiter.Share(st, "ip:")
 	apiSrv.ForgotLimiter.Share(st, "forgot:")
 	apiSrv.InviteLimiter.Share(st, "invite:")

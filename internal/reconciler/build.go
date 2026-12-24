@@ -230,7 +230,7 @@ func BuildDeployment(s *models.Server, t *models.Template, systemImage string, s
 		// not on the volume) makes that lookup fail and segfaults the game.
 		Env:       homeEnv(gameEnv(s, t, secretKeys), dataPath),
 		Ports:     buildContainerPorts(serverPorts(s, t)),
-		Resources: buildResources(s.Resources),
+		Resources: withScratchLimit(buildResources(s.Resources)),
 		VolumeMounts: append([]corev1.VolumeMount{
 			{Name: dataVolume, MountPath: dataPath},
 		}, passwdMounts(t)...),
@@ -363,7 +363,12 @@ func BuildDataDeployment(s *models.Server, t *models.Template, systemImage strin
 				corev1.ResourceCPU:    resource.MustParse("50m"),
 				corev1.ResourceMemory: resource.MustParse("64Mi"),
 			},
-			Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("512Mi")},
+			// The CPU of file operations is not in its owner's quota: enough for a
+			// compression and another operation at once, not for the whole node.
+			Limits: corev1.ResourceList{
+				corev1.ResourceCPU:    resource.MustParse("2"),
+				corev1.ResourceMemory: resource.MustParse("512Mi"),
+			},
 		},
 		SecurityContext: buildContainerSecurityContext(t),
 	}
@@ -726,6 +731,9 @@ type EgressPeer struct {
 	// Pods narrows a Namespace peer to the pods with these labels: those behind
 	// a Service, rather than everything in its namespace.
 	Pods map[string]string
+	// Deny takes CIDR out of the internet rule instead: an address of the
+	// cluster's that is a public one.
+	Deny bool
 	// PortName narrows the peer to a named container port, as a Service's
 	// targetPort may name one. Port, when both are set.
 	PortName string
@@ -781,7 +789,15 @@ var privateRanges = []string{
 	"100.64.0.0/10", // CGNAT, used as a pod CIDR by some distributions
 	"169.254.0.0/16",
 	"127.0.0.0/8",
+	"192.0.0.0/24", // these three are nobody's on the internet, and a pod CIDR on some clusters
+	"198.18.0.0/15",
+	"240.0.0.0/4",
+	azureHost,
 }
+
+// azureHost is Azure's platform agent: a public number that every virtual
+// machine there reaches its own host at, provisioning data included.
+const azureHost = "168.63.129.16/32"
 
 // BuildNetworkPolicy returns a secure-by-default policy: ingress only to the
 // declared game ports; egress to DNS and the public internet only — no cluster
@@ -844,13 +860,19 @@ func BuildNetworkPolicy(s *models.Server, t *models.Template, extra []EgressPeer
 // egressRules builds the egress side: DNS, the public internet, and whatever
 // else this server was explicitly given.
 func egressRules(dnsUDP, dnsTCP corev1.Protocol, dnsPort intstr.IntOrString, extra []EgressPeer) []networkingv1.NetworkPolicyEgressRule {
+	except := append([]string(nil), privateRanges...)
+	for _, p := range extra {
+		if p.Deny {
+			except = append(except, p.CIDR)
+		}
+	}
 	rules := []networkingv1.NetworkPolicyEgressRule{
 		dnsRule(dnsUDP, dnsTCP, dnsPort, extra),
 		{ // The public internet, and nothing that is not.
 			To: []networkingv1.NetworkPolicyPeer{{
 				IPBlock: &networkingv1.IPBlock{
 					CIDR:   "0.0.0.0/0",
-					Except: append([]string(nil), privateRanges...),
+					Except: except,
 				},
 			}},
 		},
@@ -864,7 +886,7 @@ func egressRules(dnsUDP, dnsTCP corev1.Protocol, dnsPort intstr.IntOrString, ext
 func dnsRule(dnsUDP, dnsTCP corev1.Protocol, dnsPort intstr.IntOrString, extra []EgressPeer) networkingv1.NetworkPolicyEgressRule {
 	dnsPeers := clusterDNSPeers()
 	for _, p := range extra {
-		if p.DNS && p.CIDR != "" {
+		if p.DNS && !p.Deny && p.CIDR != "" {
 			dnsPeers = append(dnsPeers, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: p.CIDR}})
 		}
 	}
@@ -881,8 +903,8 @@ func dnsRule(dnsUDP, dnsTCP corev1.Protocol, dnsPort intstr.IntOrString, extra [
 func peerRules(extra []EgressPeer) []networkingv1.NetworkPolicyEgressRule {
 	var rules []networkingv1.NetworkPolicyEgressRule
 	for _, p := range extra {
-		if p.DNS {
-			continue // in the DNS rule
+		if p.DNS || p.Deny {
+			continue // in the DNS and the internet rule
 		}
 		var ports []networkingv1.NetworkPolicyPort
 		if p.Port != 0 || p.PortName != "" {
@@ -1017,12 +1039,26 @@ func gameEnv(s *models.Server, t *models.Template, secretKeys []string) []corev1
 	return append(buildEnv(s.Env, secretKeys), wingsEnv(s, t)...)
 }
 
+// literalEnv has Kubernetes give each value as it is written. In a container's
+// env, $(NAME) stands for a variable defined before it, a secret one included,
+// and $$ for one $: a value typed by a user could show a secret of the server,
+// and a password with $$ lost a character. A value with neither is left alone.
+func literalEnv(env []corev1.EnvVar) []corev1.EnvVar {
+	for i, e := range env {
+		if strings.Contains(e.Value, "$(") || strings.Contains(e.Value, "$$") {
+			env[i].Value = strings.ReplaceAll(e.Value, "$", "$$")
+		}
+	}
+	return env
+}
+
 // homeEnv sets HOME to the given path (the data dir at runtime, or the install
 // mount during install), overriding the image default so $HOME resolves onto the
 // server's volume. This matches Pterodactyl, where the container's home IS the
-// server directory. Appended last so it wins over any image/egg HOME.
+// server directory. Appended last so it wins over any image/egg HOME, and the
+// list is then complete: literalEnv.
 func homeEnv(env []corev1.EnvVar, path string) []corev1.EnvVar {
-	return append(env, corev1.EnvVar{Name: "HOME", Value: path})
+	return literalEnv(append(env, corev1.EnvVar{Name: "HOME", Value: path}))
 }
 
 // wingsEnv synthesizes the globals Pterodactyl's Wings daemon injects into every
@@ -1211,6 +1247,53 @@ func installResources(r models.Resources) corev1.ResourceRequirements {
 		out.Limits[name], out.Requests[name] = limit, q
 	}
 	return out
+}
+
+// DefaultScratchLimit is what a game or an install may write outside the
+// server's volume, unless SetScratchLimit says otherwise.
+const DefaultScratchLimit = "10Gi"
+
+// minScratchLimit is the least a limit may be: a console's log alone, which
+// counts, takes up to some 50 MiB.
+const minScratchLimit = 100 << 20
+
+var scratchLimit = resource.MustParse(DefaultScratchLimit)
+
+// SetScratchLimit bounds what each game and each install writes outside its
+// server's volume -- /tmp, the image's own directories, the console's log --
+// all of it on the node's disk. Zero sets no bound, empty the default. It is
+// set once, before anything is reconciled.
+func SetScratchLimit(size string) error {
+	if size = strings.TrimSpace(size); size == "" {
+		size = DefaultScratchLimit
+	}
+	q, err := quantity.Parse(size)
+	if err != nil {
+		return err
+	}
+	if !q.IsZero() && q.CmpInt64(minScratchLimit) < 0 {
+		return errors.New("too small for a game to run, is a unit missing?")
+	}
+	scratchLimit = q
+	return nil
+}
+
+// withScratchLimit adds scratchLimit to what a container may use. It requests
+// none of it: left out, the request would be the limit, and the node would have
+// to have that much to spare for every server.
+func withScratchLimit(r corev1.ResourceRequirements) corev1.ResourceRequirements {
+	if scratchLimit.IsZero() {
+		return r
+	}
+	if r.Limits == nil {
+		r.Limits = corev1.ResourceList{}
+	}
+	if r.Requests == nil {
+		r.Requests = corev1.ResourceList{}
+	}
+	r.Limits[corev1.ResourceEphemeralStorage] = scratchLimit
+	r.Requests[corev1.ResourceEphemeralStorage] = *resource.NewQuantity(0, resource.BinarySI)
+	return r
 }
 
 // helperResources bounds the short-lived helpers that copy and run Quetzal's
@@ -1505,8 +1588,11 @@ func sftpSidecar(s *models.Server, t *models.Template, dataPath string) corev1.C
 				corev1.ResourceCPU:    resource.MustParse("10m"),
 				corev1.ResourceMemory: resource.MustParse("16Mi"),
 			},
-			// Above what sshd's limits (internal/sshd/limits.go) add up to.
-			Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("128Mi")},
+			Limits: corev1.ResourceList{
+				corev1.ResourceCPU:    resource.MustParse("1"), // some 100 MB/s of transfers
+				// Above what sshd's limits (internal/sshd/limits.go) add up to.
+				corev1.ResourceMemory: resource.MustParse("128Mi"),
+			},
 		},
 		SecurityContext: buildContainerSecurityContext(t),
 	}
@@ -1919,10 +2005,10 @@ func installInitContainers(s *models.Server, t *models.Template, secretKeys []st
 	// just like Pterodactyl runs it. Pass the full resolved env plus install markers.
 	// HOME = the install mount (the volume root during install): SteamCMD and other
 	// installers write into ~ (e.g. ~/.steam), which must land on the data volume.
-	env := homeEnv(append(gameEnv(s, t, secretKeys),
+	env := append(append(gameEnv(s, t, secretKeys),
 		corev1.EnvVar{Name: "QUETZAL_INSTALL_GEN", Value: strconv.Itoa(s.InstallGeneration)},
 		corev1.EnvVar{Name: "QUETZAL_INSTALL_WIPE", Value: wipe},
-	), installMountPath)
+	), corev1.EnvVar{Name: "HOME", Value: installMountPath})
 	if keep {
 		// .quetzalignore is Quetzal's own control file, not something the pack
 		// shipped: a clean reinstall that deleted it changed what the server's
@@ -1959,9 +2045,9 @@ func installInitContainers(s *models.Server, t *models.Template, secretKeys []st
 		Image:           image,
 		ImagePullPolicy: corev1.PullIfNotPresent,
 		Command:         []string{"/bin/sh", "-c", installShellPicker},
-		Env:             env,
+		Env:             literalEnv(env),
 		VolumeMounts:    []corev1.VolumeMount{{Name: dataVolume, MountPath: installMountPath}},
-		Resources:       installResources(s.Resources),
+		Resources:       withScratchLimit(installResources(s.Resources)),
 		// Run as root even though the pod defaults to non-root: the container-level
 		// settings override the pod's runAsNonRoot so apt/apk and writes to
 		// root-owned paths in the installer image succeed.

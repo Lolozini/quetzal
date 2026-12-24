@@ -598,8 +598,10 @@ func (s *Server) handleServerEvents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, es)
 }
 
+// handleGlobalEvents is the feed the global channels deliver from. It holds what
+// the activity log does, so it takes that permission too.
 func (s *Server) handleGlobalEvents(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdminPerm(w, r, models.AdminPermNotifications) {
+	if !s.requireAdminPerm(w, r, models.AdminPermNotifications) || !s.requireAdminPerm(w, r, models.AdminPermAudit) {
 		return
 	}
 	before, limit := listWindow(r)

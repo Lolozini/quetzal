@@ -88,6 +88,12 @@ type Reconciler struct {
 	servicePeersMu sync.Mutex
 	servicePeers   map[string]EgressPeer
 
+	// nodes are the public addresses of the cluster's nodes, read once a pass
+	// (readNodes).
+	nodesMu   sync.Mutex
+	nodesRead bool
+	nodes     []*net.IPNet
+
 	// LogTail, if set, returns the last lines of a container's log, its previous
 	// run's when previous is true. A crash's message quotes the error it ends
 	// with, and an install's output is kept (keepInstallLog). At most
@@ -375,11 +381,8 @@ func (r *Reconciler) ensureObjects(ctx context.Context, srv *models.Server, tmpl
 	if err := r.ensureActivator(ctx, srv, tmpl, proxy, drop); err != nil {
 		return failed("activator", err)
 	}
-	// A Service requires at least one port; skip it for portless servers.
-	if len(serverPorts(srv, tmpl)) > 0 {
-		if err := r.ensureService(ctx, srv, tmpl, proxy || drop); err != nil {
-			return failed("Service", err)
-		}
+	if err := r.ensureService(ctx, srv, tmpl, proxy || drop); err != nil {
+		return failed("Service", err)
 	}
 	return sftpErr
 }
@@ -681,6 +684,12 @@ func (r *Reconciler) checkNamespaceOwner(ns *corev1.Namespace, labels map[string
 	if host := ns.Labels[dbHostLabel]; host != "" && labels[dbHostLabel] != "" && host != labels[dbHostLabel] {
 		return fmt.Errorf("namespace %q belongs to another database host %q", ns.Name, host)
 	}
+	// A server's namespace has a name drawn for it. A managed database's may be
+	// chosen, and what is there already, if Quetzal did not make it, is someone
+	// else's: it would be fitted out as a database, and deleted with the host.
+	if labels[dbHostLabel] != "" && ns.UID != "" && ns.Labels[managedByLabel] != managedByValue {
+		return fmt.Errorf("namespace %q exists and Quetzal did not make it: choose another for this database host", ns.Name)
+	}
 	return nil
 }
 
@@ -925,7 +934,10 @@ func (r *Reconciler) ensureDataDeployment(ctx context.Context, s *models.Server,
 	} else if active || s.Transfer != nil {
 		replicas = 0
 	}
-	return r.applyKeepingHelpers(ctx, BuildDataDeployment(s, t, r.ActivatorImage, replicas), r.ActivatorImage)
+	// It takes a new version's helpers and limits at once, unlike the game's
+	// pod: nothing else would ever replace it, no player goes through it, and
+	// what it runs takes files and connections from outside.
+	return r.applyNewHelpers(ctx, BuildDataDeployment(s, t, r.ActivatorImage, replicas), r.ActivatorImage)
 }
 
 func (r *Reconciler) ensurePVC(ctx context.Context, want *corev1.PersistentVolumeClaim) error {
@@ -1020,7 +1032,13 @@ func (r *Reconciler) ensureDeployment(ctx context.Context, s *models.Server, t *
 	})
 }
 
+// ensureService publishes the server's ports. A Service takes at least one: a
+// server left with none has no Service, nor the node ports or the load balancer
+// of the one it had.
 func (r *Reconciler) ensureService(ctx context.Context, s *models.Server, t *models.Template, activator bool) error {
+	if len(serverPorts(s, t)) == 0 {
+		return r.deleteIfPresent(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: workloadName, Namespace: s.Namespace}})
+	}
 	return r.applyNodePortService(ctx,
 		func() *corev1.Service { return BuildService(s, t, activator) },
 		func(taken int32) error { return r.moveGamePort(ctx, s, taken) })
@@ -1081,7 +1099,10 @@ func (r *Reconciler) ensureInternalService(ctx context.Context, s *models.Server
 }
 
 func (r *Reconciler) ensureNetworkPolicy(ctx context.Context, s *models.Server, t *models.Template) error {
-	return r.apply(ctx, BuildNetworkPolicy(s, t, r.egressPeersFor(s)))
+	if err := r.readNodes(ctx); err != nil {
+		return err
+	}
+	return r.apply(ctx, BuildNetworkPolicy(s, t, append(r.egressPeersFor(s), r.nodePeers()...)))
 }
 
 // egressPeersFor lists what this server may reach inside the private address
@@ -1308,8 +1329,14 @@ func (r *Reconciler) writeStatus(ctx context.Context, s *models.Server, t *model
 			if st.Message == "" {
 				st.Message = r.replicaFailure(ctx, s.Namespace)
 			}
+			if st.Message == "" && time.Since(h.scratchFull) < scratchFullRecent {
+				st.Message = scratchFullMessage()
+			}
 		}
 		r.emitRestartEvents(s, s.Status, h, st.CrashCount)
+		if time.Since(h.scratchFull) < scratchFullRecent && r.Memo != nil && r.Memo.warnOnce("scratch|"+h.scratchFullPod) {
+			r.emitEvent(s, models.EventServerCrashed, scratchFullMessage())
+		}
 	}
 
 	// Surface the silent no-op: enabling SFTP needs a system image (the SFTP
@@ -1586,7 +1613,37 @@ type podHealth struct {
 
 	// unscheduled is why no node can take the game pod, while it cannot.
 	unscheduled string
+
+	// scratchFull is when Kubernetes last removed a pod of the server for
+	// writing too much outside its files, and scratchFullPod which.
+	scratchFull    time.Time
+	scratchFullPod string
 }
+
+// scratchFullMessage is what a server is told of it.
+func scratchFullMessage() string {
+	return fmt.Sprintf("Kubernetes stopped the game: it wrote more than %s outside the server's files (/tmp, for one); an administrator can change this limit", scratchLimit.String())
+}
+
+// scratchFull reports whether the kubelet removed a pod for going past
+// withScratchLimit, and when. The kubelet says so in words alone.
+func scratchFull(p *corev1.Pod) (time.Time, bool) {
+	if p.Status.Phase != corev1.PodFailed || p.Status.Reason != "Evicted" || !strings.Contains(p.Status.Message, "ephemeral") ||
+		!strings.Contains(p.Status.Message, "limit") {
+		return time.Time{}, false
+	}
+	at := p.CreationTimestamp.Time
+	for _, c := range p.Status.Conditions {
+		if c.LastTransitionTime.After(at) {
+			at = c.LastTransitionTime.Time
+		}
+	}
+	return at, true
+}
+
+// scratchFullRecent is how long a removal stays in a starting server's status,
+// and how late its event may come: the removed pod itself stays for days.
+const scratchFullRecent = 10 * time.Minute
 
 // inspectPods sums container restarts, detects CrashLoopBackOff, and records the
 // most recent termination (reason + exit code) — including OOMKilled, which
@@ -1622,6 +1679,9 @@ func (r *Reconciler) inspectPods(ctx context.Context, ns, slug string) podHealth
 					h.stuck = msg
 				}
 			}
+		}
+		if at, full := scratchFull(p); full && at.After(h.scratchFull) {
+			h.scratchFull, h.scratchFullPod = at, string(p.UID)
 		}
 		for _, cs := range p.Status.ContainerStatuses {
 			h.restarts += int(cs.RestartCount)

@@ -195,7 +195,9 @@ func TestARenderingChangeLeavesRunningPodsAlone(t *testing.T) {
 	as06 := func(s *models.Server) map[string]*appsv1.Deployment {
 		out := helperDeployments(s, tmpl, panelV1)
 		for _, d := range out {
-			undoResources07(d)
+			for _, undo := range renderingChanges {
+				undo(d)
+			}
 			keepHelperImage(nil, d, panelV1) // as first applied
 		}
 		return out

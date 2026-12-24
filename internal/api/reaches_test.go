@@ -86,3 +86,140 @@ func TestServerReachesOthersItWasGiven(t *testing.T) {
 		t.Errorf("reach nothing = %d %v", code, s.Reaches)
 	}
 }
+
+// A link lasts as long as the access it was made with.
+func TestALinkEndsWithTheAccessItTook(t *testing.T) {
+	ts, admin, st := newTestServerStore(t)
+	setupAdmin(t, ts.URL, admin)
+	c := map[string]*http.Client{}
+	for _, name := range []string{"alice", "bob", "carol"} {
+		createUser(t, admin, ts.URL, map[string]any{"username": name, "password": name + "pw1234"})
+		c[name] = loginAs(t, ts.URL, name, name+"pw1234")
+	}
+	create := func(who string) models.Server {
+		var s models.Server
+		r := post(t, c[who], ts.URL+"/api/servers", map[string]any{"name": who, "template": "generic-process", "memory": "512Mi"})
+		_ = json.NewDecoder(r.Body).Decode(&s)
+		return s
+	}
+	url := func(s models.Server) string { return ts.URL + "/api/servers/" + itoa(s.ID) }
+	grant := func(owner, to string, s models.Server, perms ...string) {
+		t.Helper()
+		if r := post(t, c[owner], url(s)+"/access", map[string]any{"username": to, "permissions": perms}); r.StatusCode != http.StatusNoContent {
+			t.Fatalf("grant = %d", r.StatusCode)
+		}
+	}
+	backend, lobby := create("alice"), create("alice")
+	bobs, carols := create("bob"), create("carol")
+	link := func(who string, from models.Server) {
+		t.Helper()
+		if r := doPatch(t, c[who], url(from), map[string]any{"reaches": []string{backend.Slug}}); r.StatusCode != http.StatusOK {
+			t.Fatalf("%s links = %d", who, r.StatusCode)
+		}
+	}
+	linked := func(s models.Server) bool {
+		t.Helper()
+		got, err := st.GetServer(s.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(got.Reaches) == 1
+	}
+	link("alice", lobby)
+	revoke := func() {
+		r := doMethod(t, c["alice"], http.MethodDelete, url(backend)+"/access/"+itoa(bobs.OwnerID), nil)
+		if r.StatusCode != http.StatusNoContent {
+			t.Fatalf("revoke = %d", r.StatusCode)
+		}
+	}
+	for name, end := range map[string]func(){
+		"revoked": revoke,
+		"reduced": func() { grant("alice", "bob", backend, "view", "files") },
+	} {
+		grant("alice", "bob", backend, "view", "settings")
+		link("bob", bobs)
+		grant("alice", "bob", backend, "view", "settings", "console")
+		if !linked(bobs) {
+			t.Fatal("the link did not outlive an access that still allows it")
+		}
+		end()
+		if linked(bobs) {
+			t.Errorf("%s: bob's server still reaches alice's", name)
+		}
+		if !linked(lobby) {
+			t.Errorf("%s: alice's own link is gone", name)
+		}
+	}
+	// A link bob made on carol's server, whose settings she lent him: it stays
+	// only if she could have made it.
+	for _, hers := range []bool{true, false} {
+		grant("alice", "bob", backend, "view", "settings")
+		grant("carol", "bob", carols, "view", "settings")
+		perms := []string{"view"}
+		if hers {
+			perms = append(perms, "settings")
+		}
+		grant("alice", "carol", backend, perms...)
+		link("bob", carols)
+		revoke()
+		if linked(carols) != hers {
+			t.Errorf("carol may change alice's server: %v; her server reaches it: %v", hers, !hers)
+		}
+	}
+	// Nor does it stay because bob lost his access to carol's server first.
+	grant("alice", "bob", backend, "view", "settings")
+	link("bob", carols)
+	if r := doMethod(t, c["carol"], http.MethodDelete, url(carols)+"/access/"+itoa(bobs.OwnerID), nil); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("carol takes it back = %d", r.StatusCode)
+	}
+	revoke()
+	if linked(carols) {
+		t.Error("a link nobody could make any more stands")
+	}
+	// Nor because bob gave alice, who may change hers, a hand on his.
+	grant("alice", "bob", backend, "view", "settings")
+	link("bob", bobs)
+	grant("bob", "alice", bobs, "view", "settings")
+	revoke()
+	if linked(bobs) {
+		t.Error("bob keeps his link by inviting alice")
+	}
+	// An administrator's own link ends with the role that allowed it.
+	r := post(t, admin, ts.URL+"/api/admin-roles", map[string]any{"name": "ops", "permissions": []string{"servers"}})
+	var role struct{ ID uint }
+	_ = json.NewDecoder(r.Body).Decode(&role)
+	setUserRole(t, admin, ts.URL, bobs.OwnerID, &role.ID)
+	link("bob", bobs)
+	setUserRole(t, admin, ts.URL, bobs.OwnerID, nil)
+	if linked(bobs) {
+		t.Error("the link of a former administrator stands")
+	}
+	setUserRole(t, admin, ts.URL, bobs.OwnerID, &role.ID)
+	link("bob", bobs)
+	doPut(t, admin, ts.URL+"/api/admin-roles/"+itoa(role.ID), map[string]any{"name": "ops", "permissions": []string{"audit"}})
+	if linked(bobs) {
+		t.Error("the link stands once the role loses the servers")
+	}
+	// And with the account.
+	grant("alice", "bob", backend, "view", "settings")
+	grant("carol", "bob", carols, "view", "settings")
+	link("bob", carols)
+	if r := doMethod(t, admin, http.MethodDelete, ts.URL+"/api/users/"+itoa(bobs.OwnerID), nil); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete bob = %d", r.StatusCode)
+	}
+	if linked(carols) {
+		t.Error("the link of a deleted account stands")
+	}
+	// Both sides can read what happened.
+	log, err := st.ListAuditForServer(backend.ID, 0, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := map[string]bool{}
+	for _, e := range log {
+		said[e.Detail] = true
+	}
+	if !said["now reached by "+bobs.Slug] || !said["no longer reached by "+bobs.Slug] {
+		t.Errorf("alice's server says nothing of the link: %v", said)
+	}
+}

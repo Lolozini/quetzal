@@ -82,15 +82,22 @@ type Server struct {
 	// Rate limiters (per-process). LoginLimiter is keyed by username and counts
 	// the browsers that never signed in to the account, DeviceLimiter by device
 	// cookie and counts those that did (see device.go), AuthIPLimiter by client
-	// address, InternalLimiter by client IP, ForgotLimiter by reset identifier,
+	// address, InternalLimiter by server (see callbackServer), ForgotLimiter by reset identifier,
 	// InviteLimiter by the account sending invitations.
 	// Replaceable in tests.
-	LoginLimiter    *ratelimit.Limiter
-	DeviceLimiter   *ratelimit.Limiter
-	AuthIPLimiter   *ratelimit.Limiter
-	InternalLimiter *ratelimit.Limiter
-	ForgotLimiter   *ratelimit.Limiter
-	InviteLimiter   *ratelimit.Limiter
+	LoginLimiter  *ratelimit.Limiter
+	DeviceLimiter *ratelimit.Limiter
+	// TwoFactorLimiter counts the two-factor codes given with the right
+	// password since the last one accepted, by account (twoFactorKey).
+	TwoFactorLimiter *ratelimit.Limiter
+	// TwoFactorAccountLimiter counts those of new browsers by account alone:
+	// a new password, which whoever reads the account's mail can set, does
+	// not start it afresh.
+	TwoFactorAccountLimiter *ratelimit.Limiter
+	AuthIPLimiter           *ratelimit.Limiter
+	InternalLimiter         *ratelimit.Limiter
+	ForgotLimiter           *ratelimit.Limiter
+	InviteLimiter           *ratelimit.Limiter
 	// SensitiveAuthLimiter bounds password changes and second-factor removal
 	// by account, regardless of the session or API key presenting the attempt.
 	SensitiveAuthLimiter *ratelimit.Limiter
@@ -142,6 +149,10 @@ type Server struct {
 	diskUsageMu sync.Mutex
 	diskUsage   map[uint]diskSample
 
+	// ioReadingsMu guards ioReadings, the stats readings under way by server.
+	ioReadingsMu sync.Mutex
+	ioReadings   map[uint]*ioReading
+
 	// nodeAddrMu guards nodeAddr, a per-cluster cache of the detected node
 	// address so repeated lookups (the SFTP panel polls while a port is being
 	// provisioned) don't list every node in the cluster each time.
@@ -173,11 +184,15 @@ func New(st *store.Store, cs kubernetes.Interface, cfg *rest.Config) *Server {
 		// unknown browsers, and as many per browser that signed in before
 		// (covers password and TOTP-code guessing), a broader per-address cap,
 		// and a generous cap on the in-cluster wake/active callbacks.
-		LoginLimiter:         ratelimit.New(10, 15*time.Minute),
-		DeviceLimiter:        ratelimit.New(10, 15*time.Minute),
-		AuthIPLimiter:        ratelimit.New(60, 15*time.Minute),
-		InternalLimiter:      ratelimit.New(120, time.Minute),
-		SensitiveAuthLimiter: ratelimit.New(10, 15*time.Minute),
+		LoginLimiter:  ratelimit.New(10, 15*time.Minute),
+		DeviceLimiter: ratelimit.New(10, 15*time.Minute),
+		// Ten tries a quarter of an hour, for ever, is a thousand a day at a
+		// code that is right three times in a million.
+		TwoFactorLimiter:        ratelimit.New(30, 7*24*time.Hour),
+		TwoFactorAccountLimiter: ratelimit.New(100, 30*24*time.Hour),
+		AuthIPLimiter:           ratelimit.New(60, 15*time.Minute),
+		InternalLimiter:         ratelimit.New(120, time.Minute),
+		SensitiveAuthLimiter:    ratelimit.New(10, 15*time.Minute),
 		// Password-reset requests: cap per identifier to avoid emailing-bombing a
 		// victim and to blunt account enumeration via repeated probing.
 		ForgotLimiter: ratelimit.New(3, time.Hour),
@@ -215,6 +230,8 @@ type BucketChecker func(ctx context.Context, t objectstore.Target) error
 func (s *Server) GCRateLimiters() {
 	s.LoginLimiter.GC()
 	s.DeviceLimiter.GC()
+	s.TwoFactorLimiter.GC()
+	s.TwoFactorAccountLimiter.GC()
 	s.AuthIPLimiter.GC()
 	s.SensitiveAuthLimiter.GC()
 	s.InternalLimiter.GC()
@@ -296,6 +313,7 @@ func (s *Server) Handler() http.Handler {
 	// Public API documentation: the machine-readable spec and a rendered viewer.
 	mux.HandleFunc("GET /api/openapi.yaml", s.handleOpenAPISpec)
 	mux.HandleFunc("GET /api/docs", s.handleDocs)
+	mux.HandleFunc("GET /api/docs/redoc.js", s.handleDocsScript)
 
 	// Protected.
 	mux.Handle("GET /api/me", s.auth(s.handleMe))

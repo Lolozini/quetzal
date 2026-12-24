@@ -76,6 +76,12 @@ retention:
 service:
   type: ClusterIP
   port: 8080
+  # For a NodePort or a LoadBalancer. By default (Cluster), most clusters replace
+  # a visitor's address with a node's: the panel then counts sign-in attempts of
+  # everyone together, and sixty from anyone hold up everyone for a quarter of an
+  # hour. "Local" keeps the address; only the node running the panel then
+  # answers, which a load balancer finds out by itself.
+  externalTrafficPolicy: ""
 
 # Node port pool for servers exposed via NodePort. Empty values fall back to the
 # cluster's default service node port range (30000-32767). Quetzal tracks its own
@@ -96,6 +102,13 @@ nodePort:
 # class that does not enforce a volume's size, such as local-path, a server can
 # still write past it: see docs/INSTALL.md.
 maxVolumeSize: ""
+
+# How much each game, and each install, may write outside its server's volume
+# (/tmp, the image's own directories, its console log), which is on the node's
+# disk (a Kubernetes quantity; empty = 10Gi, "0" = no limit). Kubernetes stops a
+# server that goes past it, and starts it afresh. Changing it restarts the
+# running servers.
+scratchLimit: ""
 
 ingress:
   enabled: false

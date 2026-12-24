@@ -2,7 +2,10 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -10,6 +13,7 @@ import (
 	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/egg"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/safefetch"
 )
 
 // handleImportEggURL fetches an egg JSON from a URL and imports it as a template
@@ -31,7 +35,7 @@ func (s *Server) handleImportEggURL(w http.ResponseWriter, r *http.Request) {
 	}
 	data, err := s.Fetch(r.Context(), rawFileURL(req.URL), maxTemplateBody)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, apierr.Detail("egg_fetch_failed", "could not fetch egg", err))
+		writeErr(w, http.StatusBadGateway, apierr.Detail("egg_fetch_failed", "could not fetch egg", fetchProblem(err)))
 		return
 	}
 	t, err := egg.Parse(data)
@@ -40,6 +44,19 @@ func (s *Server) handleImportEggURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.saveImport(w, r, t, "template.import-url")
+}
+
+// fetchProblem is why a URL could not be fetched, as its sender reads it. That a
+// name leads nowhere, or to a private address, and which, is the panel's
+// network's: the two read the same, and the log has the rest.
+func fetchProblem(err error) error {
+	var op *net.OpError
+	var dns *net.DNSError
+	if !errors.As(err, &op) && !errors.As(err, &dns) && !errors.Is(err, safefetch.ErrBlocked) {
+		return err
+	}
+	log.Printf("egg import: %v", err)
+	return errors.New("no answer from this address: check its name; the panel does not connect to private addresses")
 }
 
 // rawFileURL rewrites a repository *page* URL into the raw-file URL that serves

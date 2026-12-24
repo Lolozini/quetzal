@@ -1,32 +1,11 @@
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 import { consoleError, ConsoleMessage, consoleSocket, OFFLINE_PHASES } from "../api";
+import { HISTORY_MAX, loadHistory, saveHistory } from "../consoleHistory";
 import { useT } from "../i18n";
 
 interface Line {
   cls: string;
   text: string;
-}
-
-// Sent commands are kept per server, newest first, in this browser only: the
-// arrow keys bring them back, as in a shell or Pterodactyl's console.
-const HISTORY_MAX = 50;
-const historyKey = (id: number) => `quetzal.console-history.${id}`;
-
-function loadHistory(id: number): string[] {
-  try {
-    const v: unknown = JSON.parse(localStorage.getItem(historyKey(id)) ?? "[]");
-    return Array.isArray(v) ? v.filter((c): c is string => typeof c === "string").slice(0, HISTORY_MAX) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveHistory(id: number, history: string[]) {
-  try {
-    localStorage.setItem(historyKey(id), JSON.stringify(history));
-  } catch {
-    /* storage unavailable: the history lasts as long as the page */
-  }
 }
 
 // visible is false while the console sits behind another tab of the server's

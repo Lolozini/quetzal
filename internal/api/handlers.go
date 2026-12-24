@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -238,7 +239,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]bool{"twoFactorRequired": true})
 			return
 		}
+		if wait, ok := s.allowTwoFactor(r, u); !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(wait))
+			writeCode(w, http.StatusTooManyRequests, "two_factor_locked", "too many wrong two-factor codes: new browsers are refused for this account for some days. Sign in from one that signed in before, or ask an administrator to reset two-factor authentication")
+			return
+		}
 		if !s.verifyTwoFactor(u, req.Code) {
+			// Whoever this is has the password.
+			s.audit(r, 0, "2fa.failed", u.Username)
 			writeErrWith(w, http.StatusUnauthorized, apierr.New("two_factor_code_invalid", "invalid two-factor code"),
 				map[string]any{"twoFactorRequired": true})
 			return
@@ -253,6 +261,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// to it between two volleys to clear the count that holds back their
 	// guesses at everyone else's.
 	limiter.Reset(key)
+	if u.TOTPEnabled {
+		s.resetTwoFactor(r, u)
+	}
 	writeJSON(w, http.StatusOK, u)
 }
 
@@ -304,15 +315,8 @@ func (s *Server) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// Suggest ports from port-like variables for templates that declare none, so
-	// the create form can pre-fill the per-server ports editor.
 	for i := range ts {
-		if len(ts[i].Ports) == 0 {
-			ts[i].SuggestedPorts = models.DetectPorts(&ts[i])
-			ts[i].AllocatedPort = ts[i].UsesAllocation()
-		}
-		// What a clean reinstall offers to keep, the game's default included.
-		ts[i].EffectiveKeep = ts[i].EffectiveReinstallKeep()
+		ts[i] = templateFor(userFrom(r.Context()), ts[i])
 	}
 	writeJSON(w, http.StatusOK, ts)
 }
@@ -338,9 +342,12 @@ func (s *Server) handleListServers(w http.ResponseWriter, r *http.Request) {
 	// The environment only for those who may change it, and a crashed server's
 	// log line only for the readers who hold its console (the owner, the
 	// servers' administrators and the subusers given it), as viewOf answers.
+	shown := s.shownVariables()
 	for i := range srvs {
 		if !s.can(u, &srvs[i], models.PermSettings) {
 			srvs[i].Env = nil
+		} else if !u.HasAdminPerm(models.AdminPermServers) {
+			srvs[i].Env = shownEnv(srvs[i].Env, shown(srvs[i].TemplateID))
 		}
 		if srvs[i].Status.CrashLog != "" && !s.can(u, &srvs[i], models.PermConsole) {
 			srvs[i].Status.CrashLog = ""
@@ -417,7 +424,7 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	env, err := resolveEnv(tmpl, req.Env)
+	env, err := resolveEnv(tmpl, withoutHiddenBlanks(tmpl, req.Env, userFrom(r.Context()).HasAdminPerm(models.AdminPermTemplates)))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -526,10 +533,13 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, err)
 		return
 	}
-	withinQuota, err := creationQuota(owner, req.Memory, req.CPU, storage.Size)
-	if err != nil {
-		writeErr(w, http.StatusForbidden, err)
-		return
+	// Decided on the account as it is when the server is written.
+	withinQuota := func(owner *models.User, owned []models.Server) error {
+		check, err := creationQuota(owner, req.Memory, req.CPU, storage.Size)
+		if err != nil || check == nil {
+			return err
+		}
+		return check(owned)
 	}
 
 	state := models.StateStopped
@@ -575,6 +585,10 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		var refused *quotaError
 		if errors.As(err, &refused) {
 			writeErr(w, http.StatusForbidden, err)
+			return
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			writeCode(w, http.StatusUnauthorized, "authentication_required", "authentication required")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -910,9 +924,12 @@ func (s *Server) updateServerEnv(r *http.Request, srv *models.Server, reqEnv map
 	for k, v := range currentSecret {
 		current[k] = v
 	}
-	merged, verr := resolveEnvUpdate(tmpl, current, reqEnv)
+	merged, verr := resolveEnvUpdate(tmpl, current, withoutHiddenBlanks(tmpl, reqEnv, userFrom(r.Context()).HasAdminPerm(models.AdminPermServers)))
 	if verr != nil {
 		return &httpErr{http.StatusBadRequest, verr}
+	}
+	if err := s.addsToStartup(userFrom(r.Context()), srv, tmpl, current, merged); err != nil {
+		return &httpErr{http.StatusForbidden, err}
 	}
 	secretNames := map[string]bool{}
 	for _, v := range tmpl.Variables {
@@ -940,6 +957,35 @@ func (s *Server) updateServerEnv(r *http.Request, srv *models.Server, reqEnv map
 	s.audit(r, srv.ID, "server.env", "")
 	return nil
 }
+
+// addsToStartup refuses values that would add arguments to a server's startup
+// command, from a caller who may not decide what runs in the server: a subuser
+// given its settings and not its files. An egg's startup often names a variable
+// outside quotes, some of them on purpose, to take a list of options: whoever
+// could put a file there to run anyway goes on setting those.
+func (s *Server) addsToStartup(u *models.User, srv *models.Server, t *models.Template, current, env map[string]string) error {
+	if s.can(u, srv, models.PermFiles) {
+		return nil
+	}
+	split := reconciler.SplitVariables(srv, t)
+	for _, v := range t.Variables {
+		name := v.EnvVariable
+		was, set := current[name]
+		if !set {
+			was = v.Default
+		}
+		if split[name] && env[name] != was && !plainArgRe.MatchString(env[name]) {
+			return apierr.Newf("variable_adds_arguments", apierr.Params{"variable": name},
+				"%q goes into the startup command as it is, where this value could change the command: use letters, digits and ._/,:=+%%@- without a dash at the start, or ask someone with the files permission", name)
+		}
+	}
+	return nil
+}
+
+// plainArgRe is a value that a shell takes for one argument, however often it
+// reads it, and a program for a value: not empty, which would leave the argument
+// out, nor starting as options and lists of them do (-x, +x, @file).
+var plainArgRe = regexp.MustCompile(`^(-?[0-9]+(\.[0-9]+)?|[\p{L}\p{N}/._][\p{L}\p{N}/._,:=+%@-]*)$`)
 
 // resolveEnvSwitch builds a server's environment for a template it is being
 // moved to. It starts from the new template's defaults and carries over the
@@ -979,6 +1025,23 @@ func resolveEnvSwitch(tmpl *models.Template, current, reqEnv map[string]string) 
 	reset = slices.DeleteFunc(reset, func(k string) bool { _, set := reqEnv[k]; return set })
 	slices.Sort(reset)
 	return env, reset, nil
+}
+
+// dropRevealed removes from env the variables from does not show its servers'
+// owners and to does, and returns their names.
+func dropRevealed(env map[string]string, from, to *models.Template) []string {
+	shownBefore := map[string]bool{}
+	for _, v := range from.Variables {
+		shownBefore[v.EnvVariable] = !v.Hidden()
+	}
+	var dropped []string
+	for _, v := range to.Variables {
+		if _, set := env[v.EnvVariable]; set && !v.Hidden() && !shownBefore[v.EnvVariable] {
+			delete(env, v.EnvVariable)
+			dropped = append(dropped, v.EnvVariable)
+		}
+	}
+	return dropped
 }
 
 // resolveEnvUpdate is resolveEnv's sibling for edits: it seeds from the server's
@@ -1133,6 +1196,11 @@ func (s *Server) updateServerResources(r *http.Request, srv *models.Server, rsc 
 		if withinQuota, err = resourceQuota(owner, rsc.Memory, rsc.CPU); err != nil {
 			return &httpErr{http.StatusForbidden, err}
 		}
+		// An administrator's servers answer to no quota: what theirs may use is
+		// the limit they set, which a subuser may lower.
+		if owner.HasAdminPerm(models.AdminPermServers) && (raisesLimit(srv.Resources.Memory, rsc.Memory) || raisesLimit(srv.Resources.CPU, rsc.CPU)) {
+			return &httpErr{http.StatusForbidden, apierr.New("limits_owner_only", "only an administrator can raise or remove the memory and CPU limits of an administrator's server")}
+		}
 	}
 	var err error
 	if withinQuota != nil {
@@ -1150,6 +1218,13 @@ func (s *Server) updateServerResources(r *http.Request, srv *models.Server, rsc 
 	srv.Resources = rsc
 	s.audit(r, srv.ID, "server.resources", strings.TrimSpace(rsc.Memory+" "+rsc.CPU))
 	return nil
+}
+
+// raisesLimit reports whether next allows more than cur, a server's current
+// limit. None, or zero, is no limit.
+func raisesLimit(cur, next string) bool {
+	c, n := limitValue(strings.TrimSpace(cur), resource.Nano), limitValue(strings.TrimSpace(next), resource.Nano)
+	return c != 0 && (n == 0 || n > c)
 }
 
 // minMemoryBytes is the smallest memory limit we accept. A bare number is bytes
@@ -1335,8 +1410,25 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		// The other server's owner is told too: its log is where they look.
+		for _, slug := range slugs {
+			if slices.Contains(srv.Reaches, slug) {
+				continue
+			}
+			if target, err := s.Store.GetServerBySlug(slug); err == nil {
+				s.audit(r, target.ID, "server.reaches", "now reached by "+srv.Slug)
+			}
+		}
 		srv.Reaches = slugs
 		s.audit(r, srv.ID, "server.reaches", strings.Join(slugs, ", "))
+		// An access that ended between the check and the write did not see
+		// these links.
+		if u, err := s.resolveCurrentUser(r, false); err != nil || !s.mayReach(u, slugs) {
+			s.closeLinksFrom(r, srv)
+			if again, err := s.Store.GetServer(srv.ID); err == nil {
+				srv.Reaches = again.Reaches
+			}
+		}
 	}
 	if req.EULAAccepted != nil {
 		if err := s.Store.UpdateServerEULA(srv.ID, *req.EULAAccepted); err != nil {
@@ -1544,11 +1636,22 @@ func (s *Server) handleReinstallServer(w http.ResponseWriter, r *http.Request) {
 		for k, v := range secrets {
 			cur[k] = v
 		}
-		resolved, rs, err := resolveEnvSwitch(target, cur, req.Env)
+		// A value the current template hides does not move to one that shows it.
+		var kept []string
+		if !u.HasAdminPerm(models.AdminPermServers) {
+			kept = dropRevealed(cur, current, target)
+		}
+		resolved, rs, err := resolveEnvSwitch(target, cur, withoutHiddenBlanks(target, req.Env, u.HasAdminPerm(models.AdminPermTemplates)))
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
+		for _, k := range kept {
+			if _, set := req.Env[k]; !set {
+				rs = append(rs, k)
+			}
+		}
+		slices.Sort(rs)
 		reset = rs
 		// Split by the new template's idea of what is secret, as at creation.
 		plain, secret := map[string]string{}, map[string]string{}
@@ -1899,7 +2002,7 @@ func (s *Server) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
 	}
 	cs, _, err := s.clientsFor(srv)
 	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("cluster_unavailable", "target cluster unavailable", err))
+		writeErr(w, http.StatusServiceUnavailable, kubeError("cluster_unavailable", "target cluster unavailable", err))
 		return
 	}
 	// Work out what purging the server's snapshots would take while its rows are
@@ -2127,31 +2230,47 @@ type wakeRequest struct {
 	Token string `json:"token"`
 }
 
-// handleWake is the wake-on-connect callback from a server's activator: a valid
-// per-server token wakes a hibernated, wake-on-connect server. It always answers
-// 204 for any well-formed request — an unknown slug and a bad token are
-// indistinguishable, so a pod on the cluster (e.g. an untrusted game container)
-// can't probe which servers exist.
-func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
-	if ip := s.clientIP(r); !s.InternalLimiter.Allow(ip) {
-		tooManyRequests(w, s.InternalLimiter.RetryAfter(ip))
-		return
-	}
+// callbackServer reads an activator's callback and returns the server it is
+// for, or answers it: with 204 when the token is not that server's, or there is
+// no such server any more, so that a pod on the cluster (an untrusted game
+// container, say) cannot probe which servers exist.
+//
+// The token is checked before anything is counted or read. Calls with a good
+// one count for their server; the others for their address, which activators
+// may share with whoever sends them.
+func (s *Server) callbackServer(w http.ResponseWriter, r *http.Request, what string) *models.Server {
 	var req wakeRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
-		return
+		return nil
+	}
+	good := hmac.Equal([]byte(req.Token), []byte(crypto.WakeToken(s.WakeKey, req.Slug)))
+	key := "server:" + req.Slug
+	if !good {
+		key = "address:" + s.clientIP(r)
+	}
+	if !s.InternalLimiter.Allow(key) {
+		tooManyRequests(w, s.InternalLimiter.RetryAfter(key))
+		return nil
+	}
+	if !good {
+		log.Printf("%s: invalid token for %.63q", what, req.Slug)
+		w.WriteHeader(http.StatusNoContent)
+		return nil
 	}
 	srv, err := s.Store.GetServerBySlug(req.Slug)
 	if err != nil {
 		w.WriteHeader(http.StatusNoContent)
-		return
+		return nil
 	}
-	want := crypto.WakeToken(s.WakeKey, srv.Slug)
-	if !hmac.Equal([]byte(req.Token), []byte(want)) {
-		// Don't reveal that the slug exists; log for operators and no-op.
-		log.Printf("wake: invalid token for %q", srv.Slug)
-		w.WriteHeader(http.StatusNoContent)
+	return srv
+}
+
+// handleWake is the wake-on-connect callback from a server's activator: a valid
+// per-server token wakes a hibernated, wake-on-connect server.
+func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
+	srv := s.callbackServer(w, r, "wake")
+	if srv == nil {
 		return
 	}
 	if srv.Hibernation.WakesOnConnect() && srv.Hibernated {
@@ -2166,25 +2285,13 @@ func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
 
 // handleActive is the proxy's activity heartbeat: a valid token bumps the
 // server's idle timer (LastActiveAt). This is how UDP activity is measured —
-// /proc/net/tcp can't see it. Always 204 (no existence leak).
+// /proc/net/tcp can't see it.
 func (s *Server) handleActive(w http.ResponseWriter, r *http.Request) {
-	if ip := s.clientIP(r); !s.InternalLimiter.Allow(ip) {
-		tooManyRequests(w, s.InternalLimiter.RetryAfter(ip))
+	srv := s.callbackServer(w, r, "active")
+	if srv == nil {
 		return
 	}
-	var req wakeRequest
-	if err := decodeJSON(r, &req); err != nil {
-		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
-		return
-	}
-	srv, err := s.Store.GetServerBySlug(req.Slug)
-	if err != nil {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	if hmac.Equal([]byte(req.Token), []byte(crypto.WakeToken(s.WakeKey, srv.Slug))) {
-		_ = s.Store.UpdateLastActive(srv.ID, time.Now())
-	}
+	_ = s.Store.UpdateLastActive(srv.ID, time.Now())
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -2260,7 +2367,7 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 	}
 	cs, cfg, err := s.clientsFor(srv)
 	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("cluster_unavailable", "target cluster unavailable", err))
+		writeErr(w, http.StatusServiceUnavailable, kubeError("cluster_unavailable", "target cluster unavailable", err))
 		return
 	}
 	conn, err := s.upgrader.Upgrade(w, r, nil)
@@ -2311,7 +2418,7 @@ func (s *Server) handleInstallLog(w http.ResponseWriter, r *http.Request) {
 	}
 	cs, _, err := s.clientsFor(srv)
 	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("cluster_unavailable", "target cluster unavailable", err))
+		writeErr(w, http.StatusServiceUnavailable, kubeError("cluster_unavailable", "target cluster unavailable", err))
 		return
 	}
 	kept, err := s.Store.GetInstallLog(srv.ID)
@@ -2417,7 +2524,7 @@ func (s *Server) handleServerStats(w http.ResponseWriter, r *http.Request) {
 	}
 	cs, cfg, err := s.clientsFor(srv)
 	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("cluster_unavailable", "target cluster unavailable", err))
+		writeErr(w, http.StatusServiceUnavailable, kubeError("cluster_unavailable", "target cluster unavailable", err))
 		return
 	}
 	// A server with nothing to measure -- stopped, installing, just started, or
@@ -2437,7 +2544,7 @@ func (s *Server) handleServerStats(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, resp)
 		return
 	case err != nil:
-		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("pod_unreadable", "could not read the server's pods", err))
+		writeErr(w, http.StatusServiceUnavailable, kubeError("pod_unreadable", "could not read the server's pods", err))
 		return
 	}
 	u, err := stats.PodUsage(r.Context(), cs, srv.Namespace, pod)
@@ -2460,41 +2567,125 @@ func (s *Server) handleServerStats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// addIOStats augments resp with rxBytes/txBytes (cumulative) and data-volume
-// disk usage, read from the running pod. Errors are swallowed by design.
-//
-// Disk is reported as actual usage of the data volume (du) against the PVC's
-// declared size — NOT df: on local-path (hostPath-backed) PVCs df reports the
-// whole host filesystem, not the per-server volume. du is walked at most once
-// per diskUsageTTL (cached), so the 4s stats poll stays cheap; net counters are
-// still read every poll.
-func (s *Server) addIOStats(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, srv *models.Server, pod string, resp map[string]any) {
-	ioCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	root := s.dataRoot(srv)
+// ioSample is one reading of a server's network counters and of the size of its
+// files, taken from its running pod.
+type ioSample struct {
+	ok       bool
+	rx, tx   int64
+	disk     int64
+	diskRead bool
+}
 
+// ioReading is a reading under way: done is closed once sample is there.
+type ioReading struct {
+	done   chan struct{}
+	sample ioSample
+}
+
+const (
+	// ioStatsTimeout bounds a reading, and maxIOStats what it may answer: a line
+	// for each network interface, and one for the files. Both commands run in
+	// the game's container, which has the last word on what they print.
+	ioStatsTimeout = 5 * time.Second
+	maxIOStats     = 64 << 10
+)
+
+// readIO takes a reading of a server, or waits for the one under way: however
+// many ask at once, one command runs in its container.
+func (s *Server) readIO(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, srv *models.Server, pod string) ioSample {
+	s.ioReadingsMu.Lock()
+	rd := s.ioReadings[srv.ID]
+	if rd == nil {
+		rd = &ioReading{done: make(chan struct{})}
+		if s.ioReadings == nil {
+			s.ioReadings = map[uint]*ioReading{}
+		}
+		s.ioReadings[srv.ID] = rd
+		// It outlives a request that leaves: others may be waiting for it.
+		go func() {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ioStatsTimeout)
+			defer cancel()
+			defer func() {
+				s.ioReadingsMu.Lock()
+				delete(s.ioReadings, srv.ID)
+				s.ioReadingsMu.Unlock()
+				close(rd.done)
+			}()
+			rd.sample = s.sampleIO(ctx, cs, cfg, srv, pod)
+		}()
+	}
+	s.ioReadingsMu.Unlock()
+	select {
+	case <-rd.done:
+		return rd.sample
+	case <-ctx.Done():
+		return ioSample{}
+	}
+}
+
+// sampleIO runs the reading's command. du is walked at most once per
+// diskUsageTTL (cached), so the 4s stats poll stays cheap; net counters are
+// still read every poll.
+func (s *Server) sampleIO(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, srv *models.Server, pod string) ioSample {
 	used, fresh := s.cachedDiskUsage(srv.ID)
 	script := `cat /proc/net/dev 2>/dev/null`
 	if !fresh {
 		script += `; echo "@@DU@@"; du -sk "$1" 2>/dev/null`
 	}
-	var out strings.Builder
-	if err := console.Exec(ioCtx, cs, cfg, srv.Namespace, pod, []string{"sh", "-c", script, "_", root}, nil, &out); err != nil {
-		return
+	out := &cappedText{max: maxIOStats}
+	if err := s.podExec(ctx, cs, cfg, srv.Namespace, pod, []string{"sh", "-c", script, "_", s.dataRoot(srv)}, nil, out); err != nil {
+		return ioSample{}
 	}
 	netPart, duPart, hasDU := strings.Cut(out.String(), "@@DU@@")
-	rx, tx := stats.ParseNetDev([]byte(netPart))
-	resp["rxBytes"] = rx
-	resp["txBytes"] = tx
-
+	got := ioSample{ok: true, disk: used, diskRead: fresh}
+	got.rx, got.tx = stats.ParseNetDev([]byte(netPart))
 	if !fresh && hasDU {
 		if u := stats.ParseDuUsed([]byte(duPart)); u >= 0 {
-			used, fresh = u, true
+			got.disk, got.diskRead = u, true
 			s.setDiskUsage(srv.ID, u)
 		}
 	}
-	if fresh {
-		resp["diskUsedBytes"] = used
+	return got
+}
+
+// cappedText is a buffer that refuses to hold more than max bytes, which ends
+// the command writing to it. A command cut short by its context may still be
+// writing when its caller reads.
+type cappedText struct {
+	mu  sync.Mutex
+	b   strings.Builder
+	max int
+}
+
+func (c *cappedText) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.b.Len()+len(p) > c.max {
+		return 0, errors.New("the command says too much")
+	}
+	return c.b.Write(p)
+}
+
+func (c *cappedText) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.b.String()
+}
+
+// addIOStats augments resp with rxBytes/txBytes (cumulative) and data-volume
+// disk usage, read from the running pod. Errors are swallowed by design.
+//
+// Disk is reported as actual usage of the data volume (du) against the PVC's
+// declared size — NOT df: on local-path (hostPath-backed) PVCs df reports the
+// whole host filesystem, not the per-server volume.
+func (s *Server) addIOStats(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, srv *models.Server, pod string, resp map[string]any) {
+	got := s.readIO(ctx, cs, cfg, srv, pod)
+	if !got.ok {
+		return
+	}
+	resp["rxBytes"], resp["txBytes"] = got.rx, got.tx
+	if got.diskRead {
+		resp["diskUsedBytes"] = got.disk
 		// Total = the PVC's declared size (there is no per-volume quota to read on
 		// local-path). Omitted when unparseable, so the UI just hides the bar.
 		if q, err := quantity.Parse(srv.Storage.Size); err == nil && q.Value() > 0 {

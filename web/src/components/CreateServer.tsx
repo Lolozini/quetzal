@@ -397,6 +397,7 @@ export function CreateServer({
                     value={env[v.envVariable] ?? ""}
                     onChange={(e) => setEnv({ ...env, [v.envVariable]: e.target.value })}
                   >
+                    {v.hasDefault && <option value="">{t("The template's own (not shown)")}</option>}
                     {v.options.map((o) => (
                       <option key={o} value={o}>
                         {o}
@@ -412,7 +413,8 @@ export function CreateServer({
                 ) : (
                   <input aria-describedby={!!v.description ? `${fieldId}-variable-help-${v.envVariable}` : undefined} id={`${fieldId}-variable-${v.envVariable}`}
                     type={v.secret ? "password" : "text"}
-                    required={v.required}
+                    required={v.required && !v.hasDefault}
+                    placeholder={v.hasDefault ? t("The template's own (not shown)") : undefined}
                     autoComplete={v.secret ? "new-password" : "off"}
                     value={env[v.envVariable] ?? ""}
                     onChange={(e) => setEnv({ ...env, [v.envVariable]: e.target.value })}

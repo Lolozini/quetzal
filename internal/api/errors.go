@@ -6,6 +6,8 @@ import (
 	"maps"
 	"net/http"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+
 	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/store"
 )
@@ -98,11 +100,29 @@ func writeErrWith(w http.ResponseWriter, status int, err error, extra map[string
 		log.Printf("answered %d: %s", status, err)
 	}
 	code, params := codeOf(status, err)
+	msg := err.Error()
+	if status == http.StatusInternalServerError && code == internalCode {
+		// It speaks of what is behind the panel: a database's address and
+		// account, a cluster's. The log above has it.
+		msg = "internal error; the panel's log says more"
+	}
 	body := map[string]any{}
 	maps.Copy(body, extra)
-	body["error"], body["code"] = err.Error(), code
+	body["error"], body["code"] = msg, code
 	if len(params) > 0 {
 		body["params"] = params
 	}
 	writeJSON(w, status, body)
+}
+
+// kubeError codes a request to a server's cluster that failed, as the server's
+// users read it. What the cluster's API answered is about the server; any other
+// error names the cluster's address, and is left to the log.
+func kubeError(code, what string, err error) error {
+	var status apierrors.APIStatus
+	if errors.As(err, &status) && status.Status().Message != "" {
+		return apierr.Detail(code, what, errors.New(status.Status().Message))
+	}
+	log.Printf("%s: %v", what, err)
+	return apierr.New(code, what)
 }

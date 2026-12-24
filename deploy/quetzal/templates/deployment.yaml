@@ -270,6 +270,10 @@ spec:
 - name: QUETZAL_NODEPORT_MAX
   value: {{ . | quote }}
 {{- end }}
+{{- with .Values.scratchLimit }}
+- name: QUETZAL_SCRATCH_LIMIT
+  value: {{ . | quote }}
+{{- end }}
 {{- with .Values.maxVolumeSize }}
 - name: QUETZAL_MAX_VOLUME_SIZE
   value: {{ . | quote }}

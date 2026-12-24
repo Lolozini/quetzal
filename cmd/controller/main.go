@@ -125,6 +125,11 @@ func main() {
 	if err := reconciler.SetServerZone(os.Getenv("TZ")); err != nil {
 		log.Printf("TZ %q: %v; game servers run in UTC", os.Getenv("TZ"), err)
 	}
+	if v := os.Getenv("QUETZAL_SCRATCH_LIMIT"); v != "" {
+		if err := reconciler.SetScratchLimit(v); err != nil {
+			log.Fatalf("QUETZAL_SCRATCH_LIMIT %q: want a size such as 10Gi, or 0 for none: %v", v, err)
+		}
+	}
 	egressAllow := parseCIDRList(env("QUETZAL_EGRESS_ALLOW", ""))
 	// The resolver this pod was given is the one game servers are given too.
 	var dnsServers []string

@@ -2206,6 +2206,7 @@ paths:
     get:
       tags: [Notifications]
       summary: Panel-wide event feed (admin)
+      description: Takes the notifications and the audit permissions.
       responses:
         "200":
           description: OK
@@ -2923,6 +2924,7 @@ components:
         - kubeconfig_invalid
         - last_admin_delete
         - last_admin_demote
+        - limits_owner_only
         - load_balancer_admin_only
         - mail_address_refused
         - mail_not_configured
@@ -3054,6 +3056,7 @@ components:
         - two_factor_already_enabled
         - two_factor_code_invalid
         - two_factor_enrollment_required
+        - two_factor_locked
         - two_factor_not_enabled
         - two_factor_not_started
         - two_factor_own_account
@@ -3083,6 +3086,7 @@ components:
         - username_length
         - username_start
         - username_taken
+        - variable_adds_arguments
         - variable_not_an_option
         - variable_not_editable
         - variable_required
@@ -3488,7 +3492,14 @@ components:
         description: { type: string }
         envVariable: { type: string }
         type: { type: string }
-        default: { type: string }
+        default:
+          type: string
+          description: >-
+            Left out for an account without the templates permission when the
+            variable is secret or not viewable; hasDefault then says there is
+            one, and leaving the variable blank keeps it.
+        hasDefault: { type: boolean, readOnly: true }
+        viewable: { type: boolean }
         required: { type: boolean }
         options:
           type: array
@@ -3552,6 +3563,12 @@ components:
             the egg hands the game its allocation (SERVER_PORT in its startup,
             server.build.default.port in its config files), so the game listens
             on the primary port its server is given, which no variable holds.
+        hasInstall:
+          type: boolean
+          readOnly: true
+          description: >-
+            Computed: the template has an install script. The script itself is
+            given to accounts with the templates permission only.
         reinstallKeep:
           type: array
           items: { type: string }

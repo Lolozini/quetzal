@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
@@ -80,6 +81,42 @@ func (s *Server) knownDevice(r *http.Request, u *models.User) string {
 		return ""
 	}
 	return id
+}
+
+// twoFactorKeys are what a login's two-factor codes are counted under: the
+// browser when it signed in to the account before, else the account, tied in
+// both cases to the account's password; and, for a new browser, the account
+// whatever its password.
+func (s *Server) twoFactorKeys(r *http.Request, u *models.User) (key, account string) {
+	dev := s.knownDevice(r, u)
+	mac := deviceMAC(s.deviceKey(), u, "two-factor\x00"+dev)
+	key = fmt.Sprintf("%d:%s", u.ID, base64.RawURLEncoding.EncodeToString(mac[:16]))
+	if dev == "" {
+		account = strconv.FormatUint(uint64(u.ID), 10)
+	}
+	return key, account
+}
+
+// allowTwoFactor counts a code about to be checked, and reports whether it may
+// be, or else for how many seconds none may.
+func (s *Server) allowTwoFactor(r *http.Request, u *models.User) (wait int, ok bool) {
+	key, account := s.twoFactorKeys(r, u)
+	if !s.TwoFactorLimiter.Allow(key) {
+		return s.TwoFactorLimiter.RetryAfter(key), false
+	}
+	if account != "" && !s.TwoFactorAccountLimiter.Allow(account) {
+		return s.TwoFactorAccountLimiter.RetryAfter(account), false
+	}
+	return 0, true
+}
+
+// resetTwoFactor forgets the codes counted, once one was right.
+func (s *Server) resetTwoFactor(r *http.Request, u *models.User) {
+	key, account := s.twoFactorKeys(r, u)
+	s.TwoFactorLimiter.Reset(key)
+	if account != "" {
+		s.TwoFactorAccountLimiter.Reset(account)
+	}
 }
 
 // rememberDevice gives the browser a device cookie for u, under a fresh id.

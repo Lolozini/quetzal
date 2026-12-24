@@ -3,9 +3,12 @@ package api_test
 import (
 	"net/http"
 	"testing"
+	"time"
 
+	"github.com/lolozini/quetzal/internal/api"
 	"github.com/lolozini/quetzal/internal/crypto"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/ratelimit"
 	"github.com/lolozini/quetzal/internal/reconciler"
 )
 
@@ -70,5 +73,42 @@ func TestWakeEndpoint(t *testing.T) {
 	}
 	if got, _ := st.GetServer(p.ID); got.Hibernated {
 		t.Errorf("proxy-mode server should wake on a valid token")
+	}
+}
+
+// Calls without a server's token use up nothing of what its activator, which may
+// come from the same address, needs to wake it.
+func TestJunkCallbacksDoNotHoldBackAWake(t *testing.T) {
+	ts, _ := securedServer(t, func(s *api.Server) {
+		s.InternalLimiter = ratelimit.New(5, time.Minute)
+		for _, slug := range []string{"sleepy", "other"} {
+			if err := s.Store.CreateServer(&models.Server{Slug: slug, Namespace: reconciler.NamespaceFor(slug), DesiredState: models.StateRunning}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	call := func(path, slug, token string) int {
+		r := post(t, &http.Client{}, ts.URL+"/api/internal/"+path, map[string]string{"slug": slug, "token": token})
+		r.Body.Close()
+		return r.StatusCode
+	}
+	last := 0
+	for range 20 {
+		last = call("wake", "sleepy", "junk")
+	}
+	if last != http.StatusTooManyRequests {
+		t.Errorf("junk calls are not counted: %d", last)
+	}
+	for _, path := range []string{"wake", "active"} {
+		if code := call(path, "sleepy", crypto.WakeToken(nil, "sleepy")); code != http.StatusNoContent {
+			t.Errorf("%s = %d after junk from the same address, want 204", path, code)
+		}
+	}
+	// One server's calls are counted, and are its own.
+	for range 20 {
+		last = call("active", "sleepy", crypto.WakeToken(nil, "sleepy"))
+	}
+	if other := call("wake", "other", crypto.WakeToken(nil, "other")); last != http.StatusTooManyRequests || other != http.StatusNoContent {
+		t.Errorf("one server's calls = %d, another's = %d; want 429 and 204", last, other)
 	}
 }

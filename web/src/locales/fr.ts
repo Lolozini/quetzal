@@ -301,6 +301,7 @@ export const fr: Record<string, string> = {
   "Port {port} usually greets in plain text and offers STARTTLS: choose STARTTLS.":
     "Le port {port} répond en général en clair et propose STARTTLS : choisissez STARTTLS.",
   "Panel public URL (for reset links)": "URL publique du panel (pour les liens de réinitialisation)",
+  "The template's own (not shown)": "Celle du modèle (non affichée)",
   "•••••• (leave blank to keep)": "•••••• (laisser vide pour garder)",
   Saved: "Enregistré",
   "Saved.": "Enregistré.",
@@ -945,6 +946,9 @@ export const fr: Record<string, string> = {
   "you already own this server": "Vous êtes déjà propriétaire de ce serveur.",
   "already configured": "Le panneau est déjà configuré.",
   "the setup code is missing or wrong: the panel prints it in its log (kubectl logs deploy/quetzal -c apiserver)": "Le code d’installation est absent ou incorrect. Retrouvez-le dans le journal du panneau (kubectl logs deploy/quetzal -c apiserver).",
+  "Too many wrong two-factor codes: new browsers are refused for this account for some days. Sign in from one that signed in before, or ask an administrator to reset two-factor authentication.": "Trop de codes à deux facteurs erronés : les nouveaux navigateurs sont refusés pour ce compte pendant quelques jours. Connectez-vous depuis un navigateur déjà utilisé, ou demandez à un administrateur de réinitialiser la double authentification.",
+  "Variable {variable} goes into the startup command as it is, where this value could change the command. Use letters, digits and ._/,:=+%@- without a dash at the start, or ask someone with the files permission.": "La variable {variable} entre telle quelle dans la commande de démarrage, que cette valeur pourrait changer. Utilisez des lettres, des chiffres et ._/,:=+%@- sans tiret au début, ou demandez à quelqu'un qui a la permission sur les fichiers.",
+  "Only an administrator can raise or remove the memory and CPU limits of an administrator's server.": "Seul un administrateur peut relever ou retirer les limites de mémoire et de CPU du serveur d'un administrateur.",
   "too many requests, slow down": "Trop de requêtes. Veuillez patienter avant de réessayer.",
   "password service busy; retry shortly": "Le service de mots de passe est occupé. Réessayez dans un instant.",
   "cross-origin request blocked": "Requête bloquée car son origine ne correspond pas à celle du panneau.",

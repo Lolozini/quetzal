@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -259,6 +260,9 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if target.IsAdmin && !isAdmin {
+		s.closeLinksOf(r, target.ID)
+	}
 	if req.Password != nil {
 		if err := s.Store.UpdateUserPassword(target.ID, hash, target.PasswordHash, sessionHash(r)); err != nil {
 			writeCredentialError(w, err)
@@ -317,6 +321,12 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 			target.Username, owned, models.AdminPermServers))
 		return
 	}
+	// What it could change until now, its own servers included.
+	could, err := s.Store.SearchAccessibleServers(target.ID, "")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	if err := s.Store.DeleteUser(target.ID, me.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -326,6 +336,11 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		detail = fmt.Sprintf("%s (%d server(s) reassigned to %s)", target.Username, owned, me.Username)
 	}
 	s.audit(r, 0, "user.delete", detail)
+	for i := range could {
+		if could[i].OwnerID != target.ID { // those have a new owner, an administrator
+			s.closeLinks(r, &could[i])
+		}
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -635,11 +650,15 @@ func (s *Server) handleGrantAccess(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	before, _ := s.Store.GetServerAccess(srv.ID, target.ID)
 	if err := s.Store.GrantAccess(srv.ID, target.ID, req.Permissions); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	s.audit(r, srv.ID, "access.grant", target.Username+": "+strings.Join(req.Permissions, ","))
+	if before != nil && before.Has(models.PermSettings) && !slices.Contains(req.Permissions, models.PermSettings) {
+		s.closeLinks(r, srv)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -658,6 +677,7 @@ func (s *Server) handleRevokeAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, srv.ID, "access.revoke", strconv.FormatUint(uint64(uid), 10))
+	s.closeLinks(r, srv)
 	w.WriteHeader(http.StatusNoContent)
 }
 

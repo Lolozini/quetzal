@@ -371,6 +371,8 @@ func TestBuildNetworkPolicyBlocksMetadata(t *testing.T) {
 		"172.20.4.4",      // pod CIDR on other distributions
 		"100.64.1.1",      // CGNAT range some distributions use
 		"127.0.0.1",
+		"198.18.3.4", "240.0.0.9", "192.0.0.8", // pod CIDRs that are not RFC 1918
+		"168.63.129.16", // Azure's host agent
 	} {
 		if !blocked(addr) {
 			t.Errorf("egress reaches %s; except = %v", addr, internet.Except)
@@ -1166,9 +1168,19 @@ func TestTheGameGetsWingsHeadroom(t *testing.T) {
 	}
 	s, tmpl := testServerAndTemplate()
 	s.Resources = models.Resources{}
-	if res := BuildDeployment(s, tmpl, "", nil).Spec.Template.Spec.Containers[0].Resources; len(res.Limits)+len(res.Requests) != 0 {
+	if res := BuildDeployment(s, tmpl, "", nil).Spec.Template.Spec.Containers[0].Resources; hasComputeLimit(res) {
 		t.Errorf("a server without limits got some: %+v", res)
 	}
+}
+
+// hasComputeLimit reports whether a container has a memory or CPU limit or request.
+func hasComputeLimit(r corev1.ResourceRequirements) bool {
+	for _, l := range []corev1.ResourceList{r.Limits, r.Requests} {
+		if !l.Memory().IsZero() || !l.Cpu().IsZero() {
+			return true
+		}
+	}
+	return false
 }
 
 // The install container ran without limits: an egg's script could take all of
@@ -1206,7 +1218,7 @@ func TestTheInstallIsBounded(t *testing.T) {
 		}
 	}
 	s.Resources = models.Resources{}
-	if res := container(BuildDeployment(s, tmpl, "panel:1", nil), InstallContainer).Resources; len(res.Limits) != 0 {
+	if res := container(BuildDeployment(s, tmpl, "panel:1", nil), InstallContainer).Resources; hasComputeLimit(res) {
 		t.Errorf("a server without limits got an install with some: %+v", res)
 	}
 	for _, name := range []string{RenderCopyContainer, RenderConfigContainer} {

@@ -1,5 +1,6 @@
 // Typed client for the Quetzal API. Cookies carry the session, so every
 // request uses credentials: "include".
+import { forgetConsoleHistory } from "./consoleHistory";
 import { ERROR_TEXTS, type ErrorParams } from "./errors";
 import type { TFunc } from "./i18n";
 
@@ -266,6 +267,9 @@ export interface TemplateVariable {
   envVariable: string;
   type: string;
   default?: string;
+  // The template has a default this account is not shown: left blank, it applies.
+  hasDefault?: boolean;
+  viewable?: boolean;
   required?: boolean;
   options?: string[];
   editable: boolean;
@@ -299,7 +303,9 @@ export interface Template {
   // The egg hands the game its allocation (SERVER_PORT): the game listens on
   // the primary port it is given, which the create form asks for.
   allocatedPort?: boolean;
+  // The script is given to those who manage templates; hasInstall to everyone.
   install?: { image?: string; entrypoint?: string; script?: string };
+  hasInstall?: boolean;
   features?: string[];
   // How a sleeping server tells a player from a scanner: "minecraft", "any",
   // or unset (Minecraft for templates with the "eula" feature).
@@ -790,6 +796,7 @@ async function refused(res: Response): Promise<ApiError> {
   // Session expired/invalid: let the app return to the login screen. A current
   // password typed wrong is a 401 too, from a session that is fine.
   if (res.status === 401 && err.code !== "current_password_incorrect") {
+    forgetConsoleHistory();
     window.dispatchEvent(new Event("quetzal:unauthorized"));
   }
   return err;
@@ -845,7 +852,10 @@ export const api = {
     req<User>("POST", "/api/setup", { username, password, email, setupCode }),
   login: (username: string, password: string, code?: string) =>
     req<LoginResult>("POST", "/api/login", { username, password, code }),
-  logout: () => req<void>("POST", "/api/logout"),
+  logout: () => {
+    forgetConsoleHistory();
+    return req<void>("POST", "/api/logout");
+  },
   me: () => req<User>("GET", "/api/me"),
   version: () => req<VersionInfo>("GET", "/api/version"),
 

@@ -206,6 +206,11 @@ releases may include breaking changes).
   longer holds back what comes after.
 - A `.properties` value that ends with a backslash no longer takes the next line
   in.
+- A variable whose value holds `$$` or `$(NAME)` reaches the game, the install
+  script and the list of files to keep as it was written.
+- Removing the last port of a server removes its Service.
+- In the activity, the two paths of an SFTP rename can be told apart whatever
+  the names hold.
 
 ### Security
 
@@ -302,6 +307,73 @@ releases may include breaking changes).
   server that does not answer is asked less often.
 - The status of a schedule no longer shows a connection error of the cluster;
   the controller's log has it.
+- The default of a template variable that is secret or not viewable, and the
+  template's install script, are given only to accounts with the `templates`
+  permission; others read `hasDefault` and `hasInstall`, and a variable left
+  blank keeps the value it has. The owner of a server no longer reads the
+  value of a variable its template marks as not viewable.
+- What a game and an install write outside the server's volume (`/tmp`, the
+  image's own directories, the console's log) is held to 10Gi each by
+  Kubernetes; it was not bounded, on the disk of the node. The new value
+  `scratchLimit` of the chart changes the limit, or removes it. A game stopped
+  for it says so in its status and its activity. A running server gets the
+  limit at its next start.
+- Two-factor codes given with the right password are counted until one is
+  accepted: after 30 wrong ones in a week, or 100 in a month whatever becomes
+  of the password, new browsers are refused for that account
+  (`two_factor_locked`). A browser that signed in before has a count of its
+  own. Each wrong code is in the audit log (`2fa.failed`).
+- The API documentation page (`/api/docs`) runs the viewer the panel ships, a
+  fixed version of Redoc, and nothing from elsewhere. It works without
+  internet access.
+- A subuser with the `settings` permission and not `files` sets a variable of
+  the startup command to one plain value: where the command does not quote it,
+  a value with a space or a character the shell reads, an empty one, or one
+  that starts as an option is refused (`variable_adds_arguments`), as it could
+  change the command. The owner, administrators and subusers with `files` set
+  it as before.
+- A server's stats take one reading at a time, shared by whoever asks, and of
+  a bounded size.
+- A subuser of an administrator's server can lower its memory and CPU limits,
+  and no longer raise or remove them (`limits_owner_only`).
+- The wake and activity calls of an activator are counted by server, once
+  their token is checked; calls without a good one no longer use up what the
+  others need.
+- The feed of every event (`GET /api/events`) takes the `audit` permission
+  besides `notifications`: it holds what the activity log does.
+- An error behind the panel -- its database, a cluster that does not answer, a
+  URL that leads to a private address -- is described in the panel's log and
+  no longer in the answer, which says so. The code of the error does not
+  change.
+- Game servers no longer reach the public addresses of the cluster's nodes,
+  nor `192.0.0.0/24`, `198.18.0.0/15`, `240.0.0.0/4` and Azure's host agent;
+  the panel's own outgoing requests refuse that last one too. A database host
+  or a backup target at such an address is reached on its port, as at a
+  private one.
+- The data manager, the pod behind the file manager and SFTP, is replaced by
+  an upgrade instead of keeping the version it started with, and has a CPU
+  limit: 2 for files, 1 for SFTP. Games are not restarted.
+- A link between servers (*Reachable servers*) is looked at again when an
+  access to either is revoked or loses `settings`: it ends unless the owner of
+  the server that reaches may change the other. One an administrator made for
+  owners who could not goes too, and is theirs to make again. Both servers'
+  activity says when a link is made or ended.
+- A server is created within the quota its owner has at the moment it is
+  written.
+- A managed database host refuses an existing namespace that Quetzal did not
+  make.
+- The built-in Valheim template has no default password: creating a server
+  asks for one. A template already installed is not changed.
+- Commands typed in the console are kept for the tab and the session, no
+  longer in the browser for good; those kept by an earlier version are
+  deleted.
+- The chart's admission policies, and the manifest for a remote cluster,
+  refuse a Service with `externalIPs` from the panel's account. In the panel's
+  own namespace, they also hold that account to the Secrets of its backup
+  purges, and refuse a Job whose probes or lifecycle hooks name a host.
+- New value `service.externalTrafficPolicy` of the chart, for a panel
+  published by a NodePort or a LoadBalancer: `Local` keeps the addresses of
+  visitors, which sign-in attempts are counted by.
 
 ## [0.21.5] - 2026-12-12
 

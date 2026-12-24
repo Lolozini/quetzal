@@ -27,6 +27,8 @@ Ingress.
   trust, use a storage class that enforces the size (block devices, LVM, a
   ZFS or Ceph provisioner), or keep the node's volumes on a filesystem of their
   own so that a full one stops only the servers.
+  What a game writes outside its volume, in `/tmp` for one, is on the node's
+  disk too, and held to the chart's `scratchLimit` (10Gi) by Kubernetes.
 - For per-server CPU/RAM graphs: [metrics-server](https://github.com/kubernetes-sigs/metrics-server)
   (optional; the panel degrades gracefully without it).
 
@@ -451,7 +453,7 @@ labels it for Pod Security. There the account may only create the Job that
 purges a deleted server's backups and that Job's credentials Secret, and a
 second admission policy, which the chart installs whatever
 `admissionPolicy.enabled` says, refuses it a Deployment there and holds those
-Jobs to the `baseline` checks.
+Jobs to the `baseline` checks, and a third keeps it to those Secrets.
 
 Still treat the namespace it runs in with care: it holds the database, the
 encryption key and every stored credential. If you host for others and want a
@@ -483,6 +485,12 @@ full. A server's install runs within its limits too, with at least 1 GiB and
 one CPU, as Wings gives an installer; one without limits installs without
 them.
 
+**Servers on one node share its kernel, and often a user.** Imported eggs run as
+the same user id, and Linux counts some things by user: on a node that hosts
+several people's servers, raise `fs.inotify.max_user_instances` (128 by default,
+which one server can use up) and `fs.inotify.max_user_watches`, and set the
+kubelet's `podPidsLimit`.
+
 **A suspended server is frozen for everyone but administrators.** Suspending
 one stops it, and until an administrator lifts the suspension its owner and
 subusers can look at it and nothing more: they cannot start, change, back up,
@@ -494,7 +502,9 @@ stay as they were for whoever looks into why it was suspended.
 token, and the game itself runs with every capability dropped and no privilege
 escalation (an egg's install step is the one exception, covered further down), and their
 NetworkPolicy allows DNS and the public internet only — not the cluster network,
-not the node, not your LAN. DNS means the cluster's resolver: its CoreDNS or
+not the node, public address included, not your LAN. (An IPv4 address of your
+cluster that is neither private nor a node's, such as a public pod range or a
+managed API server's, is part of the internet to them.) DNS means the cluster's resolver: its CoreDNS or
 kube-dns pods, a cache on the node at a link-local address (NodeLocal
 DNSCache and the like), and the resolver address the controller was given.
 If your pods are pointed at a resolver elsewhere, on the LAN say, add its
