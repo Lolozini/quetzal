@@ -1228,6 +1228,35 @@ func envValue(env []corev1.EnvVar, name string) string {
 	return ""
 }
 
+// Limits stored before the API bounded them still give objects Kubernetes
+// accepts: a negative limit has the whole Deployment refused, the one that
+// stops the server included.
+func TestStoredLimitsOutOfRange(t *testing.T) {
+	for _, amount := range []string{"9E", "12345678901234567890e0", "1e2000000000"} {
+		s, tmpl := testServerAndTemplate()
+		s.Resources = models.Resources{Memory: amount, CPU: amount}
+		s.Storage.Size = amount
+		game := BuildDeployment(s, tmpl, "", nil).Spec.Template.Spec.Containers[0].Resources
+		install := installResources(s.Resources)
+		pvc := BuildPVC(s).Spec.Resources.Requests
+		for name, q := range map[string]*resource.Quantity{
+			"memory limit": game.Limits.Memory(), "memory request": game.Requests.Memory(),
+			"cpu limit": game.Limits.Cpu(), "cpu request": game.Requests.Cpu(),
+			"install memory": install.Limits.Memory(), "install cpu": install.Requests.Cpu(), "volume": pvc.Storage(),
+		} {
+			if q.Sign() <= 0 {
+				t.Errorf("%s: %s = %s, want a positive amount", amount, name, q)
+			}
+		}
+		if game.Limits.Memory().Cmp(*game.Requests.Memory()) < 0 {
+			t.Errorf("%s: memory request %s above its limit %s", amount, game.Requests.Memory(), game.Limits.Memory())
+		}
+		if mib, ok := serverMemoryMiB(amount); !ok || mib <= 0 {
+			t.Errorf("%s: SERVER_MEMORY = %d, %v", amount, mib, ok)
+		}
+	}
+}
+
 // The CPU set on a server is a ceiling, as on Wings: what it holds on its node
 // is a quarter of it, so an idle server set to six CPUs no longer keeps the
 // next one from being scheduled.

@@ -13,8 +13,9 @@ import (
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/client-go/kubernetes"
+
+	"github.com/lolozini/quetzal/internal/quantity"
 )
 
 // ErrUnavailable indicates resource metrics could not be read: either the
@@ -59,12 +60,12 @@ func parseUsage(raw []byte) (Usage, error) {
 	var u Usage
 	for _, c := range pm.Containers {
 		if c.Usage.CPU != "" {
-			if q, err := resource.ParseQuantity(c.Usage.CPU); err == nil {
+			if q, err := quantity.Parse(c.Usage.CPU); err == nil {
 				u.CPUMillicores += q.MilliValue()
 			}
 		}
 		if c.Usage.Memory != "" {
-			if q, err := resource.ParseQuantity(c.Usage.Memory); err == nil {
+			if q, err := quantity.Parse(c.Usage.Memory); err == nil {
 				u.MemoryBytes += q.Value()
 			}
 		}

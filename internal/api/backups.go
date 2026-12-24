@@ -33,6 +33,9 @@ type backupConfigDTO struct {
 	// Editable tells the caller whether it may change the target (the settings
 	// admin permission). Everyone else gets only Configured and KeepLast.
 	Editable bool `json:"editable"`
+	// TargetEditable tells it whether it may change more than KeepLast (a
+	// superadmin).
+	TargetEditable bool `json:"targetEditable"`
 }
 
 // handleGetBackupConfig describes the backup target. Every signed-in user may
@@ -41,10 +44,11 @@ type backupConfigDTO struct {
 // permission, which left "Backup now" greyed out for every server owner. Where
 // the target is and how it is reached stays with the administrators.
 func (s *Server) handleGetBackupConfig(w http.ResponseWriter, r *http.Request) {
-	editable := userFrom(r.Context()).HasAdminPerm(models.AdminPermSettings)
+	caller := userFrom(r.Context())
+	editable := caller.HasAdminPerm(models.AdminPermSettings)
 	cfg, err := s.Store.GetBackupConfig()
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusOK, backupConfigDTO{KeepLast: 7, Editable: editable})
+		writeJSON(w, http.StatusOK, backupConfigDTO{KeepLast: 7, Editable: editable, TargetEditable: caller.IsAdmin})
 		return
 	}
 	if err != nil {
@@ -63,6 +67,7 @@ func (s *Server) handleGetBackupConfig(w http.ResponseWriter, r *http.Request) {
 		HasCredentials: cfg.AccessKeyEnc != "" && cfg.SecretKeyEnc != "",
 		HasPassword:    cfg.RepoPasswordEnc != "",
 		Editable:       true,
+		TargetEditable: caller.IsAdmin,
 	})
 }
 
@@ -77,6 +82,16 @@ type backupConfigRequest struct {
 	AccessKey    string `json:"accessKey"`    // optional on update
 	SecretKey    string `json:"secretKey"`    // optional on update
 	RepoPassword string `json:"repoPassword"` // optional on update
+}
+
+// changesBackupTarget reports whether req differs from the stored configuration
+// (nil when there is none) by more than how many backups are kept and the
+// runner image, which is checked on its own.
+func changesBackupTarget(stored *models.BackupConfig, req backupConfigRequest) bool {
+	return stored == nil ||
+		req.Endpoint != stored.Endpoint || req.Bucket != stored.Bucket || req.Prefix != stored.Prefix ||
+		req.Region != stored.Region || req.UseSSL != stored.UseSSL ||
+		req.AccessKey != "" || req.SecretKey != "" || req.RepoPassword != ""
 }
 
 // describeBackupTarget says where a backup target points, which of its secrets
@@ -129,8 +144,28 @@ func (s *Server) handleSetBackupConfig(w http.ResponseWriter, r *http.Request) {
 		storedImage = existing.RunnerImage
 	}
 	imageChanged := req.RunnerImage != storedImage
-	if imageChanged && !userFrom(r.Context()).IsAdmin {
+	if imageChanged && !isSuperadmin(r) {
 		writeCode(w, http.StatusForbidden, "backup_runner_superadmin_only", "only a superadmin can change the backup runner image")
+		return
+	}
+	// So is where the backups go and what opens them: every server's files and
+	// databases are in there. The settings permission keeps the retention.
+	if changesBackupTarget(existing, req) && !isSuperadmin(r) {
+		writeCode(w, http.StatusForbidden, "backup_target_superadmin_only", "only a superadmin can change where backups go, their keys and their password")
+		return
+	}
+	// The retention is then all that can differ, and all that is written: the
+	// row saved whole would put back a target a superadmin is replacing.
+	if !isSuperadmin(r) {
+		if req.KeepLast <= 0 {
+			req.KeepLast = 7
+		}
+		if err := s.Store.SetBackupKeepLast(req.KeepLast); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		s.audit(r, 0, "backup.settings.update", "keep last "+strconv.Itoa(req.KeepLast))
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	// On first configuration the credentials + repo password are mandatory.
@@ -162,9 +197,8 @@ func (s *Server) handleSetBackupConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// Where every server's backups go, and with them its data: whoever can set
-	// it could send them to a bucket of their own, so the change is recorded
-	// with the place it points to (never the secrets).
+	// Where every server's backups go, and with them its data, is recorded with
+	// the place it points to (never the secrets).
 	s.audit(r, 0, "backup.settings.update", describeBackupTarget(cfg, req, imageChanged))
 	if warning != "" {
 		writeJSON(w, http.StatusOK, map[string]string{"warning": warning})

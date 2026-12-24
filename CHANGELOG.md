@@ -89,6 +89,21 @@ releases may include breaking changes).
   namespace of the cluster for the pods that use it, on whatever port for a
   backup target; it is looked up like any name now. On a remote cluster with a
   domain of its own, name a Service `<service>.<namespace>.svc`.
+- A memory, CPU or storage amount is at most `1Pi`, and a decimal exponent at
+  most 18 either way; anything beyond is refused with `quantity_out_of_range`
+  before it is computed with. One stored earlier counts as `1Pi`, so its server
+  can be stopped and edited, and its managed database host is still reconciled.
+- **Delegated admin roles**: what gives access to every tenant's data takes a
+  superadmin. Scoped admins get 403 for it from now on; read
+  [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)
+  before upgrading a panel that has some.
+  - `settings` no longer sets the backup target: its address, its keys and the
+    repository password join the runner image. The number of backups kept stays.
+  - `clusters` no longer registers a cluster nor replaces its kubeconfig.
+  - `database-hosts` no longer chooses the image of a managed host, new or not:
+    it gets the panel's default. An image chosen by a superadmin is written in
+    the audit log. Nor does it move a host that holds databases to another
+    address.
 
 ## [0.21.5] - 2026-12-12
 

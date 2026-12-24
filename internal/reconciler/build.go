@@ -2,6 +2,7 @@ package reconciler
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/lolozini/quetzal/internal/configfile"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/quantity"
 )
 
 const (
@@ -164,7 +166,7 @@ func BuildPVC(s *models.Server) *corev1.PersistentVolumeClaim {
 			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
 			Resources: corev1.VolumeResourceRequirements{
 				Requests: corev1.ResourceList{
-					corev1.ResourceStorage: resource.MustParse(size),
+					corev1.ResourceStorage: quantity.MustParseStored(size),
 				},
 			},
 		},
@@ -1084,7 +1086,10 @@ func serverMemoryMiB(mem string) (int64, bool) {
 	if mem == "" {
 		return 0, false
 	}
-	q, err := resource.ParseQuantity(mem)
+	q, err := quantity.Parse(mem)
+	if errors.Is(err, quantity.ErrRange) {
+		q, err = quantity.Max(), nil
+	}
 	if err != nil {
 		return 0, false
 	}
@@ -1118,12 +1123,12 @@ func buildResources(r models.Resources) corev1.ResourceRequirements {
 	limits := corev1.ResourceList{}
 	var req corev1.ResourceList
 	if r.Memory != "" {
-		mem := resource.MustParse(r.Memory)
+		mem := quantity.MustParseStored(r.Memory)
 		req = corev1.ResourceList{corev1.ResourceMemory: mem}
 		limits[corev1.ResourceMemory] = withHeadroom(mem)
 	}
 	if r.CPU != "" {
-		cpu := resource.MustParse(r.CPU)
+		cpu := quantity.MustParseStored(r.CPU)
 		limits[corev1.ResourceCPU] = cpu
 		if req == nil {
 			req = corev1.ResourceList{}
@@ -1183,7 +1188,7 @@ func installResources(r models.Resources) corev1.ResourceRequirements {
 		if set == "" {
 			continue
 		}
-		q := resource.MustParse(set)
+		q := quantity.MustParseStored(set)
 		limit := q
 		if limit.Cmp(floor[name]) < 0 {
 			limit = floor[name]

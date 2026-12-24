@@ -641,6 +641,7 @@ paths:
         kind=external registers an existing MySQL/MariaDB (host/port/adminUser/
         adminPassword required). kind=managed has Quetzal deploy and own a MariaDB
         in-cluster (image/storageSize/namespace optional; root password generated).
+        Only a superadmin gives an image other than the default.
       requestBody:
         required: true
         content:
@@ -656,6 +657,9 @@ paths:
     patch:
       tags: [Databases]
       summary: Update a database host (admin)
+      description: >-
+        Only a superadmin changes the image of a managed host, or the address
+        (host, port, connectHost, connectPort) of a host that holds databases.
       responses:
         "200": { description: Updated }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -1829,6 +1833,11 @@ paths:
     put:
       tags: [Backups]
       summary: Set backup configuration (admin)
+      description: >-
+        Requires the settings admin permission, which covers `keepLast`. Only a
+        superadmin sets the target the first time, or changes its address, its
+        keys, the repository password or the runner image; anyone else sends
+        those as they are stored, and the secrets empty.
       requestBody:
         required: true
         content:
@@ -2540,7 +2549,7 @@ paths:
                 items: { $ref: "#/components/schemas/Cluster" }
     post:
       tags: [Clusters]
-      summary: Register a cluster by kubeconfig (admin)
+      summary: Register a cluster by kubeconfig (superadmin)
       requestBody:
         required: true
         content:
@@ -2563,6 +2572,7 @@ paths:
     patch:
       tags: [Clusters]
       summary: Update a cluster (admin)
+      description: Only a superadmin replaces the kubeconfig.
       requestBody:
         required: true
         content:
@@ -2795,6 +2805,7 @@ components:
         - backup_runner_superadmin_only
         - backup_running
         - backup_target_refused
+        - backup_target_superadmin_only
         - backups_not_configured
         - body_unreadable
         - channel_not_found
@@ -2812,6 +2823,7 @@ components:
         - cluster_local_undeletable
         - cluster_name_taken
         - cluster_not_found
+        - cluster_superadmin_only
         - cluster_unavailable
         - cluster_unknown
         - cluster_unknown_target
@@ -2828,8 +2840,10 @@ components:
         - current_password_incorrect
         - data_root_undeletable
         - database_host_address_changed
+        - database_host_address_superadmin_only
         - database_host_fields_required
         - database_host_full
+        - database_host_image_superadmin_only
         - database_host_in_use
         - database_host_kind_invalid
         - database_host_namespace_invalid
@@ -2929,6 +2943,7 @@ components:
         - public_host_invalid
         - public_port_out_of_range
         - public_port_unknown
+        - quantity_out_of_range
         - quota_cpu
         - quota_invalid
         - quota_memory
@@ -3658,7 +3673,8 @@ components:
         configured: { type: boolean }
         hasCredentials: { type: boolean }
         hasPassword: { type: boolean }
-        editable: { type: boolean, description: The caller may change the target }
+        editable: { type: boolean, description: The caller sees the target and may change keepLast }
+        targetEditable: { type: boolean, description: The caller may change the target itself (a superadmin) }
 
     BackupConfigInput:
       type: object

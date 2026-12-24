@@ -144,6 +144,13 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 		if h.Image == "" {
 			h.Image = reconciler.DefaultMariaDBImage
 		}
+		// That image holds the databases of every server given one here, and
+		// runs beside those servers' files when they are backed up, restored
+		// or imported into: like the backup runner image, a superadmin picks it.
+		if h.Image != reconciler.DefaultMariaDBImage && !isSuperadmin(r) {
+			writeCode(w, http.StatusForbidden, "database_host_image_superadmin_only", "only a superadmin can choose the image of a managed database host")
+			return
+		}
 		h.StorageSize = strings.TrimSpace(req.StorageSize)
 		if h.StorageSize == "" {
 			h.StorageSize = "1Gi"
@@ -178,7 +185,11 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	s.audit(r, 0, "dbhost.create", h.Name)
+	detail := h.Name
+	if h.Image != "" && h.Image != reconciler.DefaultMariaDBImage {
+		detail += " (image " + h.Image + ")"
+	}
+	s.audit(r, 0, "dbhost.create", detail)
 	writeJSON(w, http.StatusCreated, s.checkedHost(r, h))
 }
 
@@ -213,31 +224,52 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 	if !s.requireAdminPerm(w, r, models.AdminPermDatabaseHosts) {
 		return
 	}
-	h, ok := s.lookupDatabaseHost(w, r)
-	if !ok {
-		return
-	}
+	// The body first: the host is saved whole, and one read before a body that
+	// is slow to come would put back what someone else changed meanwhile.
 	var req databaseHostRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
+	h, ok := s.lookupDatabaseHost(w, r)
+	if !ok {
+		return
+	}
 	if n := strings.TrimSpace(req.Name); n != "" {
 		h.Name = n
 	}
+	detail := h.Name // for the audit log
+	oldHost, oldPort := h.Host, h.Port
 	oldConnectHost, oldConnectPort := h.ConnectHost, h.ConnectPort
 	h.ConnectHost = strings.TrimSpace(req.ConnectHost)
 	h.ConnectPort = req.ConnectPort
 	h.MaxDatabases = req.MaxDatabases
 	if h.Kind == models.DBHostExternal {
-		oldHost, oldPort, oldUser := h.Host, h.Port, h.AdminUser
-		oldTLSMode, oldTLSCA := h.TLSMode, h.TLSCA
 		if hh := strings.TrimSpace(req.Host); hh != "" {
 			h.Host = hh
 		}
 		if req.Port != 0 {
 			h.Port = req.Port
 		}
+	}
+	changed := h.Host != oldHost || h.Port != oldPort || h.ConnectHost != oldConnectHost || h.ConnectPort != oldConnectPort
+	// The servers' databases, their logins and the content of their dumps and
+	// imports go to that address: once a host holds some, moving it is the
+	// superadmin's.
+	if changed && !isSuperadmin(r) {
+		n, err := s.Store.CountDatabasesOnHost(h.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if n > 0 {
+			writeCode(w, http.StatusForbidden, "database_host_address_superadmin_only", "only a superadmin can change the address of a host that holds databases")
+			return
+		}
+	}
+	if h.Kind == models.DBHostExternal {
+		oldUser := h.AdminUser
+		oldTLSMode, oldTLSCA := h.TLSMode, h.TLSCA
 		if au := strings.TrimSpace(req.AdminUser); au != "" {
 			h.AdminUser = au
 		}
@@ -270,7 +302,6 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 		// the host for something else -- its name, its database cap -- leaves
 		// the trust as it is, so an address someone else set is not approved
 		// unseen (models.DatabaseHost).
-		changed := h.Host != oldHost || h.Port != oldPort || h.ConnectHost != oldConnectHost || h.ConnectPort != oldConnectPort
 		// An approval names the addresses it approves, as they were shown:
 		// if someone changed one meanwhile, it is not approved unseen.
 		if req.ApproveAddress && userFrom(r.Context()).IsAdmin && (changed ||
@@ -292,8 +323,14 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 			}
 			h.StorageSize = size
 		}
-		if img := strings.TrimSpace(req.Image); img != "" {
+		if img := strings.TrimSpace(req.Image); img != "" && img != h.Image {
+			// See handleCreateDatabaseHost.
+			if !isSuperadmin(r) {
+				writeCode(w, http.StatusForbidden, "database_host_image_superadmin_only", "only a superadmin can choose the image of a managed database host")
+				return
+			}
 			h.Image = img
+			detail += " (image " + img + ")"
 		}
 	}
 	// Only external hosts accept an admin-password change (managed roots are
@@ -310,7 +347,7 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 		}
 		return
 	}
-	s.audit(r, 0, "dbhost.update", h.Name)
+	s.audit(r, 0, "dbhost.update", detail)
 	writeJSON(w, http.StatusOK, s.checkedHost(r, h))
 }
 

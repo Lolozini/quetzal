@@ -234,11 +234,13 @@ export const fr: Record<string, string> = {
   "user accounts and their quotas, not admin status; resetting a password gives access to that user's servers":
     "les comptes et leurs quotas, sans le statut d’administrateur ; réinitialiser un mot de passe donne accès aux serveurs du compte",
   "importing, editing and deleting templates (eggs)": "importer, modifier et supprimer des modèles (eggs)",
-  "the cluster registry": "le registre des clusters",
-  "database hosts": "les hôtes de bases de données",
+  "the registered clusters; registering one or replacing its kubeconfig is for superadmins":
+    "les clusters enregistrés ; en ajouter un ou remplacer son kubeconfig est réservé aux superadmins",
+  "Only a superadmin can register a cluster.": "Seul un superadmin peut enregistrer un cluster.",
+  "database hosts; the image of a managed one is for superadmins to choose": "les hôtes de bases de données ; l’image d’un hôte géré est choisie par les superadmins",
   "the panel-wide notification channels": "les canaux de notification du panel",
-  "backups and the network settings; the email settings read-only, as changing them is for superadmins":
-    "les sauvegardes et les réglages réseau ; les réglages e-mail en lecture seule, leur modification étant réservée aux superadmins",
+  "how many backups are kept and the network settings; the backup target and the email settings read-only, as changing them is for superadmins":
+    "le nombre de sauvegardes conservées et les réglages réseau ; la cible des sauvegardes et les réglages e-mail en lecture seule, leur modification étant réservée aux superadmins",
   "the panel-wide activity log": "le journal d’activité du panel",
   none: "aucune",
   Edit: "Modifier",
@@ -1044,6 +1046,12 @@ export const fr: Record<string, string> = {
   "backup not found": "Cette sauvegarde est introuvable.",
   "this backup was made to a backup target the panel no longer uses; it can be restored once that target is set again": "Cette sauvegarde se trouve sur une cible que le panneau n’utilise plus. Elle pourra être restaurée une fois cette cible remise en place.",
   "only a superadmin can change the backup runner image": "Seul un superadmin peut changer l’image qui exécute les sauvegardes.",
+  "only a superadmin can change the address of a host that holds databases": "Seul un superadmin peut changer l’adresse d’un hôte qui contient des bases de données.",
+  "only a superadmin can register a cluster or replace its kubeconfig": "Seul un superadmin peut enregistrer un cluster ou remplacer son kubeconfig.",
+  "only a superadmin can choose the image of a managed database host": "Seul un superadmin peut choisir l’image d’un hôte de base de données géré.",
+  "only a superadmin can change where backups go, their keys and their password": "Seul un superadmin peut changer la destination des sauvegardes, leurs clés et leur mot de passe.",
+  "Only a superadmin can change the target. You can change how many snapshots are kept.":
+    "Seul un superadmin peut modifier la cible. Vous pouvez changer le nombre d’instantanés conservés.",
   "the backup target was refused": "La cible de sauvegarde a été refusée",
   "channel not found": "Ce canal de notification est introuvable.",
   "Through the panel's mail server, a server's channel writes only to its owner and subusers, and {address} is not one. Give the channel an SMTP server of its own to write to it.": "Par le serveur de messagerie du panneau, le canal d’un serveur n’écrit qu’à son propriétaire et à ses sous-utilisateurs, et {address} n’en fait pas partie. Donnez au canal son propre serveur SMTP pour lui écrire.",
@@ -1122,6 +1130,7 @@ export const fr: Record<string, string> = {
   "{host} is not a host name or an IP address.": "{host} n’est ni un nom d’hôte ni une adresse IP.",
   "The public port {value} for {port} is out of range.": "Le port public {value} pour {port} est hors limites.",
   "The server has no port {port} to publish.": "Le serveur n’a pas de port {port} à publier.",
+  "A memory, CPU or storage amount is out of range: at most {max}.": "Une quantité de mémoire, de CPU ou de stockage est hors limites : au plus {max}.",
   "CPU quota exceeded: {max}m.": "Quota CPU dépassé : {max}m.",
   "a quota is -1 (unlimited), 0 (none) or a bound": "Un quota vaut -1 (illimité), 0 (aucun) ou une limite.",
   "Memory quota exceeded: {max} MB.": "Quota mémoire dépassé : {max} Mo.",

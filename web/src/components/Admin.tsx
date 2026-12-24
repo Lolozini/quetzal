@@ -25,8 +25,8 @@ export function Admin({ user, section }: { user: User; section?: string }) {
     },
     { key: "network", label: t("Network"), show: can("settings"), body: () => <NetworkSettingsCard /> },
     { key: "email", label: t("Email"), show: can("settings"), body: () => <EmailSettingsCard /> },
-    { key: "databases", label: t("Database hosts"), show: can("database-hosts"), body: () => <DatabaseHosts canApprove={user.isAdmin} /> },
-    { key: "clusters", label: t("Clusters"), show: can("clusters"), body: () => <Clusters /> },
+    { key: "databases", label: t("Database hosts"), show: can("database-hosts"), body: () => <DatabaseHosts isSuperadmin={user.isAdmin} /> },
+    { key: "clusters", label: t("Clusters"), show: can("clusters"), body: () => <Clusters isSuperadmin={user.isAdmin} /> },
     { key: "notifications", label: t("Notifications"), show: can("notifications"), body: () => <Notifications serverId={0} /> },
     { key: "activity", label: t("Activity log"), show: can("audit"), body: () => <GlobalAudit /> },
   ].filter((x) => x.show);
@@ -784,13 +784,13 @@ function adminPermHelp(t: ReturnType<typeof useT>["t"], key: string): string {
     case "templates":
       return t("importing, editing and deleting templates (eggs)");
     case "clusters":
-      return t("the cluster registry");
+      return t("the registered clusters; registering one or replacing its kubeconfig is for superadmins");
     case "database-hosts":
-      return t("database hosts");
+      return t("database hosts; the image of a managed one is for superadmins to choose");
     case "notifications":
       return t("the panel-wide notification channels");
     case "settings":
-      return t("backups and the network settings; the email settings read-only, as changing them is for superadmins");
+      return t("how many backups are kept and the network settings; the backup target and the email settings read-only, as changing them is for superadmins");
     case "audit":
       return t("the panel-wide activity log");
   }

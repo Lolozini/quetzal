@@ -33,6 +33,7 @@ import (
 	"github.com/lolozini/quetzal/internal/crypto"
 	"github.com/lolozini/quetzal/internal/egg"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/quantity"
 	"github.com/lolozini/quetzal/internal/reconciler"
 	"github.com/lolozini/quetzal/internal/stats"
 	"github.com/lolozini/quetzal/internal/store"
@@ -716,9 +717,13 @@ func withinStorageQuota(u *models.User, servers []models.Server, size string) er
 }
 
 // storageMB is a volume size in MiB, rounded up; an unreadable size counts as
-// nothing (the creation that wrote it validated it).
+// nothing (the creation that wrote it validated it), one stored before sizes
+// were bounded as the most there is.
 func storageMB(size string) int64 {
-	q, err := resource.ParseQuantity(strings.TrimSpace(size))
+	q, err := quantity.Parse(strings.TrimSpace(size))
+	if errors.Is(err, quantity.ErrRange) {
+		return math.MaxInt64
+	}
 	if err != nil || q.Sign() <= 0 {
 		return 0
 	}
@@ -739,7 +744,7 @@ func (s *Server) checkVolumeSize(u *models.User, size string) error {
 	if u != nil && u.HasAdminPerm(models.AdminPermServers) {
 		return nil
 	}
-	q, err := resource.ParseQuantity(size)
+	q, err := quantity.Parse(size)
 	if err != nil {
 		return err
 	}
@@ -774,7 +779,7 @@ func requireLimits(u *models.User, memory, cpu, whose string) error {
 		return &quotaError{apierr.New("memory_required", "a memory limit is required")}
 	}
 	if models.Bounded(u.MaxCPUMilli) {
-		q, err := resource.ParseQuantity(cpu)
+		q, err := quantity.Parse(cpu)
 		if err != nil || q.Sign() <= 0 {
 			return &quotaError{apierr.Newf("cpu_limit_required", nil, "a positive CPU limit is required (%s has a CPU quota)", whose)}
 		}
@@ -805,29 +810,25 @@ func withinResourceQuota(u *models.User, servers []models.Server, memory, cpu st
 // when unset/unparseable.
 func resourceTotals(rsc models.Resources) (mb, milli int64) {
 	if rsc.Memory != "" {
-		if q, err := resource.ParseQuantity(rsc.Memory); err == nil {
-			mb = cappedScaledValue(q, 0) / (1024 * 1024)
-		}
+		mb = limitValue(rsc.Memory, 0) / (1024 * 1024)
 	}
 	if rsc.CPU != "" {
-		if q, err := resource.ParseQuantity(rsc.CPU); err == nil {
-			milli = cappedScaledValue(q, resource.Milli)
-		}
+		milli = limitValue(rsc.CPU, resource.Milli)
 	}
 	return mb, milli
 }
 
-// cappedScaledValue is q.ScaledValue(scale) held within [0, math.MaxInt64].
-// ScaledValue (Value, MilliValue) wraps a quantity too large for an int64, such
-// as "12345678901234567890e0", which ParseQuantity does not cap, often to a
-// negative number that a quota sum would take as room to spare. A limit that
-// large counts as the most it can, and a negative one as nothing.
-func cappedScaledValue(q resource.Quantity, scale resource.Scale) int64 {
-	if q.Sign() <= 0 {
-		return 0
-	}
-	if q.Cmp(*resource.NewScaledQuantity(math.MaxInt64, scale)) > 0 {
+// limitValue is a stored or requested limit at the given scale. One out of
+// range, stored before limits were bounded, counts as the most it can, so that
+// it never leaves a quota room to spare; a negative or unreadable one as
+// nothing.
+func limitValue(limit string, scale resource.Scale) int64 {
+	q, err := quantity.Parse(limit)
+	if errors.Is(err, quantity.ErrRange) {
 		return math.MaxInt64
+	}
+	if err != nil || q.Sign() <= 0 {
+		return 0
 	}
 	return q.ScaledValue(scale)
 }
@@ -1130,7 +1131,10 @@ func hibernationProblem(h models.Hibernation) error {
 }
 
 func validateStorageSize(size string) error {
-	q, err := resource.ParseQuantity(size)
+	q, err := quantity.Parse(size)
+	if errors.Is(err, quantity.ErrRange) {
+		return errQuantityRange()
+	}
 	if err != nil {
 		return apierr.Newf("storage_size_invalid", apierr.Params{"size": size}, "invalid storage size %q — use a Kubernetes quantity such as 10Gi or 500Mi", size)
 	}
@@ -1140,9 +1144,19 @@ func validateStorageSize(size string) error {
 	return nil
 }
 
+// errQuantityRange refuses an amount beyond what quantity.Parse reads. It does
+// not repeat the amount, which may be long.
+func errQuantityRange() error {
+	limit := quantity.Max()
+	return apierr.Newf("quantity_out_of_range", apierr.Params{"max": limit.String()}, "a memory, CPU or storage amount is out of range: at most %s", limit.String())
+}
+
 func validateResources(rsc models.Resources) error {
 	if strings.TrimSpace(rsc.Memory) != "" {
-		q, err := resource.ParseQuantity(rsc.Memory)
+		q, err := quantity.Parse(rsc.Memory)
+		if errors.Is(err, quantity.ErrRange) {
+			return errQuantityRange()
+		}
 		if err != nil {
 			return apierr.Newf("memory_invalid", apierr.Params{"memory": rsc.Memory}, "invalid memory %q", rsc.Memory)
 		}
@@ -1151,7 +1165,10 @@ func validateResources(rsc models.Resources) error {
 		}
 	}
 	if strings.TrimSpace(rsc.CPU) != "" {
-		q, err := resource.ParseQuantity(rsc.CPU)
+		q, err := quantity.Parse(rsc.CPU)
+		if errors.Is(err, quantity.ErrRange) {
+			return errQuantityRange()
+		}
 		if err != nil {
 			return apierr.Newf("cpu_invalid", apierr.Params{"cpu": rsc.CPU}, "invalid cpu %q", rsc.CPU)
 		}
@@ -2409,7 +2426,7 @@ func (s *Server) addIOStats(ctx context.Context, cs kubernetes.Interface, cfg *r
 		resp["diskUsedBytes"] = used
 		// Total = the PVC's declared size (there is no per-volume quota to read on
 		// local-path). Omitted when unparseable, so the UI just hides the bar.
-		if q, err := resource.ParseQuantity(srv.Storage.Size); err == nil && q.Value() > 0 {
+		if q, err := quantity.Parse(srv.Storage.Size); err == nil && q.Value() > 0 {
 			resp["diskTotalBytes"] = q.Value()
 		}
 	}

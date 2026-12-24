@@ -8,6 +8,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/quantity"
 )
 
 func TestManagedDBServiceHost(t *testing.T) {
@@ -195,5 +196,34 @@ func TestManagedDBRunsAsMySQLWithNothingToEscalateTo(t *testing.T) {
 	}
 	if c == nil || c.Capabilities == nil || len(c.Capabilities.Drop) != 1 || c.Capabilities.Drop[0] != "ALL" || len(c.Capabilities.Add) != 0 {
 		t.Errorf("capabilities = %+v, want all dropped and none added", c)
+	}
+}
+
+// A managed host whose volume size was stored before sizes were held to a range
+// is still reconciled, as a server is: its size counts as the largest there is.
+func TestAManagedHostStoredOutOfRangeIsStillBuilt(t *testing.T) {
+	for _, size := range []string{"2Pi", "8Ei", "1e2000000000"} {
+		h := &models.DatabaseHost{ID: 7, Name: "shared", Kind: models.DBHostManaged, Image: "mariadb:12.3", StorageSize: size, Namespace: "quetzal-db-7"}
+		objs, err := buildManagedDB(h, "pw", "inst")
+		if err != nil {
+			t.Errorf("a host stored with %s is no longer built: %v", size, err)
+			continue
+		}
+		found := false
+		for _, o := range objs {
+			if pvc, ok := o.(*corev1.PersistentVolumeClaim); ok {
+				found = true
+				if got, max := pvc.Spec.Resources.Requests[corev1.ResourceStorage], quantity.Max(); got.Cmp(max) != 0 {
+					t.Errorf("volume for %s = %s, want %s", size, got.String(), max.String())
+				}
+			}
+		}
+		if !found {
+			t.Errorf("no volume built for %s", size)
+		}
+	}
+	// What is no amount at all is still refused.
+	if _, err := buildManagedDB(&models.DatabaseHost{ID: 7, Kind: models.DBHostManaged, StorageSize: "big", Namespace: "quetzal-db-7"}, "pw", "inst"); err == nil {
+		t.Error(`a host stored with "big" was built`)
 	}
 }

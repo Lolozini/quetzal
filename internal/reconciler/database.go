@@ -2,6 +2,7 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/quantity"
 )
 
 const (
@@ -250,9 +252,15 @@ func buildManagedDB(h *models.DatabaseHost, rootPassword, instanceID string) ([]
 	if size == "" {
 		size = "1Gi"
 	}
-	quantity, err := resource.ParseQuantity(size)
-	if err != nil || quantity.Sign() <= 0 {
-		return nil, fmt.Errorf("invalid storage size %q: expected a positive Kubernetes quantity", size)
+	// One stored before sizes were held to a range counts as the most there
+	// is, as a server's does (quantity.MustParseStored): the host is still
+	// reconciled, and its volume, which exists, is left as it is.
+	volume, err := quantity.Parse(size)
+	if errors.Is(err, quantity.ErrRange) {
+		volume, err = quantity.Max(), nil
+	}
+	if err != nil || volume.Sign() <= 0 {
+		return nil, fmt.Errorf("invalid storage size %.64q: expected a positive Kubernetes quantity", size)
 	}
 	selector := map[string]string{dbHostLabel: strconv.FormatUint(uint64(h.ID), 10)}
 	replicas := int32(1)
@@ -273,7 +281,7 @@ func buildManagedDB(h *models.DatabaseHost, rootPassword, instanceID string) ([]
 		Spec: corev1.PersistentVolumeClaimSpec{
 			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
 			Resources: corev1.VolumeResourceRequirements{
-				Requests: corev1.ResourceList{corev1.ResourceStorage: quantity},
+				Requests: corev1.ResourceList{corev1.ResourceStorage: volume},
 			},
 		},
 	}

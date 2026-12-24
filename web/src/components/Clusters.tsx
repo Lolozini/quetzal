@@ -2,7 +2,8 @@ import { useId, FormEvent, useEffect, useState } from "react";
 import { api, Cluster, ClusterNode, ClusterSetup, StorageClassInfo, errorMessage } from "../api";
 import { useT } from "../i18n";
 
-export function Clusters() {
+// isSuperadmin: the viewer is one, who alone can register a cluster.
+export function Clusters({ isSuperadmin = false }: { isSuperadmin?: boolean }) {
   const fieldId = useId();
   const { t } = useT();
   const [clusters, setClusters] = useState<Cluster[]>([]);
@@ -260,7 +261,14 @@ export function Clusters() {
         </div>
       )}
 
-      <form onSubmit={add} style={{ marginTop: 12 }}>
+      {/* The form shows the errors of the table's buttons too. */}
+      {!isSuperadmin && (
+        <>
+          {error && <div className="error" role="alert">{error}</div>}
+          <p className="muted">{t("Only a superadmin can register a cluster.")}</p>
+        </>
+      )}
+      {isSuperadmin && <form onSubmit={add} style={{ marginTop: 12 }}>
         <h3>{t("Register a remote cluster")}</h3>
         <label htmlFor={`${fieldId}-name`}>{t("Name")}</label>
         <input id={`${fieldId}-name`} value={name} onChange={(e) => setName(e.target.value)} placeholder="edge-1" required />
@@ -310,7 +318,7 @@ export function Clusters() {
         <button className="primary" style={{ marginTop: 12 }} disabled={busy || !name || !kubeconfig}>
           {busy ? t("Registering…") : t("Register cluster")}
         </button>
-      </form>
+      </form>}
     </div>
   );
 }

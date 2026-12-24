@@ -81,6 +81,13 @@ func (s *Server) handleCreateCluster(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdminPerm(w, r, models.AdminPermClusters) {
 		return
 	}
+	// A cluster is handed the secrets of every server placed on it, and the
+	// panel's backup keys and repository password with its first backup: which
+	// ones exist, and at what address, is the superadmin's to say.
+	if !isSuperadmin(r) {
+		writeCode(w, http.StatusForbidden, "cluster_superadmin_only", "only a superadmin can register a cluster or replace its kubeconfig")
+		return
+	}
 	var req clusterRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
@@ -152,6 +159,11 @@ func (s *Server) handleUpdateCluster(w http.ResponseWriter, r *http.Request) {
 		name = c.Name
 	}
 	if req.Kubeconfig != "" {
+		// See handleCreateCluster.
+		if !isSuperadmin(r) {
+			writeCode(w, http.StatusForbidden, "cluster_superadmin_only", "only a superadmin can register a cluster or replace its kubeconfig")
+			return
+		}
 		if c.InCluster {
 			writeCode(w, http.StatusBadRequest, "cluster_local_no_kubeconfig", "the local cluster has no stored kubeconfig")
 			return
@@ -171,7 +183,11 @@ func (s *Server) handleUpdateCluster(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.audit(r, 0, "cluster.update", c.Slug)
+	detail := c.Slug
+	if req.Kubeconfig != "" {
+		detail += " (new kubeconfig)"
+	}
+	s.audit(r, 0, "cluster.update", detail)
 	updated, _ := s.Store.GetCluster(c.ID)
 	writeJSON(w, http.StatusOK, updated)
 }

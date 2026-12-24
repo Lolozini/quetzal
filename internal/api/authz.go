@@ -135,6 +135,15 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// isSuperadmin gates one part of an action that requireAdminPerm allows. A
+// delegated permission lets its holder manage something, never read every
+// tenant's data or secrets through it, so what decides where those go or which
+// code handles them is the superadmin's.
+func isSuperadmin(r *http.Request) bool {
+	u := userFrom(r.Context())
+	return u != nil && u.IsAdmin
+}
+
 // requireAdminPerm gates an action to users holding a specific admin permission.
 // Superadmins hold all of them; scoped admins hold the subset from their role.
 func (s *Server) requireAdminPerm(w http.ResponseWriter, r *http.Request, perm string) bool {
