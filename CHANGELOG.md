@@ -7,6 +7,45 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-24
+
+This release bounds what an account, a server or a request may take, and leaves to
+superadmins what decides for every tenant: the backup target, the clusters, the
+database hosts. Most of it is in *Security*, grouped by what it protects, and
+[Limits](docs/LIMITS.md) lists every number in one place. Besides that, every error
+of the API has a stable `code`, a schedule can keep its backups on its own, the
+output of a server's last install is kept, mails follow the account's language, and
+there is a [troubleshooting guide](docs/TROUBLESHOOTING.md). The controller no
+longer lets a cluster that hangs hold up the others, and a download or an upload
+of files comes through a restart of the panel's database.
+
+**Upgrading from 0.21.5** — nothing stops the upgrade, and an install with one
+administrator and no script has little to do.
+[Coming from 0.21.5](docs/UPGRADE.md#coming-from-0215) has the whole list; what
+most people meet:
+
+- The data manager of every server is replaced, which ends the SFTP sessions and
+  the file operations under way, and each managed database restarts once, for a
+  few seconds. Games are not restarted. See *Security*, *On the cluster* and
+  *Databases*.
+- From its next start, a game writes 10Gi at most outside its volume: raise the
+  chart's `scratchLimit` if one of yours keeps more in `/tmp`. Backup Jobs have
+  memory limits: look at the first backup of your largest servers. See *Security*,
+  *On the cluster*.
+- A delegated admin role no longer sets the backup target, registers a cluster or
+  chooses a database host's image or address, and an API key no longer changes the
+  email settings, the security settings, admin roles or accounts with
+  administrator standing. See *Security*, *Administration*.
+- An administrator's reset of a password deletes the account's API keys and SSH
+  keys, and an account given its first administrator standing is signed out. See
+  *Security*, *Administration*.
+- New limits on what is kept (channels, databases of a server, keys of an
+  account, variables) leave alone what is already over them; those on what runs
+  at once (SFTP connections, file operations, consoles) answer with a code. See
+  *Changed* and [Limits](docs/LIMITS.md).
+- Going back to 0.21.5 deletes the backups that a schedule keeps on its own: read
+  [Rolling back](docs/UPGRADE.md#rolling-back) first. See *Added*.
+
 ### Added
 
 - The database records the version of its schema. From this release on, an
@@ -3556,7 +3595,8 @@ game servers, with no per-node agent (Kubernetes itself runs the workloads).
 
 - Licensed under **AGPL-3.0-or-later**.
 
-[Unreleased]: https://github.com/lolozini/quetzal/compare/v0.21.5...HEAD
+[Unreleased]: https://github.com/lolozini/quetzal/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/lolozini/quetzal/compare/v0.21.5...v0.22.0
 [0.21.5]: https://github.com/lolozini/quetzal/compare/v0.21.4...v0.21.5
 [0.21.4]: https://github.com/lolozini/quetzal/compare/v0.21.3...v0.21.4
 [0.21.3]: https://github.com/lolozini/quetzal/compare/v0.21.2...v0.21.3
