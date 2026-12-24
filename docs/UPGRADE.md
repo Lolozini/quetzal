@@ -129,6 +129,9 @@ what its holders set: the clusters (the audit log's `cluster.create` and
   for all of them together. Neither counts the tables made with `CREATE
   TEMPORARY TABLE`, and MariaDB before 11.5 has no such limits: past 2 GiB in
   all, the node replaces the pod, and the database is away for a few seconds.
+  An InnoDB temporary table, the kind made unless another is asked for, is kept
+  in the data volume instead, in a file that shrinks only when the database
+  restarts: it counts as the databases do (see [INSTALL.md](INSTALL.md)).
 - If a remote cluster's kubeconfig names an address that redirects, put the API
   server's own address in it.
 

@@ -117,8 +117,9 @@ releases may include breaking changes).
   - Deleting a database whose host does not answer, or leaving the page
     meanwhile, no longer forgets it there with its account: the controller drops
     it later, and it counts for the server and the host until then.
-  - Changing a password closes the connections opened with the old one, or says
-    that the host did not allow it (`connectionsKept`). Nothing else of the
+  - Changing a password closes the connections opened with the old one and the
+    logins under way, or says that the host did not allow it or did not show
+    them (`connectionsKept`). Nothing else of the
     panel waits for the host meanwhile, and a second change of the same password
     is refused (`database_rotation_active`).
   - What a host says when it fails is shown to administrators of database hosts
@@ -130,7 +131,8 @@ releases may include breaking changes).
     the address servers are given when it is another than the host's own.
   - The temporary files of a managed host go to a volume of 2 GiB at most
     instead of the node's disk, its queries take 512 MiB of it each and 1.5 GiB
-    together, and it uses 2 CPUs at most.
+    together, and it uses 2 CPUs at most. A table made with `CREATE TEMPORARY
+    TABLE` is not counted, and an InnoDB one is kept in the data volume.
   - A managed host is started once its network policy is in place, not before.
 - What a remote cluster answers is held to 64 MiB, a redirect from it is refused,
   and its nodes are counted without being read whole.
