@@ -53,6 +53,7 @@ func (d *deps) run(ctx context.Context) {
 		List: d.clusters, Check: d.check, Start: d.clusterPass,
 	}
 	sched := scheduler.New(d.st, &executor{st: d.st, reg: d.reg})
+	sched.Hold = max(scheduler.DefaultHold, 2*d.resync)
 	tmgr := transfer.NewManager(d.st, d.reg)
 	tmgr.Lock = clusters.Lock
 	tmgr.ClientsFor = func(id uint) (cluster.Clients, error) {

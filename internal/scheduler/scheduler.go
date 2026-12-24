@@ -10,7 +10,8 @@
 // from overlapping itself, and next_run is advanced up front so a long chain
 // can't re-fire. How far a chain has got is kept in the database (Schedule.Run),
 // and a controller that starts finds the chains a previous one left half done
-// and carries them on.
+// and carries them on. A long delay is waited for there too: the chain's
+// goroutine ends, and the Tick that comes when the next task is due goes on.
 package scheduler
 
 import (
@@ -58,9 +59,32 @@ type Scheduler struct {
 	// delays don't make tests slow. Returns ctx.Err() when cancelled.
 	Sleep func(ctx context.Context, d time.Duration) error
 
+	// Hold is the longest delay a chain waits for in its goroutine; a longer
+	// one is left to a later Tick. It must be longer than the time between two
+	// Ticks for the next task to run on time. Zero means DefaultHold.
+	Hold time.Duration
+
 	mu       sync.Mutex
 	inflight map[uint]bool
+	parked   map[uint]parked // chains left to a later Tick, by schedule ID
+	turns    map[uint]*turn  // commands under way, by server ID
 	wg       sync.WaitGroup
+}
+
+// DefaultHold is Scheduler.Hold when it is not set.
+const DefaultHold = time.Minute
+
+// parked is a chain this Scheduler left to a later Tick: which run of the
+// schedule, and whether it had been carried on from another controller.
+type parked struct {
+	generation uint64
+	resumed    bool
+}
+
+// turn is the right to send a command to a server, one chain at a time.
+type turn struct {
+	free  chan struct{} // holds one token when nobody has the turn
+	users int           // chains that have it or wait for it
 }
 
 // New returns a Scheduler.
@@ -142,14 +166,22 @@ func (s *Scheduler) Tick(ctx context.Context) {
 		log.Printf("scheduler: list: %v", err)
 		return
 	}
+	s.forgetEnded(scs)
 	for i := range scs {
 		sc := &scs[i]
-		// A chain under way that nothing here runs was left by a controller
-		// that went away mid-chain: carry it on.
+		// A chain under way that nothing here runs waits for its next task's
+		// delay, or was left by a controller that went away: carry it on once
+		// the task is near.
 		if sc.Run != nil {
-			if s.acquire(sc.ID) {
-				s.launch(ctx, *sc, *sc.Run, true)
+			if sc.Run.Due.Sub(now) > s.hold() || !s.acquire(sc.ID) {
+				continue
 			}
+			full, ok := s.load(sc)
+			if !ok || full.Run == nil {
+				s.release(sc.ID)
+				continue
+			}
+			s.launch(ctx, *full, *full.Run, true, s.unpark(full))
 			continue
 		}
 		// A schedule with no computed NextRun (freshly enabled / migrated) gets one
@@ -178,11 +210,16 @@ func (s *Scheduler) Tick(ctx context.Context) {
 		if !s.acquire(sc.ID) {
 			continue
 		}
+		full, ok := s.load(sc)
+		if !ok {
+			s.release(sc.ID)
+			continue
+		}
 		run := models.ScheduleRun{Fired: now, Due: now}
-		if tasks := sc.TaskChain(); len(tasks) > 0 {
+		if tasks := full.TaskChain(); len(tasks) > 0 {
 			run.Due = now.Add(time.Duration(tasks[0].TimeOffset) * time.Second)
 		}
-		started, err := s.Store.StartScheduleRun(sc, &run, next)
+		started, err := s.Store.StartScheduleRun(full, &run, next)
 		if err != nil || !started {
 			if err != nil {
 				log.Printf("scheduler: start chain %d: %v", sc.ID, err)
@@ -190,12 +227,25 @@ func (s *Scheduler) Tick(ctx context.Context) {
 			s.release(sc.ID)
 			continue
 		}
-		s.launch(ctx, *sc, run, false)
+		s.launch(ctx, *full, run, false, false)
 	}
 }
 
-// launch runs a chain in its own goroutine, from where run says.
-func (s *Scheduler) launch(ctx context.Context, sc models.Schedule, run models.ScheduleRun, resumed bool) {
+// load reads the whole of a schedule Tick listed, unless it changed since.
+func (s *Scheduler) load(listed *models.Schedule) (*models.Schedule, bool) {
+	sc, err := s.Store.GetSchedule(listed.ID)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			log.Printf("scheduler: read schedule %d: %v", listed.ID, err)
+		}
+		return nil, false
+	}
+	return sc, sc.Enabled && sc.Generation == listed.Generation
+}
+
+// launch runs a chain in its own goroutine, from where run says. carried is a
+// chain already under way, and resumed one that another controller left.
+func (s *Scheduler) launch(ctx context.Context, sc models.Schedule, run models.ScheduleRun, carried, resumed bool) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -209,9 +259,9 @@ func (s *Scheduler) launch(ctx context.Context, sc models.Schedule, run models.S
 				s.finish(&sc, &run, fmt.Sprintf("error: panic: %v", r))
 			}
 		}()
-		status, ended := s.runChain(ctx, &sc, &run, resumed)
+		status, ended := s.runChain(ctx, &sc, &run, carried, resumed)
 		if !ended {
-			return // cancelled, or left for the next controller to carry on
+			return // cancelled, or left for a later Tick or controller to carry on
 		}
 		s.finish(&sc, &run, status)
 	}()
@@ -266,8 +316,8 @@ const resumeLimit = 24 * time.Hour
 // ContinueOnFailure. The server is re-loaded before each task so a mid-chain
 // suspension or deletion is respected. Progress is written to run, and to the
 // database, after each task; a cancelled context leaves the chain where it
-// was, for the next controller to carry on.
-func (s *Scheduler) runChain(ctx context.Context, sc *models.Schedule, run *models.ScheduleRun, resumed bool) (string, bool) {
+// was, for the next controller to carry on, and a long delay for a later Tick.
+func (s *Scheduler) runChain(ctx context.Context, sc *models.Schedule, run *models.ScheduleRun, carried, resumed bool) (string, bool) {
 	if _, err := s.Store.GetServer(sc.ServerID); err != nil {
 		// The server is gone (deleted out from under the schedule): remove the
 		// orphan so it stops firing and spamming errors.
@@ -290,41 +340,26 @@ func (s *Scheduler) runChain(ctx context.Context, sc *models.Schedule, run *mode
 	for first := true; run.Next < len(tasks); first = false {
 		i, t := run.Next, tasks[run.Next]
 		wait := time.Duration(t.TimeOffset) * time.Second
-		if first && resumed {
+		if first && carried {
 			wait = run.Due.Sub(s.now())
 		}
-		if wait > 0 {
+		if wait > s.hold() {
+			// Nothing is held meanwhile: a schedule deleted or changed during
+			// its delay leaves nothing behind.
+			s.park(sc.ID, run.Generation, resumed)
+			return "", false
+		} else if wait > 0 {
 			if err := s.sleep(ctx, wait); err != nil {
 				return "", false
 			}
 		}
-		// Cancellation is checked after every delay, immediately before the
-		// next task. Already dispatched side effects (notably backups) remain
-		// independent operations; cancelling never deletes their records.
-		if !s.active(sc.ID, run.Generation) {
-			return "", false
+		ok, msg, live := s.step(ctx, sc, run, t)
+		if !live || !ok && ctx.Err() != nil {
+			return "", false // cancelled, or cut short by the controller going away: run it again
 		}
-		srv, err := s.Store.GetServer(sc.ServerID)
-		if err != nil {
-			run.Done = append(run.Done, fmt.Sprintf("#%d %s: error: server unavailable", i+1, t.Action))
+		if msg == serverUnavailable {
+			run.Done = append(run.Done, fmt.Sprintf("#%d %s: %s", i+1, t.Action, msg))
 			break
-		}
-		var ok bool
-		var msg string
-		if t.Action == models.SchedBackup && run.Backup != 0 {
-			// Carried on while waiting for its backup: that one, not another.
-			ok, msg = result(s.awaitBackup(ctx, run.Backup, sc.ID, run.Generation))
-		} else {
-			ok, msg = s.runTask(ctx, srv, sc, t, func(id uint) error {
-				run.Backup = id
-				if !s.saveRun(sc.ID, run) {
-					return errors.New("schedule cancelled or checkpoint unavailable")
-				}
-				return s.awaitBackup(ctx, id, sc.ID, run.Generation)
-			})
-		}
-		if !ok && ctx.Err() != nil {
-			return "", false // cut short by the controller going away: run it again
 		}
 		entry := fmt.Sprintf("#%d %s: %s", i+1, t.Action, msg)
 		if !ok && !t.ContinueOnFailure {
@@ -344,6 +379,48 @@ func (s *Scheduler) runChain(ctx context.Context, sc *models.Schedule, run *mode
 		return summary(run, "carried on after the controller restarted"), true
 	}
 	return summary(run, ""), true
+}
+
+// serverUnavailable is a step's result when its server cannot be read: the
+// chain ends there.
+const serverUnavailable = "error: server unavailable"
+
+// step runs one task of a chain, and reports whether it succeeded and a short
+// message, or live false when the run was cancelled.
+func (s *Scheduler) step(ctx context.Context, sc *models.Schedule, run *models.ScheduleRun, t models.ScheduleTask) (ok bool, msg string, live bool) {
+	// The commands of a server go one at a time. Each asks its cluster for the
+	// server's pod, and all the servers of a remote cluster share one rate
+	// limit: a server with many schedules waits for itself, not the others.
+	if t.Action == models.SchedCommand {
+		done, err := s.takeTurn(ctx, sc.ServerID)
+		if err != nil {
+			return false, "", false
+		}
+		defer done()
+	}
+	// Cancellation is checked after every delay, immediately before the
+	// task. Already dispatched side effects (notably backups) remain
+	// independent operations; cancelling never deletes their records.
+	if !s.active(sc.ID, run.Generation) {
+		return false, "", false
+	}
+	srv, err := s.Store.GetServer(sc.ServerID)
+	if err != nil {
+		return false, serverUnavailable, true
+	}
+	if t.Action == models.SchedBackup && run.Backup != 0 {
+		// Carried on while waiting for its backup: that one, not another.
+		ok, msg = result(s.awaitBackup(ctx, run.Backup, sc.ID, run.Generation))
+		return ok, msg, true
+	}
+	ok, msg = s.runTask(ctx, srv, sc, t, func(id uint) error {
+		run.Backup = id
+		if !s.saveRun(sc.ID, run) {
+			return errors.New("schedule cancelled or checkpoint unavailable")
+		}
+		return s.awaitBackup(ctx, id, sc.ID, run.Generation)
+	})
+	return ok, msg, true
 }
 
 // summary is a chain's status: what each task did, and a note.
@@ -377,10 +454,18 @@ func (s *Scheduler) active(id uint, generation uint64) bool {
 
 func result(err error) (bool, string) {
 	if err != nil {
-		return false, "error: " + err.Error()
+		msg := []rune(err.Error())
+		if len(msg) > maxStepError {
+			msg = append(msg[:maxStepError:maxStepError], '…')
+		}
+		return false, "error: " + string(msg)
 	}
 	return true, "ok"
 }
+
+// maxStepError is how much of a step's error a chain's status keeps: the status
+// holds up to every step's, and is written to the audit log and the activity.
+const maxStepError = 300
 
 // runTask performs a single task and reports whether it succeeded plus a short
 // message. Nothing runs on a suspended server, which its owner's schedules must
@@ -470,6 +555,83 @@ func (s *Scheduler) release(id uint) {
 	s.mu.Lock()
 	delete(s.inflight, id)
 	s.mu.Unlock()
+}
+
+func (s *Scheduler) hold() time.Duration {
+	if s.Hold > 0 {
+		return s.Hold
+	}
+	return DefaultHold
+}
+
+// park notes that a chain is left to a later Tick of this Scheduler.
+func (s *Scheduler) park(id uint, generation uint64, resumed bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.parked == nil {
+		s.parked = map[uint]parked{}
+	}
+	s.parked[id] = parked{generation, resumed}
+}
+
+// unpark reports whether the chain sc runs comes from another controller,
+// rather than from a delay this one left it to wait for.
+func (s *Scheduler) unpark(sc *models.Schedule) (resumed bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.parked[sc.ID]
+	delete(s.parked, sc.ID)
+	return !ok || p.generation != sc.Run.Generation || p.resumed
+}
+
+// forgetEnded drops the parked chains that were cancelled, or whose schedule
+// is gone.
+func (s *Scheduler) forgetEnded(scs []models.Schedule) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.parked) == 0 {
+		return
+	}
+	running := map[uint]bool{}
+	for i := range scs {
+		running[scs[i].ID] = scs[i].Run != nil
+	}
+	for id := range s.parked {
+		if !running[id] {
+			delete(s.parked, id)
+		}
+	}
+}
+
+// takeTurn waits until no other chain sends a command to the server, and
+// returns what gives the turn back.
+func (s *Scheduler) takeTurn(ctx context.Context, server uint) (done func(), err error) {
+	s.mu.Lock()
+	t := s.turns[server]
+	if t == nil {
+		if s.turns == nil {
+			s.turns = map[uint]*turn{}
+		}
+		t = &turn{free: make(chan struct{}, 1)}
+		t.free <- struct{}{}
+		s.turns[server] = t
+	}
+	t.users++
+	s.mu.Unlock()
+	leave := func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if t.users--; t.users == 0 {
+			delete(s.turns, server)
+		}
+	}
+	select {
+	case <-t.free:
+		return func() { t.free <- struct{}{}; leave() }, nil
+	case <-ctx.Done():
+		leave()
+		return nil, ctx.Err()
+	}
 }
 
 func (s *Scheduler) sleep(ctx context.Context, d time.Duration) error {

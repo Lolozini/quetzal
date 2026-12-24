@@ -287,7 +287,7 @@ func connFrom(ip string) *fakeConn {
 func TestPendingMakesRoomFromTheBusiestSource(t *testing.T) {
 	// Players behind one proxy or NAT keep the whole pool while nobody else
 	// competes for it.
-	var p mcPending
+	var p pending
 	var proxied []*pendingConn
 	for i := 0; i < maxPending; i++ {
 		proxied = append(proxied, p.admit(connFrom("192.0.2.1")))
@@ -325,7 +325,7 @@ func TestPendingMakesRoomFromTheBusiestSource(t *testing.T) {
 
 	// When everyone shares one address, the oldest connection makes room for
 	// the newcomer.
-	var q mcPending
+	var q pending
 	var shared []*fakeConn
 	for i := 0; i <= maxPending; i++ {
 		c := connFrom("203.0.113.5")
@@ -408,9 +408,7 @@ func TestProxyWhileTheServerSleeps(t *testing.T) {
 		t.Errorf("disconnect reason %q", reason)
 	}
 	_ = c.Close()
-	if wakes.Load() != 1 {
-		t.Errorf("%d wakes, want the player's one", wakes.Load())
-	}
+	eventually(t, func() bool { return wakes.Load() == 1 }) // the player's one
 }
 
 func TestProxyWhileTheServerIsUp(t *testing.T) {
@@ -465,5 +463,47 @@ func TestStatusIsJSON(t *testing.T) {
 	js, _ := readString(bytes.NewReader(body), 1<<16)
 	if !json.Valid([]byte(js)) || !strings.Contains(js, `"protocol":5`) {
 		t.Errorf("status %q", js)
+	}
+}
+
+// Answers to a server list, or on a port that is not the game's, prove no game:
+// those connections give their place in a full table, while a player's keeps it.
+func TestAnsweredListsDoNotHoldPlaces(t *testing.T) {
+	be := startEcho(t).Addr().String()
+	for _, other := range []bool{false, true} {
+		w, _ := countingWaker()
+		p := &proxy{waker: w, activity: &activity{}, dialBudget: time.Second,
+			gate: wakeGate{protocol: "minecraft", gamePort: "25565"}, tcpConnLimit: 3}
+		game, _ := listen(t)
+		go p.serveTCP(game, be, "25565")
+		rcon, _ := listen(t)
+		go p.serveTCP(rcon, be, "25575")
+		addr, rconAddr := game.Addr().String(), rcon.Addr().String()
+		open := func(from, to string, b []byte) (net.Conn, bool) {
+			c := dialFrom(t, from, to)
+			_, _ = c.Write(b)
+			_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+			n, err := c.Read(make([]byte, 512))
+			return c, err == nil && n > 0
+		}
+		player, ok := open("127.0.0.1", addr, mcHandshakeBytes(767, "x", 25565, 2))
+		if !ok {
+			t.Fatal("the player was not carried")
+		}
+		for range 2 {
+			to, b := addr, mcHandshakeBytes(767, "x", 25565, 1)
+			if other {
+				to, b = rconAddr, []byte("auth")
+			}
+			if _, ok := open("127.0.0.1", to, b); !ok {
+				t.Fatal("a connection under the limit was not carried")
+			}
+		}
+		if _, ok := open("127.0.0.2", addr, mcHandshakeBytes(767, "x", 25565, 2)); !ok {
+			t.Errorf("other port %v: answered connections that are no player's kept one out", other)
+		}
+		if !served(player) {
+			t.Errorf("other port %v: the player's connection was cut", other)
+		}
 	}
 }

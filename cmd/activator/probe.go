@@ -139,13 +139,49 @@ type bedrockPong struct {
 	line string
 }
 
+const (
+	// maxPongLine is the longest line kept from the server: a list shows a
+	// name and a few numbers, some 200 bytes.
+	maxPongLine = 512
+	// pongsPerSecond is how many pings a second the activator answers in the
+	// server's place, and pongsPerAddress how many of one address (sourceIP):
+	// a client's list pings about once a second. A ping's source is not
+	// verified, and the answer is longer than the ping.
+	pongsPerSecond  = 200
+	pongsPerAddress = 20
+)
+
+// pongBudget counts the pings answered in the current second. The zero value
+// is ready.
+type pongBudget struct {
+	mu     sync.Mutex
+	second int64
+	total  int
+	by     map[string]int
+}
+
+// take reports whether a ping from ip may be answered, and counts it.
+func (b *pongBudget) take(ip string, now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if s := now.Unix(); s != b.second || b.by == nil {
+		b.second, b.total, b.by = s, 0, map[string]int{}
+	}
+	if b.total >= pongsPerSecond || b.by[ip] >= pongsPerAddress {
+		return false
+	}
+	b.total++
+	b.by[ip]++
+	return true
+}
+
 // remember keeps a pong the server sent.
 func (b *bedrockPong) remember(pkt []byte) {
 	if len(pkt) < raknetPongHeaderLen || pkt[0] != raknetPong || !bytes.Equal(pkt[17:33], raknetMagic) {
 		return
 	}
 	n := int(binary.BigEndian.Uint16(pkt[33:35]))
-	if len(pkt) < raknetPongHeaderLen+n {
+	if n > maxPongLine || len(pkt) < raknetPongHeaderLen+n {
 		return
 	}
 	line := string(pkt[raknetPongHeaderLen : raknetPongHeaderLen+n])

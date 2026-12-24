@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/cookiejar"
+	"strings"
 	"testing"
 
 	"github.com/lolozini/quetzal/internal/models"
@@ -338,5 +339,74 @@ func TestScheduleRetentionIsAnAdminsToGive(t *testing.T) {
 		if len(list) != 1 || list[0].KeepLast != c.keep {
 			t.Errorf("after PATCH %v: %+v, want keepLast %d", c.patch, list, c.keep)
 		}
+	}
+}
+
+// A schedule's texts are bounded, and the refusal says which one and by how
+// much; what a normal schedule holds is far below.
+func TestScheduleTextsAreBounded(t *testing.T) {
+	_, admin, base := newServerForSchedules(t)
+	body := func(name, cron, command string) map[string]any {
+		return map[string]any{"name": name, "cron": cron, "enabled": true,
+			"tasks": []map[string]any{{"action": "stop"}, {"action": "command", "payload": command}}}
+	}
+	long := func(n int) string { return strings.Repeat("é", n) }
+	minutes := "0" + strings.Repeat(",1", models.MaxScheduleCronLen/2) + " * * * *"
+	type answer struct {
+		ID     uint
+		Code   string
+		Params map[string]any
+	}
+	send := func(r *http.Response) (a answer) {
+		defer r.Body.Close()
+		_ = json.NewDecoder(r.Body).Decode(&a)
+		return a
+	}
+	full := send(post(t, admin, base, body(long(models.MaxScheduleNameLen), "0 4 * * *", long(models.MaxScheduleCommandLen))))
+	if full.ID == 0 {
+		t.Fatalf("a schedule at the limits was refused: %+v", full)
+	}
+	stray := body("x", "0 4 * * *", "say hi")
+	stray["tasks"] = []map[string]any{{"action": "start", "payload": long(models.MaxScheduleCommandLen + 1)}}
+	for what, c := range map[string]struct {
+		body map[string]any
+		code string
+		max  float64
+	}{
+		"name":                              {body(long(models.MaxScheduleNameLen+1), "0 4 * * *", "say hi"), "name_too_long", models.MaxScheduleNameLen},
+		"cron":                              {body("x", minutes, "say hi"), "cron_invalid", 0},
+		"command":                           {body("x", "0 4 * * *", long(models.MaxScheduleCommandLen+1)), "task_command_too_long", models.MaxScheduleCommandLen},
+		"payload of a task that takes none": {stray, "task_command_too_long", models.MaxScheduleCommandLen},
+	} {
+		for how, r := range map[string]*http.Response{
+			"create": post(t, admin, base, c.body),
+			"update": doPatch(t, admin, base+"/"+itoa(full.ID), c.body),
+		} {
+			got := send(r)
+			if r.StatusCode != http.StatusBadRequest || got.Code != c.code || c.max != 0 && got.Params["max"] != c.max {
+				t.Errorf("%s, %s too long: %d %+v, want 400 %s", how, what, r.StatusCode, got, c.code)
+			}
+		}
+	}
+}
+
+// A schedule saved before the limits can still be turned off as it is, and not
+// on again.
+func TestAnOverlongScheduleCanBeDisabled(t *testing.T) {
+	ts, admin, st := newTestServerStore(t)
+	post(t, admin, ts.URL+"/api/setup", map[string]string{"username": "admin", "password": "supersecret"})
+	var created struct{ ID uint }
+	json.NewDecoder(post(t, admin, ts.URL+"/api/servers", map[string]any{"name": "sched", "template": "generic-process"}).Body).Decode(&created)
+	sc := &models.Schedule{ServerID: created.ID, Name: strings.Repeat("n", models.MaxScheduleNameLen+1), Cron: "0 4 * * *", Enabled: true,
+		Tasks: []models.ScheduleTask{{Action: models.SchedStop}}}
+	if err := st.CreateSchedule(sc); err != nil {
+		t.Fatal(err)
+	}
+	url := ts.URL + "/api/servers/" + itoa(created.ID) + "/schedules/" + itoa(sc.ID)
+	if r := doPatch(t, admin, url, map[string]any{"enabled": false}); r.StatusCode != http.StatusOK {
+		t.Errorf("disabling it = %d, want 200", r.StatusCode)
+	}
+	if r := doPatch(t, admin, url, map[string]any{"enabled": true}); r.StatusCode != http.StatusBadRequest {
+		t.Errorf("enabling it = %d, want 400", r.StatusCode)
 	}
 }

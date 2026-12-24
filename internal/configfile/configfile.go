@@ -17,6 +17,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -50,14 +51,22 @@ func renderOne(root string, sp Spec, getenv func(string) string) error {
 	full := safeJoin(root, sp.Path)
 	// Expand ${VAR} in each value against the environment; env values are inserted
 	// literally (os.Expand does not recurse), so a value containing '$' is safe.
+	parser := strings.ToLower(sp.Parser)
 	vals := make(map[string]string, len(sp.Find))
 	for k, tmpl := range sp.Find {
-		vals[k] = os.Expand(tmpl, getenv)
+		switch parser {
+		case "file":
+			vals[k] = expandLine(tmpl, getenv)
+		case "properties":
+			vals[k] = endsItsLine(oneLine(os.Expand(tmpl, getenv)))
+		default:
+			vals[k] = os.Expand(tmpl, getenv)
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return fmt.Errorf("%s: %w", sp.Path, err)
 	}
-	switch strings.ToLower(sp.Parser) {
+	switch parser {
 	case "properties":
 		return applyLineKV(full, vals, '=', false)
 	case "ini":
@@ -497,11 +506,48 @@ func applyFile(path string, vals map[string]string) error {
 // add those lines again.
 func oneLine(s string) string {
 	return strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\r' {
+		switch r {
+		case '\n', '\r', '\v', '\f', '\u0085', '\u2028', '\u2029': // the last three for YAML
 			return ' '
 		}
 		return r
 	}, s)
+}
+
+// endsItsLine keeps a .properties value from taking the next line in: a
+// backslash that ends a line continues it, unless another one escapes it.
+func endsItsLine(s string) string {
+	if n := len(s) - len(strings.TrimRight(s, `\`)); n%2 == 1 {
+		return s + `\`
+	}
+	return s
+}
+
+// expandLine expands the line of a "file" config. The line is the egg's, and a
+// value it puts between quotes stays between them: a quote of that kind in the
+// value would end it, and what follows would be read as more of the line -- a
+// second command, in a game's .cfg. It is left out, as are the backslashes the
+// value ends with, which would escape the closing quote.
+func expandLine(tmpl string, getenv func(string) string) string {
+	const mark = "\x00" // no file name, variable or line of text holds it
+	var names []string
+	marked := os.Expand(strings.ReplaceAll(tmpl, mark, ""), func(name string) string {
+		names = append(names, name)
+		return mark
+	})
+	text := strings.Split(marked, mark) // the egg's own text, around each value
+	out := text[0]
+	for i, name := range names {
+		value := getenv(name)
+		for _, quote := range []string{`"`, "'", "`"} {
+			has := func(s string) bool { return strings.Contains(s, quote) }
+			if slices.ContainsFunc(text[:i+1], has) && slices.ContainsFunc(text[i+1:], has) {
+				value = strings.TrimRight(strings.ReplaceAll(value, quote, ""), `\`)
+			}
+		}
+		out += value + text[i+1]
+	}
+	return out
 }
 
 // lineKeys prepares the keys of a flat key/value file: trimmed, as the file

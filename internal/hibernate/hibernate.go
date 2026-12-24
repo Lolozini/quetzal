@@ -12,6 +12,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lolozini/quetzal/internal/models"
@@ -22,8 +23,27 @@ import (
 const defaultIdleMinutes = 15
 
 // ConnProbe returns the number of active (ESTABLISHED) connections on a server's
-// game ports, or an error if it can't be measured.
+// game ports, or an error if it can't be measured. Its context is done after
+// probeTimeout, and several probes run at once.
 type ConnProbe func(ctx context.Context, srv *models.Server) (int, error)
+
+const (
+	// probesAtOnce is how many servers one pass probes at the same time.
+	probesAtOnce = 8
+	// probeTimeout bounds one probe, which reads two small files in the game's
+	// container: well under a second on a cluster that is doing fine.
+	probeTimeout = 5 * time.Second
+	// slowProbe is how long a probe that fails may take without the server being
+	// left alone for a while; maxRest is the longest it then is.
+	slowProbe = time.Second
+	maxRest   = 5 * time.Minute
+)
+
+// rest is how long a server is not probed after probes that failed slowly.
+type rest struct {
+	failures int
+	until    time.Time
+}
 
 // Manager evaluates hibernation for all eligible servers each tick.
 type Manager struct {
@@ -38,6 +58,11 @@ type Manager struct {
 	// Only, if set, limits Tick to the servers of the clusters it accepts: the
 	// controller runs a Manager per cluster.
 	Only func(clusterID uint) bool
+
+	// resting holds the servers whose last probe failed slowly. The pass is
+	// shared with every other server of the cluster, and what runs in a game's
+	// container can make its own probe hang.
+	resting map[uint]rest
 }
 
 func (m *Manager) beat() {
@@ -67,8 +92,9 @@ func (m *Manager) Tick(ctx context.Context) {
 	}
 	now := m.now()
 	defer m.beat()
+	var probed, proxied []*models.Server
+	resting := map[uint]rest{}
 	for i := range servers {
-		m.beat() // the previous server is done, whichever way it ended
 		srv := &servers[i]
 		if m.Only != nil && !m.Only(srv.ClusterID) || !eligible(srv) {
 			continue
@@ -77,25 +103,92 @@ func (m *Manager) Tick(ctx context.Context) {
 		// by bumping LastActiveAt (the only way to measure UDP), so we rely on
 		// that timestamp's freshness. Other servers are probed for TCP
 		// connections and have their timer bumped here when active.
-		if !srv.Hibernation.Proxy {
-			conns, err := m.Probe(ctx, srv)
-			if err != nil {
-				continue // fail-safe: can't measure -> assume active
-			}
-			if conns > 0 {
-				_ = m.Store.UpdateLastActive(srv.ID, now)
-				continue
-			}
-		}
-		// Idle: start the timer on first observation, hibernate once it elapses.
-		if srv.LastActiveAt == nil {
-			_ = m.Store.UpdateLastActive(srv.ID, now)
+		if srv.Hibernation.Proxy {
+			proxied = append(proxied, srv)
 			continue
 		}
-		if now.Sub(*srv.LastActiveAt) >= idleWindow(srv) {
-			if hibernated, err := m.Store.HibernateIfUnchanged(srv); err == nil && hibernated {
-				log.Printf("hibernate: scaling %s to zero (idle for %s)", srv.Slug, idleWindow(srv))
+		r, ok := m.resting[srv.ID]
+		if ok {
+			resting[srv.ID] = r
+		}
+		if !ok || !now.Before(r.until) {
+			probed = append(probed, srv)
+		}
+	}
+	m.resting = resting // without the servers that are gone, or probed no more
+
+	for p := range m.probe(ctx, probed) {
+		m.beat() // one more server is done, whichever way it ended
+		srv := p.srv
+		r, rested := m.resting[srv.ID]
+		switch {
+		case p.err != nil && p.took >= slowProbe:
+			r.failures++
+			pause := min(15*time.Second<<min(r.failures, 8), maxRest)
+			r.until = now.Add(pause)
+			m.resting[srv.ID] = r
+			log.Printf("hibernate: the activity of %s could not be read in %s; trying again in %s: %v", srv.Slug, p.took.Round(time.Millisecond), pause, p.err)
+		case p.err != nil:
+			// fail-safe: can't measure -> assume active
+		case p.conns > 0 || rested:
+			// After a rest nobody knows who played meanwhile: the timer starts
+			// again rather than counting it as idle.
+			delete(m.resting, srv.ID)
+			_ = m.Store.UpdateLastActive(srv.ID, now)
+		default:
+			m.idle(srv, now)
+		}
+	}
+	for _, srv := range proxied {
+		m.beat()
+		m.idle(srv, now)
+	}
+}
+
+// probeResult is what a probe of one server found.
+type probeResult struct {
+	srv   *models.Server
+	conns int
+	err   error
+	took  time.Duration
+}
+
+// probe probes the servers, a few at a time, and gives the results as they come.
+func (m *Manager) probe(ctx context.Context, servers []*models.Server) <-chan probeResult {
+	todo, out := make(chan *models.Server, len(servers)), make(chan probeResult)
+	for _, srv := range servers {
+		todo <- srv
+	}
+	close(todo)
+	var wg sync.WaitGroup
+	for range min(probesAtOnce, len(servers)) {
+		wg.Go(func() {
+			for srv := range todo {
+				start := time.Now()
+				pctx, cancel := context.WithTimeout(ctx, probeTimeout)
+				conns, err := m.Probe(pctx, srv)
+				cancel()
+				out <- probeResult{srv, conns, err, time.Since(start)}
 			}
+		})
+	}
+	go func() {
+		wg.Wait()
+		close(out)
+	}()
+	return out
+}
+
+// idle starts the timer of a server nobody plays on when it is first seen so,
+// and hibernates it once the timer has run out.
+func (m *Manager) idle(srv *models.Server, now time.Time) {
+	if srv.LastActiveAt == nil {
+		_ = m.Store.UpdateLastActive(srv.ID, now)
+		return
+	}
+	if now.Sub(*srv.LastActiveAt) >= idleWindow(srv) {
+		if hibernated, err := m.Store.HibernateIfUnchanged(srv); err == nil && hibernated {
+			log.Printf("hibernate: scaling %s to zero (idle for %s)", srv.Slug, idleWindow(srv))
 		}
 	}
 }

@@ -16,9 +16,10 @@ import (
 	"fmt"
 	"io"
 	"regexp"
-	"strings"
 	"sync"
 	"time"
+
+	"github.com/lolozini/quetzal/internal/models"
 )
 
 // Matcher is one done line. As in Wings, a line prefixed "regex:" is a regular
@@ -30,15 +31,24 @@ type Matcher struct {
 
 // Compile turns a template's done lines into matchers. An invalid expression is
 // left out and reported: the others still work, and the error says why a line
-// never matches instead of leaving the server waiting on it.
+// never matches instead of leaving the server waiting on it. So is one over the
+// limits of a template's expressions, which a template saved before them may hold.
 func Compile(lines []string) ([]Matcher, error) {
 	var ms []Matcher
 	var errs []error
-	for _, l := range lines {
-		if expr, ok := strings.CutPrefix(l, "regex:"); ok && expr != "" {
-			re, err := regexp.Compile(expr)
+	size := 0
+	for i, l := range lines {
+		if i == models.MaxDoneLines {
+			errs = append(errs, fmt.Errorf("only the first %d startup lines are looked for", models.MaxDoneLines))
+			break
+		}
+		if expr, ok := models.DonePattern(l); ok {
+			re, n, err := models.CompilePattern(expr)
+			if size += n; err == nil && size > models.MaxDoneSize {
+				err = errors.New("the startup lines are too large together")
+			}
 			if err != nil {
-				errs = append(errs, fmt.Errorf("startup line %q: %w", l, err))
+				errs = append(errs, fmt.Errorf("startup line %.100q: %w", l, err))
 				continue
 			}
 			ms = append(ms, Matcher{re: re})
@@ -169,6 +179,39 @@ func (w *Watcher) Seen(containerID string, deadline time.Time, ms []Matcher, ope
 	return false
 }
 
+const (
+	// freeOutput is how much of a starting game's output is read as fast as it
+	// comes; past it, outputRate bytes a second are. A game prints a few MiB
+	// before its done line. What reads it is shared by every server.
+	freeOutput = 16 << 20
+	outputRate = 1 << 20
+)
+
+// paced reads r at that pace.
+type paced struct {
+	r     io.Reader
+	ctx   context.Context
+	start time.Time
+	n     int64
+}
+
+func (p *paced) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	p.n += int64(n)
+	if over := p.n - freeOutput; over > 0 {
+		due := p.start.Add(time.Duration(over) * time.Second / outputRate)
+		if wait := time.Until(due); wait > 0 {
+			t := time.NewTimer(wait)
+			defer t.Stop()
+			select {
+			case <-t.C:
+			case <-p.ctx.Done():
+			}
+		}
+	}
+	return n, err
+}
+
 func (w *Watcher) follow(id string, deadline time.Time, ms []Matcher, open LogOpener) {
 	ctx, cancel := context.WithDeadline(w.ctx, deadline)
 	defer cancel()
@@ -176,7 +219,7 @@ func (w *Watcher) follow(id string, deadline time.Time, ms []Matcher, open LogOp
 	if rc, err := open(ctx); err == nil {
 		// Closing the stream is what unblocks a read once ctx is done.
 		stop := context.AfterFunc(ctx, func() { _ = rc.Close() })
-		seen, _ = Scan(rc, ms)
+		seen, _ = Scan(&paced{r: rc, ctx: ctx, start: time.Now()}, ms)
 		stop()
 		_ = rc.Close()
 	}

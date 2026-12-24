@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
+	"errors"
 	"net"
 )
 
@@ -47,4 +49,39 @@ func (p *proxy) sendProxyHeader(be, client net.Conn) bool {
 	}
 	_, err := be.Write(proxyV2Header(src, dst))
 	return err == nil
+}
+
+// proxyV1Prefix opens every PROXY protocol v1 header.
+var proxyV1Prefix = []byte("PROXY ")
+
+// errProxyHeader ends a connection whose client wrote a PROXY header.
+var errProxyHeader = errors.New("the client sent a PROXY protocol header of its own")
+
+// withoutProxyHeader is a client whose connection is passed on without a PROXY
+// header: a port that is not the game's. The activator is the one address the
+// game may take a header from, so it does not pass on one the client wrote. What
+// starts like a header is held until it is one, which ends the connection, or
+// is not.
+type withoutProxyHeader struct {
+	net.Conn
+	held   []byte
+	passed bool // the start of the stream is known to be no header
+}
+
+func (c *withoutProxyHeader) Read(b []byte) (int, error) {
+	for !c.passed {
+		buf := make([]byte, len(proxyV2Signature)-len(c.held))
+		n, err := c.Conn.Read(buf)
+		c.held = append(c.held, buf[:n]...)
+		if bytes.HasPrefix(c.held, proxyV1Prefix) || bytes.Equal(c.held, proxyV2Signature) {
+			return 0, errProxyHeader
+		}
+		c.passed = err != nil || !(bytes.HasPrefix(proxyV1Prefix, c.held) || bytes.HasPrefix(proxyV2Signature, c.held))
+	}
+	if len(c.held) > 0 {
+		n := copy(b, c.held)
+		c.held = c.held[n:]
+		return n, nil
+	}
+	return c.Conn.Read(b)
 }

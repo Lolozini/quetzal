@@ -121,6 +121,29 @@ func TestScheduleTasksNeedTheMatchingPermission(t *testing.T) {
 		t.Errorf("rewriting a disabled chain = %d, want 403", pr.StatusCode)
 	}
 
+	// Nor choose when, or with what retention, a chain they cannot run will.
+	var kept struct{ ID uint }
+	kr := post(t, admin, url+"/schedules", map[string]any{
+		"name": "monthly", "cron": "0 5 1 * *", "enabled": false, "keepLast": 12,
+		"tasks": []map[string]any{{"action": "backup"}},
+	})
+	if kr.StatusCode != http.StatusCreated {
+		t.Fatalf("schedule with a retention = %d", kr.StatusCode)
+	}
+	json.NewDecoder(kr.Body).Decode(&kept)
+	for _, change := range []map[string]any{
+		{"cron": "* * * * *"}, {"timezone": "Asia/Tokyo"}, {"keepLast": 0},
+		{"enabled": false, "cron": "* * * * *"},
+	} {
+		if pr := doPatch(t, mallory, url+"/schedules/"+itoa(kept.ID), change); pr.StatusCode != http.StatusForbidden {
+			t.Errorf("changing %v of a disabled chain = %d, want 403", change, pr.StatusCode)
+		}
+	}
+	// Renaming it runs nothing.
+	if pr := doPatch(t, mallory, url+"/schedules/"+itoa(kept.ID), map[string]any{"name": "nightly"}); pr.StatusCode != http.StatusOK {
+		t.Errorf("renaming a disabled chain = %d, want 200", pr.StatusCode)
+	}
+
 	// An action the permission map does not know is refused rather than waved
 	// through — the one that matters is the action someone adds later.
 	if rr := post(t, alice, url+"/schedules", map[string]any{

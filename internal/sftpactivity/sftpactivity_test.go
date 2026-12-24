@@ -3,9 +3,11 @@ package sftpactivity
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/store"
@@ -116,10 +118,10 @@ func TestCollectRecordsEachChangeOnce(t *testing.T) {
 	c := &Collector{
 		Store: st,
 		Pods:  func(context.Context, string, string) ([]string, error) { return []string{"data-0"}, nil },
-		Logs: func(_ context.Context, _, _ string, since time.Time) (string, error) {
+		Logs: func(_ context.Context, _, _ string, since time.Time) (io.ReadCloser, error) {
 			// The API's sinceTime is to the second: hand back what came
 			// before the cursor too, as the cluster does.
-			return log, nil
+			return io.NopCloser(strings.NewReader(log)), nil
 		},
 	}
 	if err := c.Collect(context.Background(), srv, "quetzal-srv-mc"); err != nil {
@@ -150,5 +152,208 @@ func TestCollectRecordsEachChangeOnce(t *testing.T) {
 	audit, _ = st.ListAuditForServer(7, 0, 50)
 	if len(audit) != 5 || audit[0].Action != "sftp.delete" || audit[0].Username != "bob" || audit[0].UserID != 0 {
 		t.Fatalf("after a new line, newest = %+v (of %d)", audit[0], len(audit))
+	}
+}
+
+// collectorOf reads the logs of pods from memory, each from the start of the
+// cursor's second, as the API's sinceTime does.
+func collectorOf(st Store, logs map[string]string) *Collector {
+	return &Collector{
+		Store: st,
+		Pods: func(context.Context, string, string) ([]string, error) {
+			var pods []string
+			for p := range logs {
+				pods = append(pods, p)
+			}
+			return pods, nil
+		},
+		Logs: func(_ context.Context, _, pod string, since time.Time) (io.ReadCloser, error) {
+			log := logs[pod]
+			for !since.IsZero() && log != "" {
+				line, rest, _ := strings.Cut(log, "\n")
+				if at, ok := lineTime([]byte(line)); ok && !at.Before(since.Truncate(time.Second)) {
+					break
+				}
+				log = rest
+			}
+			return io.NopCloser(strings.NewReader(log)), nil
+		},
+	}
+}
+
+func auditDetails(t *testing.T, st *store.Store, id uint) string {
+	t.Helper()
+	audit, err := st.ListAuditForServer(id, 0, 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for i := len(audit) - 1; i >= 0; i-- {
+		fmt.Fprintf(&b, "%s %s\n", audit[i].Action, audit[i].Detail)
+	}
+	return b.String()
+}
+
+// More changes in one second than a pass takes in do not hold the next ones
+// back: the log is read past what earlier passes took of that second.
+func TestABusySecondDoesNotStopTheCollection(t *testing.T) {
+	st := newStore(t)
+	long := strings.Repeat("d", 4000)
+	var b strings.Builder
+	at := time.Date(2026, 10, 3, 8, 0, 0, 0, time.UTC)
+	for i := range 700 { // 2.7 MiB
+		fmt.Fprintf(&b, "%s sftp: \"mallory\" chmod \"/%s\"\n", at.Add(time.Duration(i)*time.Microsecond).Format(time.RFC3339Nano), long)
+	}
+	b.WriteString("2026-10-03T08:00:05Z sftp: \"mallory\" remove \"/world/level.dat\"\n")
+	c := collectorOf(st, map[string]string{"data-0": b.String()})
+	for range 4 {
+		if err := c.Collect(context.Background(), &models.Server{ID: 7, Slug: "mc"}, "ns"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := auditDetails(t, st, 7)
+	if !strings.Contains(got, "sftp.delete /world/level.dat") {
+		t.Error("a change after a busy second was not recorded")
+	}
+	if n := strings.Count(got, "sftp.chmod"); n != 3 {
+		t.Errorf("%d entries for the busy second, want one for each of the 3 passes it takes", n)
+	}
+	seen := 0
+	for _, l := range strings.Split(got, "\n") {
+		var more int
+		if i := strings.LastIndex(l, "(+"); i >= 0 && strings.HasPrefix(l, "sftp.chmod") {
+			fmt.Sscanf(l[i:], "(+%d more)", &more)
+			seen += more + shownPaths
+		}
+	}
+	if seen != 700 {
+		t.Errorf("%d changes counted, want each of the 700 once", seen)
+	}
+}
+
+// A log cut short in one pod holds the cursor there: nothing of it is passed
+// over because another pod's log goes further.
+func TestTheCursorStopsWhereALogWasCut(t *testing.T) {
+	st := newStore(t)
+	at := time.Date(2026, 10, 3, 8, 0, 0, 0, time.UTC)
+	var b strings.Builder
+	for i := range 400 { // 1.6 MiB
+		fmt.Fprintf(&b, "%s sftp: \"a\" write \"/%d%s\"\n", at.Add(time.Duration(i)*time.Second).Format(time.RFC3339Nano), i, strings.Repeat("x", 4000))
+	}
+	b.WriteString(at.Add(400*time.Second).Format(time.RFC3339Nano) + " sftp: \"a\" remove \"/last\"\n")
+	other := at.Add(time.Hour).Format(time.RFC3339Nano) + " sftp: \"b\" mkdir \"/later\"\n"
+	c := collectorOf(st, map[string]string{"old": b.String(), "new": other})
+	for range 3 {
+		if err := c.Collect(context.Background(), &models.Server{ID: 7, Slug: "mc"}, "ns"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := auditDetails(t, st, 7)
+	if strings.Count(got, "sftp.delete /last") != 1 || strings.Count(got, "sftp.mkdir /later") != 1 {
+		t.Errorf("want /last and /later once each, got:\n%.2000s", got)
+	}
+}
+
+// Lines that record nothing move the cursor too.
+func TestLinesWithoutAChangeAreReadOnce(t *testing.T) {
+	st := newStore(t)
+	var b strings.Builder
+	at := time.Date(2026, 10, 3, 8, 0, 0, 0, time.UTC)
+	for i := range 300 {
+		fmt.Fprintf(&b, "%s sftp: \"a\" setstat \"/%s\"\n", at.Add(time.Duration(i)*time.Microsecond).Format(time.RFC3339Nano), strings.Repeat("x", 4000))
+	}
+	b.WriteString("2026-10-03T08:00:00.9Z sftp: \"a\" remove \"/f\"\n")
+	c := collectorOf(st, map[string]string{"data-0": b.String()})
+	for range 3 {
+		if err := c.Collect(context.Background(), &models.Server{ID: 7, Slug: "mc"}, "ns"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := auditDetails(t, st, 7); got != "sftp.delete /f\n" {
+		t.Errorf("recorded %q", got)
+	}
+}
+
+// A file name may hold any byte: it is recorded as valid text, of a bounded
+// length, and holds back neither the changes before it nor those after.
+func TestAnyFileNameIsRecorded(t *testing.T) {
+	st := newStore(t)
+	log := "2026-10-03T08:00:01Z sftp: \"a\" write \"/ok\"\n" +
+		"2026-10-03T08:00:02Z sftp: \"a\" mkdir \"/bad\\xff\\x00name\"\n" +
+		"2026-10-03T08:00:03Z sftp: \"a\" remove \"/" + strings.Repeat("é", 4000) + "\"\n" +
+		"2026-10-03T08:00:04Z sftp: \"a\" symlink \"/after\"\n"
+	c := collectorOf(st, map[string]string{"data-0": log})
+	for range 3 {
+		if err := c.Collect(context.Background(), &models.Server{ID: 7, Slug: "mc"}, "ns"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := auditDetails(t, st, 7)
+	want := "sftp.write /ok\nsftp.mkdir /bad\uFFFD\uFFFDname\nsftp.delete /" + strings.Repeat("é", maxShown/2-1) + "…" + strings.Repeat("é", maxShown/2) + "\nsftp.symlink /after\n"
+	if got != want || !utf8.ValidString(got) {
+		t.Errorf("recorded:\n%q\nwant:\n%q", got, want)
+	}
+}
+
+// failing refuses to move the cursor, as a database that goes away does.
+type failing struct {
+	*store.Store
+	fail bool
+}
+
+func (f *failing) RecordSFTP(id uint, a []*models.AuditEntry, e []*models.Event, seen time.Time) error {
+	if f.fail && len(e) > 0 {
+		e = append(e, e[0]) // the same row twice: the last write is refused
+	}
+	return f.Store.RecordSFTP(id, a, e, seen)
+}
+
+// A pass that could not be written leaves nothing behind, and is written whole
+// by the next one.
+func TestAPassIsWrittenWholeOrNotAtAll(t *testing.T) {
+	st := &failing{Store: newStore(t), fail: true}
+	c := collectorOf(st, map[string]string{"data-0": sidecarLog + "\n"})
+	srv := &models.Server{ID: 7, Slug: "mc"}
+	if err := c.Collect(context.Background(), srv, "ns"); err == nil {
+		t.Fatal("the failed write was not reported")
+	}
+	if got := auditDetails(t, st.Store, 7); got != "" {
+		t.Errorf("a failed pass left %q", got)
+	}
+	st.fail = false
+	if err := c.Collect(context.Background(), srv, "ns"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(auditDetails(t, st.Store, 7), "\n"); got != 4 {
+		t.Errorf("%d entries after the retry, want 4", got)
+	}
+}
+
+// Neither end of a rename hides the other, and a change whose line is longer
+// than what is looked at is recorded all the same.
+func TestLongPathsStillSayWhatChanged(t *testing.T) {
+	st := newStore(t)
+	deep := strings.Repeat("/d", 2000)
+	log := "2026-10-03T08:00:01Z sftp: \"a\" rename \"/plugins/" + deep + "/from.jar -> /world/" + deep + "/to.jar\"\n"
+	var b strings.Builder
+	b.WriteString(log)
+	for i := range 12 { // each one cut at another place of an escape
+		b.WriteString("2026-10-03T08:00:02Z sftp: \"a\" remove \"/x" + strings.Repeat("y", i) + strings.Repeat(`\u0001`, 30000) + "\"\n")
+	}
+	b.WriteString("2026-10-03T08:00:03Z sftp: \"a\" mkdir \"/after\"\n")
+	c := collectorOf(st, map[string]string{"data-0": b.String()})
+	for range 4 {
+		if err := c.Collect(context.Background(), &models.Server{ID: 7, Slug: "mc"}, "ns"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := auditDetails(t, st, 7)
+	for _, want := range []string{"/plugins/", "/from.jar -> /world/", "/to.jar\n", "sftp.mkdir /after\n", "sftp.delete /x", "… (cut)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q is not in what was recorded", want)
+		}
+	}
+	if !strings.Contains(got, "(+7 more)") {
+		t.Errorf("the 12 removals are not all counted: %.600q", got)
 	}
 }

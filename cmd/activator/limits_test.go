@@ -2,6 +2,8 @@ package main
 
 import (
 	"net"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -243,7 +245,11 @@ func TestIPv6SourcesAreCountedByTheirSlash64(t *testing.T) {
 	for i, a := range same {
 		c, peer := net.Pipe()
 		t.Cleanup(func() { _ = c.Close(); _ = peer.Close() })
-		ok := p.admitTCP(c, sourceIP(a), time.Now()) != nil
+		tc := p.admitTCP(c, sourceIP(a), time.Now())
+		ok := tc != nil
+		if ok {
+			tc.lastServer.Store(time.Now().UnixNano()) // the server talks to it: it keeps its place
+		}
 		if i < 2 && !ok {
 			t.Fatalf("connection %d from the /64 was refused under its limit of 2", i+1)
 		}
@@ -258,5 +264,42 @@ func TestPerAddressLimitFromTheEnvironment(t *testing.T) {
 		if got := perAddressLimit(in); got != want {
 			t.Errorf("perAddressLimit(%q) = %d, want %d", in, got, want)
 		}
+	}
+}
+
+// shortOfFiles is a listener whose first accepts fail as they do when the
+// process has no file descriptor left.
+type shortOfFiles struct {
+	net.Listener
+	fails atomic.Int32
+}
+
+func (l *shortOfFiles) Accept() (net.Conn, error) {
+	if l.fails.Add(-1) >= 0 {
+		return nil, &net.OpError{Op: "accept", Net: "tcp", Err: syscall.EMFILE}
+	}
+	return l.Listener.Accept()
+}
+
+// An accept that fails for a passing reason does not end the port: nothing
+// else would open it again before the pod restarts.
+func TestAPassingAcceptErrorDoesNotEndThePort(t *testing.T) {
+	inner, _ := listen(t)
+	ln := &shortOfFiles{Listener: inner}
+	ln.fails.Store(4)
+	p := tcpProxy(10)
+	ended := make(chan struct{})
+	go func() {
+		p.serveTCP(ln, startEcho(t).Addr().String(), "")
+		close(ended)
+	}()
+	if !served(dialFrom(t, "127.0.0.1", inner.Addr().String())) {
+		t.Fatal("the port is no longer served")
+	}
+	_ = inner.Close()
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Error("a closed listener is still being accepted on")
 	}
 }

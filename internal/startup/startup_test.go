@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/lolozini/quetzal/internal/models"
 )
 
 func TestMatchLikeWings(t *testing.T) {
@@ -178,3 +180,49 @@ func TestWatcherStopsAtTheDeadline(t *testing.T) {
 		return wt != nil && !wt.running
 	})
 }
+
+// Done lines over the limits are left out and said, whatever saved them: the
+// others are still looked for.
+func TestCompileBoundsTheDoneLines(t *testing.T) {
+	lines := []string{"Done (", "regex:" + strings.Repeat(`a{1000}`, 50)}
+	ms, err := Compile(lines)
+	if len(ms) != 1 || err == nil || !strings.Contains(err.Error(), "too large") || len(err.Error()) > 500 {
+		t.Errorf("%d matchers, %v", len(ms), err)
+	}
+	var many []string
+	for range models.MaxDoneLines + 1 {
+		many = append(many, "x")
+	}
+	if ms, err := Compile(many); len(ms) != models.MaxDoneLines || err == nil {
+		t.Errorf("%d matchers of %d lines, %v", len(ms), len(many), err)
+	}
+	var large []string
+	for range 10 {
+		large = append(large, `regex:^a{1000}b{1000}c{1000}$`)
+	}
+	if ms, err := Compile(large); len(ms) == 0 || len(ms) == len(large) || err == nil {
+		t.Errorf("%d matchers of %d large lines, %v", len(ms), len(large), err)
+	}
+}
+
+// Past what a game prints while it starts, its output is read at a bounded pace,
+// and the wait ends with the watch.
+func TestOutputIsReadAtAPace(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+	defer cancel()
+	src := &endless{}
+	p := &paced{r: io.LimitReader(src, freeOutput+64*outputRate), ctx: ctx, start: time.Now()}
+	buf := make([]byte, 64<<10)
+	for ctx.Err() == nil {
+		if _, err := p.Read(buf); err != nil {
+			break
+		}
+	}
+	if src.n < freeOutput || src.n > freeOutput+3*outputRate {
+		t.Errorf("%d MiB read in 1.2 s, want the first %d at once and about one a second after", src.n>>20, freeOutput>>20)
+	}
+}
+
+type endless struct{ n int }
+
+func (e *endless) Read(b []byte) (int, error) { e.n += len(b); return len(b), nil }

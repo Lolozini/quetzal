@@ -316,3 +316,53 @@ func TestINIKeysAreReadAsWingsReadsThem(t *testing.T) {
 		}
 	}
 }
+
+// In a line the egg writes, a value stays between the quotes it was put
+// between: it cannot end them and go on with something else.
+func TestValueStaysBetweenItsQuotes(t *testing.T) {
+	for _, c := range []struct{ line, value, want string }{
+		{`sv_hostname "${NAME}"`, `My server; the best`, `sv_hostname "My server; the best"`},
+		{`sv_hostname "${NAME}"`, `x"; rcon_password "y`, `sv_hostname "x; rcon_password y"`},
+		{`sv_hostname "${NAME}"`, `x\`, `sv_hostname "x"`},
+		{`sv_hostname "$NAME" // set by "the panel"`, `x" ; quit "`, `sv_hostname "x ; quit " // set by "the panel"`},
+		{`name = '${NAME}',`, `Bob's "place"`, `name = 'Bobs "place"',`},
+		{`"a": "${NAME}${NONE}", "b": 1`, `x\`, `"a": "x", "b": 1`},
+		{`"port": ${PORT}`, ``, `"port": 27015`},
+		// Outside quotes the value is the egg's to frame: lists use ";".
+		{`Mods=${NAME}`, `a;b"c"\`, `Mods=a;b"c"\`},
+		{`motd: ${NAME}`, "a\u0085online-mode: false\u2028x: 1\r\ny: 2", `motd: a online-mode: false x: 1  y: 2`},
+	} {
+		dir := t.TempDir()
+		specs := []Spec{{Path: "server.cfg", Parser: "file", Find: map[string]string{"key": c.line}}}
+		if err := Render(dir, specs, env(map[string]string{"NAME": c.value, "PORT": "27015"})); err != nil {
+			t.Fatal(err)
+		}
+		if got := read(t, dir, "server.cfg"); got != c.want+"\n" {
+			t.Errorf("%s with %q: %q, want %q", c.line, c.value, got, c.want)
+		}
+	}
+}
+
+// A .properties value that ends with a backslash does not take the next key in;
+// one inside a value, a unicode escape say, is left as it is.
+func TestPropertiesValueEndsItsLine(t *testing.T) {
+	for value, want := range map[string]string{
+		`10\`:           `10\\`,
+		`10\\`:          `10\\`,
+		"10\\\n":        `10\ `,
+		`\u00A7cHello`:  `\u00A7cHello`,
+		`C:\\games\\x\`: `C:\\games\\x\\`,
+	} {
+		dir := t.TempDir()
+		write(t, dir, "server.properties", "view-distance=8\nwhite-list=true\n")
+		specs := []Spec{{Path: "server.properties", Parser: "properties", Find: map[string]string{"view-distance": "${V}"}}}
+		for range 2 { // the second start changes nothing
+			if err := Render(dir, specs, env(map[string]string{"V": value})); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := read(t, dir, "server.properties"); got != "view-distance="+want+"\nwhite-list=true\n" {
+			t.Errorf("%q written as %q, want %q", value, got, want)
+		}
+	}
+}

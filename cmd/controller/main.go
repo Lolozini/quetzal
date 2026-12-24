@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -23,6 +24,7 @@ import (
 	_ "time/tzdata"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -221,11 +223,27 @@ func (e *executor) Command(ctx context.Context, srv *models.Server, cmd string) 
 	}
 	pod, err := console.FindRunningPod(ctx, clients.Clientset, srv.Namespace, srv.Slug)
 	if err != nil {
-		return err
+		return commandNotice(srv.Slug, err)
 	}
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	return console.SendStdin(cctx, clients.Clientset, clients.Config, srv.Namespace, pod, cmd+"\n")
+	return commandNotice(srv.Slug, console.SendStdin(cctx, clients.Clientset, clients.Config, srv.Namespace, pod, cmd+"\n"))
+}
+
+// commandNotice is what a schedule's status says of a command that was not
+// sent. As in the reconciler's notices, what the API server answered is shown,
+// and any other error is left to the log: a connection error names the
+// cluster's address, which anyone allowed to see the server would read.
+func commandNotice(slug string, err error) error {
+	if err == nil || errors.Is(err, console.ErrNoPod) {
+		return err
+	}
+	var status apierrors.APIStatus
+	if errors.As(err, &status) && status.Status().Message != "" {
+		return errors.New(status.Status().Message)
+	}
+	log.Printf("scheduled command for %s: %v", slug, err)
+	return errors.New("the command could not be sent to the server's cluster; the controller's log says why")
 }
 
 // Backup enqueues a backup operation; the backup Manager picks it up.
@@ -271,28 +289,52 @@ func connProbe(reg *cluster.Registry) hibernate.ConnProbe {
 	}
 }
 
-// execTimeout bounds one command run in a pod.
-const execTimeout = 15 * time.Second
+// maxExecOutput is how much a command run in a pod may answer. A line of
+// /proc/net/tcp is 150 bytes: thousands of connections fit.
+const maxExecOutput = 2 << 20
 
-// execCapture runs a command in a pod container and returns its stdout.
+// capped keeps what is written to it up to max bytes. Past them it keeps
+// nothing more and calls full.
+type capped struct {
+	b    bytes.Buffer
+	max  int
+	over bool
+	full func()
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if c.over || c.b.Len()+len(p) > c.max {
+		c.over = true
+		c.full()
+		return 0, errors.New("too much output")
+	}
+	return c.b.Write(p)
+}
+
+// execCapture runs a command in a pod container and returns its stdout. The
+// command is the panel's, but what it answers comes from a container the game
+// runs in: it is bounded, and so must ctx be, or a pass could wait on it for as
+// long as the connection lasts.
 func execCapture(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, ns, pod, container string, cmd []string) (string, error) {
 	req := cs.CoreV1().RESTClient().Post().Resource("pods").Name(pod).Namespace(ns).SubResource("exec").
 		VersionedParams(&corev1.PodExecOptions{
 			Container: container, Command: cmd, Stdout: true, Stderr: true,
 		}, scheme.ParameterCodec)
-	// A cluster that stops answering would hold the pass on this call for as long
-	// as the connection lasts, and every server behind it with it.
-	ctx, cancel := context.WithTimeout(ctx, execTimeout)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ex, err := remotecommand.NewSPDYExecutor(cfg, "POST", req.URL())
 	if err != nil {
 		return "", err
 	}
-	var stdout, stderr bytes.Buffer
-	if err := ex.StreamWithContext(ctx, remotecommand.StreamOptions{Stdout: &stdout, Stderr: &stderr}); err != nil {
+	stdout := &capped{max: maxExecOutput, full: cancel}
+	err = ex.StreamWithContext(ctx, remotecommand.StreamOptions{Stdout: stdout, Stderr: io.Discard})
+	if ctx.Err() != nil && stdout.over {
+		return "", fmt.Errorf("the command in %s/%s answered more than %d MiB", ns, pod, maxExecOutput>>20)
+	}
+	if err != nil {
 		return "", err
 	}
-	return stdout.String(), nil
+	return stdout.b.String(), nil
 }
 
 // activatorConfig carries the wake-on-connect settings applied to each
@@ -358,9 +400,15 @@ func startupSeenFor(w *startup.Watcher, clients cluster.Clients) func(ns, pod, c
 func logTailFor(clients cluster.Clients) func(ctx context.Context, ns, pod, container string, previous bool, lines int64) (string, error) {
 	return func(ctx context.Context, ns, pod, container string, previous bool, lines int64) (string, error) {
 		limit := int64(reconciler.LogTailBytes)
-		b, err := clients.Clientset.CoreV1().Pods(ns).GetLogs(pod, &corev1.PodLogOptions{
+		rc, err := clients.Clientset.CoreV1().Pods(ns).GetLogs(pod, &corev1.PodLogOptions{
 			Container: container, Previous: previous, TailLines: &lines, LimitBytes: &limit,
-		}).DoRaw(ctx)
+		}).Stream(ctx)
+		if err != nil {
+			return "", err
+		}
+		defer rc.Close()
+		// The limit is asked of the cluster, and held here whatever it answers.
+		b, err := io.ReadAll(io.LimitReader(rc, limit))
 		return string(b), err
 	}
 }
@@ -407,17 +455,13 @@ func sftpCollectorFor(st *store.Store, clients cluster.Clients) *sftpactivity.Co
 			}
 			return names, nil
 		},
-		Logs: func(ctx context.Context, ns, pod string, since time.Time) (string, error) {
-			// A long session's worth at most; the rest is read on the next pass,
-			// from the last change this one found.
-			limit := int64(1 << 20)
-			opts := &corev1.PodLogOptions{Container: "sftp", Timestamps: true, LimitBytes: &limit}
+		Logs: func(ctx context.Context, ns, pod string, since time.Time) (io.ReadCloser, error) {
+			opts := &corev1.PodLogOptions{Container: "sftp", Timestamps: true}
 			if !since.IsZero() {
 				t := metav1.NewTime(since)
 				opts.SinceTime = &t
 			}
-			b, err := clients.Clientset.CoreV1().Pods(ns).GetLogs(pod, opts).DoRaw(ctx)
-			return string(b), err
+			return clients.Clientset.CoreV1().Pods(ns).GetLogs(pod, opts).Stream(ctx)
 		},
 	}
 }

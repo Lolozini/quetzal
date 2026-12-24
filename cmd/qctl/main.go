@@ -96,6 +96,9 @@ func cmdImportEgg(st *store.Store, args []string) {
 	must(err)
 	t, err := egg.Parse(data)
 	must(err)
+	if err := t.CheckPatterns(); err != nil {
+		fatalf("import: %v", err)
+	}
 	saved, err := st.UpsertTemplate(t)
 	must(err)
 	fmt.Printf("imported template %q (slug=%s, version=%d, %d variables)\n",

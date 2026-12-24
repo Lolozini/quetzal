@@ -3022,6 +3022,7 @@ components:
         - task_action_invalid
         - task_action_unknown
         - task_command_required
+        - task_command_too_long
         - task_delay_invalid
         - task_permission_missing
         - task_required
@@ -3029,11 +3030,13 @@ components:
         - template_change_forbidden
         - template_copy_no_slug
         - template_data_path_invalid
+        - template_done_too_many
         - template_exists
         - template_in_use
         - template_json_invalid
         - template_name_required
         - template_not_found
+        - template_pattern_too_large
         - template_ports_invalid
         - template_unknown
         - template_without_image
@@ -3570,7 +3573,7 @@ components:
       required: [action]
       properties:
         action: { type: string, enum: [start, stop, restart, command, backup] }
-        payload: { type: string, description: "Console command (required for action=command)" }
+        payload: { type: string, maxLength: 4096, description: "Console command (required for action=command)" }
         timeOffset:
           type: integer
           description: "Seconds to wait before this task (after the previous one). Max 86400."
@@ -3582,8 +3585,8 @@ components:
       properties:
         id: { type: integer }
         serverId: { type: integer }
-        name: { type: string }
-        cron: { type: string }
+        name: { type: string, maxLength: 190 }
+        cron: { type: string, maxLength: 256 }
         timezone: { type: string }
         tasks:
           type: array
