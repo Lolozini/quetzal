@@ -85,7 +85,10 @@ func TestAnAdministratorChoosesANodePort(t *testing.T) {
 		}
 	}
 	ursula, sam := loginAs(t, ts.URL, "ursula", "ursulapw1234"), loginAs(t, ts.URL, "sam", "sampw1234")
-	patch(ursula, create(ursula, "ursulas", 7777), choose("7777", 30007), http.StatusForbidden, "node_ports_admin_only")
+	ursulas := create(ursula, "ursulas", 7777)
+	patch(ursula, ursulas, choose("7777", 30007), http.StatusForbidden, "node_ports_admin_only")
+	// Its port was drawn at random: out of the way of those chosen below.
+	patch(admin, ursulas, choose("7777", 30007), http.StatusOK, "")
 	patch(sam, hers, choose("25575", 30008), http.StatusOK, "")
 	patch(sam, hers, choose("25575", 30005), http.StatusOK, "")
 
