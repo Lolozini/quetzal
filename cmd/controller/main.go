@@ -204,7 +204,7 @@ func (e *executor) Start(_ context.Context, srv *models.Server) error {
 }
 
 func (e *executor) Stop(_ context.Context, srv *models.Server) error {
-	return e.st.SetDesiredState(srv.ID, models.StateStopped)
+	return e.st.StopServer(srv.ID)
 }
 
 // Restart stops the game with its stop command and starts it again once it is

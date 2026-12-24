@@ -35,6 +35,12 @@ var ErrDuplicate = errors.New("duplicate")
 // ErrNoFreeNodePort means the node-port range is used up.
 var ErrNoFreeNodePort = errors.New("no free node port")
 
+// ErrServerSuspended is a server whose power an administrator has frozen.
+var ErrServerSuspended = errors.New("server is suspended by an administrator")
+
+// ErrServerNotSuspended is a suspension to lift that is not there.
+var ErrServerNotSuspended = errors.New("server is not suspended")
+
 // ErrRestoreActive is a server that cannot be started, or given another
 // restore, because a restore is waiting for its data volume or writing it.
 var ErrRestoreActive = errors.New("a restore of this server's data is waiting or running")
@@ -600,10 +606,65 @@ func (s *Store) UpdateServer(srv *models.Server) error {
 }
 
 // SetDesiredState updates only the power state, avoiding a full-row Save that
-// could clobber the controller-written status.
+// could clobber the controller-written status. It looks at nothing first: a
+// request goes through StartServer, StopServer, SuspendServer or
+// UnsuspendServer, which decide on the row as it is when they write it.
 func (s *Store) SetDesiredState(id uint, state models.DesiredState) error {
 	return s.db.Model(&models.Server{}).Where("id = ?", id).
 		Update("desired_state", string(state)).Error
+}
+
+// changeDesiredState sets the power state if check approves of the server's
+// row, locked for the write.
+func (s *Store) changeDesiredState(id uint, state models.DesiredState, check func(*models.Server) error) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		srv, err := lockServer(tx, id)
+		if err != nil {
+			return err
+		}
+		if err := check(srv); err != nil {
+			return err
+		}
+		return tx.Model(&models.Server{}).Where("id = ?", id).
+			Update("desired_state", string(state)).Error
+	})
+}
+
+// StopServer powers a server off: ErrServerSuspended when it is suspended,
+// which a stop does not replace.
+func (s *Store) StopServer(id uint) error {
+	return s.changeDesiredState(id, models.StateStopped, func(srv *models.Server) error {
+		if srv.DesiredState == models.StateSuspended {
+			return ErrServerSuspended
+		}
+		return nil
+	})
+}
+
+// SuspendServer freezes a server until UnsuspendServer. Neither goes through
+// during a transfer (ErrTransferActive), which sets the power state aside and
+// puts it back when it ends.
+func (s *Store) SuspendServer(id uint) error {
+	return s.changeDesiredState(id, models.StateSuspended, func(srv *models.Server) error {
+		if srv.Transfer != nil {
+			return ErrTransferActive
+		}
+		return nil
+	})
+}
+
+// UnsuspendServer lifts a suspension (ErrServerNotSuspended without one); the
+// server is left stopped.
+func (s *Store) UnsuspendServer(id uint) error {
+	return s.changeDesiredState(id, models.StateStopped, func(srv *models.Server) error {
+		switch {
+		case srv.Transfer != nil:
+			return ErrTransferActive
+		case srv.DesiredState != models.StateSuspended:
+			return ErrServerNotSuspended
+		}
+		return nil
+	})
 }
 
 // HibernateIfUnchanged commits an idle decision only for the observed server
@@ -657,11 +718,19 @@ func (s *Store) Wake(id uint, when time.Time) error {
 // start under it used to be accepted: the restore waited -- days, if need be --
 // and rolled the world back the next time the server stopped. The server's row
 // is locked as CreateRestore locks it, so the two cannot both go through. A
-// database import holds it down the same way (ErrDatabaseImportActive).
+// database import holds it down the same way (ErrDatabaseImportActive), and so
+// do a suspension (ErrServerSuspended) and a transfer (ErrTransferActive).
 func (s *Store) StartServer(id uint, when time.Time) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		if _, err := lockServer(tx, id); err != nil {
+		srv, err := lockServer(tx, id)
+		if err != nil {
 			return err
+		}
+		if srv.DesiredState == models.StateSuspended {
+			return ErrServerSuspended
+		}
+		if srv.Transfer != nil {
+			return ErrTransferActive
 		}
 		if err := offlineOperationActive(tx, id); err != nil {
 			return err

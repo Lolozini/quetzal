@@ -213,6 +213,10 @@ func cmdSetState(st *store.Store, args []string) {
 		fatalf("a cluster transfer is in progress for this server")
 	}
 	if models.DesiredState(state) == models.StateRunning {
+		// The operator's own tool lifts a suspension, as it sets one.
+		if srv.DesiredState == models.StateSuspended {
+			must(st.UnsuspendServer(srv.ID))
+		}
 		must(st.StartServer(srv.ID, time.Now()))
 	} else {
 		must(st.SetDesiredState(srv.ID, models.DesiredState(state)))

@@ -97,6 +97,9 @@ releases may include breaking changes).
   write of its own, before the rest of the pass, whatever else of the server is
   still to be applied. A game that could not be stopped is said to be possibly
   still running.
+- A suspension ends when an administrator lifts it, and no other way: a start or
+  a stop, from a request or a schedule, is decided on the server's state at the
+  moment it is written.
 - A server's variable holds at most 32 KiB, and all of them 128 KiB together
   (`variable_too_large`, `variables_too_large`): beyond, its pod no longer fits
   in what Kubernetes stores. A server already over keeps running; its variables

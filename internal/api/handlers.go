@@ -2073,12 +2073,12 @@ func (s *Server) handlePower(w http.ResponseWriter, r *http.Request) {
 				writeCode(w, http.StatusConflict, "database_import_running", databaseImportActiveMessage)
 				return
 			}
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writePowerError(w, err)
 			return
 		}
 	case "stop":
-		if err := s.Store.SetDesiredState(srv.ID, models.StateStopped); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+		if err := s.Store.StopServer(srv.ID); err != nil {
+			writePowerError(w, err)
 			return
 		}
 	case "restart":
@@ -2103,6 +2103,21 @@ func (s *Server) handlePower(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, srv.ID, "server.power", req.Action)
 	writeJSON(w, http.StatusOK, map[string]string{"action": req.Action, "result": "accepted"})
+}
+
+// writePowerError answers a change of power state the server's row did not
+// allow: it is read again when the change is written.
+func writePowerError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrServerSuspended):
+		writeCode(w, http.StatusConflict, "server_suspended", "server is suspended by an administrator")
+	case errors.Is(err, store.ErrServerNotSuspended):
+		writeCode(w, http.StatusConflict, "server_not_suspended", "server is not suspended")
+	case errors.Is(err, store.ErrTransferActive):
+		writeCode(w, http.StatusConflict, "transfer_active", "a cluster transfer is in progress for this server")
+	default:
+		writeError(w, http.StatusInternalServerError, err.Error())
+	}
 }
 
 type wakeRequest struct {
@@ -2184,8 +2199,8 @@ func (s *Server) handleSuspend(w http.ResponseWriter, r *http.Request) {
 	if transferInProgress(w, srv) {
 		return
 	}
-	if err := s.Store.SetDesiredState(srv.ID, models.StateSuspended); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.Store.SuspendServer(srv.ID); err != nil {
+		writePowerError(w, err)
 		return
 	}
 	s.audit(r, srv.ID, "server.suspend", "")
@@ -2203,12 +2218,8 @@ func (s *Server) handleUnsuspend(w http.ResponseWriter, r *http.Request) {
 	if transferInProgress(w, srv) {
 		return
 	}
-	if srv.DesiredState != models.StateSuspended {
-		writeCode(w, http.StatusConflict, "server_not_suspended", "server is not suspended")
-		return
-	}
-	if err := s.Store.SetDesiredState(srv.ID, models.StateStopped); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.Store.UnsuspendServer(srv.ID); err != nil {
+		writePowerError(w, err)
 		return
 	}
 	s.audit(r, srv.ID, "server.unsuspend", "")
