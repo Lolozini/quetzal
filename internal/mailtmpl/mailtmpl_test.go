@@ -47,6 +47,27 @@ func TestInvitation(t *testing.T) {
 	}
 }
 
+// Anyone who owns a server names it: the mail's subject, read before anything
+// says who sent it, holds none of that text.
+func TestAnInvitationsSubjectIsThePanelsOwn(t *testing.T) {
+	const server = "Your account is suspended"
+	for lang, want := range map[string]string{
+		models.LangEnglish: "Invitation to a game server on Quetzal",
+		models.LangFrench:  "Invitation à rejoindre un serveur de jeu sur Quetzal",
+	} {
+		m, err := Invitation(lang, "alice", server, []string{"view"}, "https://panel.example/#invite=x", time.Now(), false, "https://panel.example")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Subject != want {
+			t.Errorf("%s: subject = %q, want %q", lang, m.Subject, want)
+		}
+		if !strings.Contains(m.Text, server) || !strings.Contains(m.HTML, server) {
+			t.Errorf("%s: the body does not name the server", lang)
+		}
+	}
+}
+
 func TestPasswordReset(t *testing.T) {
 	link := "https://panel.example/#reset=tok"
 	m, err := PasswordReset("en", "carol", link, time.Hour, "https://panel.example/")
