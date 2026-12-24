@@ -1589,7 +1589,7 @@ func sftpSidecar(s *models.Server, t *models.Template, dataPath string) corev1.C
 				corev1.ResourceMemory: resource.MustParse("16Mi"),
 			},
 			Limits: corev1.ResourceList{
-				corev1.ResourceCPU:    resource.MustParse("1"), // some 100 MB/s of transfers
+				corev1.ResourceCPU: resource.MustParse("1"), // some 100 MB/s of transfers
 				// Above what sshd's limits (internal/sshd/limits.go) add up to.
 				corev1.ResourceMemory: resource.MustParse("128Mi"),
 			},

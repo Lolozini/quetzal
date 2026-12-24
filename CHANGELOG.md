@@ -260,7 +260,6 @@ releases may include breaking changes).
   most 18 either way; anything beyond is refused with `quantity_out_of_range`
   before it is computed with. One stored earlier counts as `1Pi`, so its server
   can be stopped and edited, and its managed database host is still reconciled.
-  can be stopped and edited.
 - Stopping, suspending or putting a server to sleep takes its game down by a
   write of its own, before the rest of the pass, whatever else of the server is
   still to be applied. A game that could not be stopped is said to be possibly
