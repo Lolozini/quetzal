@@ -40,6 +40,11 @@ const (
 	pingPeriod = (pongWait * 9) / 10
 	// pollInterval is how often we re-check for a running container while waiting.
 	pollInterval = 1500 * time.Millisecond
+	// A container that has not come up after pollPatience, an image being
+	// pulled or a server that cannot start, is looked for every slowPoll: all
+	// the consoles of a cluster share one client.
+	slowPoll     = 5 * time.Second
+	pollPatience = time.Minute
 	// Match the SFTP live-key check cadence. Input and reattachment also check.
 	revokeInterval  = 5 * time.Second
 	maxInputMessage = 16 * 1024
@@ -51,6 +56,9 @@ type Message struct {
 	// "status", or "error".
 	Type string `json:"type"`
 	Data string `json:"data"`
+	// Code and Params say which "error" it is, as in the API's answers.
+	Code   string         `json:"code,omitempty"`
+	Params map[string]any `json:"params,omitempty"`
 }
 
 // ErrNoPod is FindRunningPod's answer for a server that has no pod at all.
@@ -142,6 +150,7 @@ func runningContainerPod(ctx context.Context, cs kubernetes.Interface, ns, slug 
 // waitForRunningPod blocks until the server's main container is running,
 // returning its pod name, or ctx.Err() if the context is cancelled first.
 func waitForRunningPod(ctx context.Context, cs kubernetes.Interface, ns, slug string) (string, error) {
+	started := time.Now()
 	for {
 		if pod, ok := runningContainerPod(ctx, cs, ns, slug); ok {
 			return pod, nil
@@ -149,9 +158,18 @@ func waitForRunningPod(ctx context.Context, cs kubernetes.Interface, ns, slug st
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
-		case <-time.After(pollInterval):
+		case <-time.After(pollDelay(time.Since(started))):
 		}
 	}
+}
+
+// pollDelay is how long to wait before looking for a container again, having
+// looked for it for that long.
+func pollDelay(waited time.Duration) time.Duration {
+	if waited < pollPatience {
+		return pollInterval
+	}
+	return slowPoll
 }
 
 // Stream wires a WebSocket to a server's console until the client disconnects.

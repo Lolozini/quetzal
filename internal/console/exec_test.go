@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"k8s.io/client-go/tools/remotecommand"
@@ -97,5 +98,14 @@ func TestAFailedCommandsWordsAreBounded(t *testing.T) {
 	got := said("bad name " + strings.Repeat("é", 1<<20))
 	if len(got) > maxStderr+len("…") || !utf8.ValidString(got) || !strings.HasPrefix(got, "bad name éé") {
 		t.Errorf("a long text is kept to %d bytes, valid: %v", len(got), utf8.ValidString(got))
+	}
+}
+
+func TestAContainerThatDoesNotComeIsLookedForLessOften(t *testing.T) {
+	if d := pollDelay(10 * time.Second); d != pollInterval {
+		t.Errorf("at first = %s", d)
+	}
+	if d := pollDelay(2 * time.Minute); d != slowPoll {
+		t.Errorf("after two minutes = %s", d)
 	}
 }

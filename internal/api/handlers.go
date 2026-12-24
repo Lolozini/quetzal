@@ -2186,6 +2186,12 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 		return // Upgrade already wrote the response
 	}
 	defer conn.Close()
+	account := userFrom(r.Context()).ID
+	if !s.work.consoles.take(account, 1, maxConsoles) {
+		refuseConsole(conn)
+		return
+	}
+	defer s.work.consoles.give(account, 1)
 	authorize := func() bool {
 		u, err := s.resolveCurrentUser(r, false)
 		if err != nil || s.twoFactorMissing(u) {

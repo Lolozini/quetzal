@@ -1,5 +1,5 @@
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
-import { ConsoleMessage, consoleSocket, OFFLINE_PHASES } from "../api";
+import { consoleError, ConsoleMessage, consoleSocket, OFFLINE_PHASES } from "../api";
 import { useT } from "../i18n";
 
 interface Line {
@@ -85,7 +85,11 @@ export function Console({ id, phase, visible = true }: { id: number; phase: stri
           const m: ConsoleMessage = JSON.parse(ev.data);
           if (m.type === "stdout") append("", m.data);
           else if (m.type === "status") append("sys", m.data + "\n");
-          else if (m.type === "error") append("err", m.data + "\n");
+          else if (m.type === "error") {
+            append("err", consoleError(m, t) + "\n");
+            // Trying again would be refused again, until the reader acts.
+            if (m.code === "consoles_too_many") stopped = true;
+          }
         } catch {
           /* ignore non-JSON frames */
         }

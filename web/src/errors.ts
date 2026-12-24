@@ -56,6 +56,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   cluster_unknown_target: (t) => t("unknown target cluster"),
   cluster_unreachable: (t) => t("could not reach the server's cluster"),
   confirmation_invalid: (t) => t("invalid or expired confirmation link"),
+  consoles_too_many: (t, p) => t("you already have {max} consoles open; close some, then reload this page", p),
   copy_source_required: (t) => t("choose a file or folder to copy"),
   cpu_invalid: (t, p) => t("Invalid CPU limit: {cpu}.", p),
   cpu_limit_required: (t) => t("A CPU limit is required: the server's owner has a CPU quota."),

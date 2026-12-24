@@ -59,6 +59,9 @@ releases may include breaking changes).
   archives or extractions on one server, which takes 6 in all. One more answers
   429 with `file_requests_too_many` or `file_jobs_too_many`. `HEAD` on a file's
   content or archive answers 405: it read the whole file for nobody.
+- An account can have 20 consoles open; the next one says so and closes
+  (`consoles_too_many`). A console waiting for its server to come up looks for it
+  every five seconds after the first minute, rather than every second and a half.
 
 ### Fixed
 

@@ -38,3 +38,10 @@ test("what another program said follows in the language's punctuation", async (t
   assert.equal(errorMessage(err, translator({})), "invalid cron expression: expected exactly 5 fields");
   assert.match(errorMessage(err, translator(fr)), /^Expression cron invalide\u00a0: expected/);
 });
+
+test("a console's refusal reads in the page's language", async (t) => {
+  const [{ consoleError }, { fr }] = await load(t, "/src/api.ts", "/src/locales/fr.ts");
+  const m = { type: "error", data: "said in English", code: "consoles_too_many", params: { max: 20 } };
+  assert.match(consoleError(m, translator(fr)), /^Vous avez déjà 20 consoles ouvertes/);
+  assert.equal(consoleError({ type: "error", data: "as it came" }, translator(fr)), "as it came");
+});

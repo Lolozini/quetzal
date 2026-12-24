@@ -1341,6 +1341,9 @@ paths:
         Incoming messages are limited to 16 KiB (close code 1009). Credentials
         and permissions are rechecked before input and periodically while idle;
         revoked or expired access closes the connection with code 1008.
+        An account has at most 20 consoles open: one more receives an `error`
+        message with the code `consoles_too_many`, then close code 1013. An
+        `error` message may carry `code` and `params`, as an Error does.
       responses:
         "101": { description: Switching Protocols (WebSocket) }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -2820,6 +2823,7 @@ components:
         - cluster_unreachable
         - confirmation_invalid
         - conflict
+        - consoles_too_many
         - copy_source_required
         - cpu_invalid
         - cpu_limit_required

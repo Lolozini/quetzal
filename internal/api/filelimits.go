@@ -3,8 +3,12 @@ package api
 import (
 	"net/http"
 	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
 
 	"github.com/lolozini/quetzal/internal/apierr"
+	"github.com/lolozini/quetzal/internal/console"
 	"github.com/lolozini/quetzal/internal/models"
 )
 
@@ -26,6 +30,9 @@ const (
 	// be tried again (see maxRetriableWrite). One that finds no room is sent
 	// on as it comes, with a single try.
 	writeBufferTotal = 64 << 20
+	// maxConsoles bounds the consoles one account has open. Each looks for its
+	// server's container until there is one.
+	maxConsoles = 20
 )
 
 // inFlight counts what is under way for each key. The zero value is ready.
@@ -64,6 +71,7 @@ type workLimits struct {
 	files       inFlight[uint] // by account
 	jobs        inFlight[serverJobs]
 	writeBuffer inFlight[struct{}]
+	consoles    inFlight[uint] // by account
 }
 
 // fileAuth is auth for the routes that work on a server's files.
@@ -95,6 +103,17 @@ func (s *Server) fileJob(w http.ResponseWriter, r *http.Request, srv *models.Ser
 	writeErr(w, http.StatusTooManyRequests, apierr.Newf("file_jobs_too_many", apierr.Params{"max": maxFileJobsEach, "total": maxFileJobs},
 		"too many copies, archives or extractions under way on this server: at most %d for an account and %d in all; wait for one to end", maxFileJobsEach, maxFileJobs))
 	return nil, false
+}
+
+// refuseConsole tells the page behind conn that its account has too many
+// consoles open. A browser shows its page nothing of a refused upgrade, so this
+// is said on the socket, which then closes with 1013 ("try again later").
+func refuseConsole(conn *websocket.Conn) {
+	e := apierr.Newf("consoles_too_many", apierr.Params{"max": maxConsoles},
+		"you already have %d consoles open; close some, then reload this page", maxConsoles)
+	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	_ = conn.WriteJSON(console.Message{Type: "error", Data: e.Message, Code: e.Code, Params: e.Params})
+	_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseTryAgainLater, e.Code))
 }
 
 // downloadOnly refuses HEAD, which GET routes take too: answering it would read
