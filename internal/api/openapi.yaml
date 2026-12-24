@@ -2855,6 +2855,7 @@ components:
         - event_type_unknown
         - expose_type_invalid
         - expose_without_ports
+        - file_access_changed
         - file_name_duplicate
         - file_name_invalid
         - files_required

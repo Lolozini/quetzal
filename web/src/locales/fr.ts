@@ -1080,6 +1080,7 @@ export const fr: Record<string, string> = {
   "Unknown event type: {type}.": "Type d’événement inconnu : {type}.",
   "Invalid exposure type: {type}.": "Type d’exposition invalide : {type}.",
   "cannot publish a server that declares no ports": "Un serveur sans port ne peut pas être publié.",
+  "stopped: you no longer have access to this server's files, or the server was suspended, restored or moved meanwhile": "Interrompu : vous n’avez plus accès aux fichiers de ce serveur, ou il a été suspendu, restauré ou déplacé entre-temps.",
   "{name} is given twice.": "{name} est indiqué deux fois.",
   "Invalid file name: {name}.": "Nom de fichier invalide : {name}.",
   "no files given": "Aucun fichier n’est indiqué.",

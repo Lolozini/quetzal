@@ -101,6 +101,8 @@ func (h *uploadHarness) run(ctx context.Context, _ kubernetes.Interface, _ *rest
 	c.Stdin, c.Stdout, c.Stderr = stdin, stdout, &stderr
 	if c.Stdin == nil {
 		c.Stdin = strings.NewReader("")
+	} else {
+		c.Stdin = errorIsEOF{stdin}
 	}
 	err := c.Run()
 	var ee *exec.ExitError
@@ -108,6 +110,17 @@ func (h *uploadHarness) run(ctx context.Context, _ kubernetes.Interface, _ *rest
 		return &console.ExitError{Err: utilexec.CodeExitError{Err: err, Code: ee.ExitCode()}, Stderr: stderr.String()}
 	}
 	return err
+}
+
+// errorIsEOF ends where r fails, as the exec's input does in the pod.
+type errorIsEOF struct{ r io.Reader }
+
+func (e errorIsEOF) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err != nil {
+		err = io.EOF
+	}
+	return n, err
 }
 
 func uploadUser(t *testing.T, st *store.Store, name string) *models.User {

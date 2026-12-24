@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/lolozini/quetzal/internal/apierr"
-	"github.com/lolozini/quetzal/internal/console"
 )
 
 // File operations beyond the one-path basics: copying, acting on several
@@ -77,7 +76,7 @@ func (s *Server) handleBulkDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), fileJobTimeout)
 	defer cancel()
-	if err := console.Exec(ctx, cs, cfg, srv.Namespace, pod, cmd, nil, io.Discard); err != nil {
+	if err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, io.Discard); err != nil {
 		writeFileOpError(w, "delete failed", err)
 		return
 	}
@@ -116,7 +115,7 @@ func (s *Server) handleBulkMove(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), fileJobTimeout)
 	defer cancel()
-	if err := console.Exec(ctx, cs, cfg, srv.Namespace, pod, cmd, nil, io.Discard); err != nil {
+	if err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, io.Discard); err != nil {
 		writeFileOpError(w, "move failed", err)
 		return
 	}
@@ -181,7 +180,7 @@ func (s *Server) handleCopyFile(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), fileJobTimeout)
 	defer cancel()
 	var out strings.Builder
-	if err := console.Exec(ctx, cs, cfg, srv.Namespace, pod, cmd, nil, &out); err != nil {
+	if err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, &out); err != nil {
 		writeFileOpError(w, "copy failed", err)
 		return
 	}
@@ -211,7 +210,7 @@ func (s *Server) handleCompressFiles(w http.ResponseWriter, r *http.Request) {
 	cmd := append(fileCommand(root, "compress", jail(root, req.Root), name), req.Files...)
 	ctx, cancel := context.WithTimeout(r.Context(), fileJobTimeout)
 	defer cancel()
-	if err := console.Exec(ctx, cs, cfg, srv.Namespace, pod, cmd, nil, io.Discard); err != nil {
+	if err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, io.Discard); err != nil {
 		writeFileOpError(w, "archive failed", err)
 		return
 	}
@@ -272,7 +271,7 @@ func (s *Server) handleDecompressFile(w http.ResponseWriter, r *http.Request) {
 	cmd := fileCommand(root, "decompress", jail(root, req.Path), format)
 	ctx, cancel := context.WithTimeout(r.Context(), fileJobTimeout)
 	defer cancel()
-	if err := console.Exec(ctx, cs, cfg, srv.Namespace, pod, cmd, nil, io.Discard); err != nil {
+	if err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, io.Discard); err != nil {
 		writeFileOpError(w, "extract failed", err)
 		return
 	}

@@ -1,0 +1,184 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"path"
+	"strconv"
+	"sync"
+	"time"
+
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+
+	"github.com/lolozini/quetzal/internal/apierr"
+	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/store"
+)
+
+// fileContext decides whether a request may touch a server's files when the
+// request arrives. A request lasts as long as its body takes to come, or its
+// answer to be read: hours, for a world. What was true at its start is asked
+// again before each command it runs in the server's pod, and while one runs, as
+// the console and SFTP do for their open sessions.
+
+// fileWatchInterval is how often a running file operation is checked. It is the
+// cadence of the console and of SFTP. A variable for the tests.
+var fileWatchInterval = 5 * time.Second
+
+// fileWatchFailures is how many checks in a row may fail to get an answer from
+// the database before the operation is stopped: one hiccup does not cut a
+// download that has been running for an hour.
+const fileWatchFailures = 3
+
+var errFileAccessChanged = apierr.New("file_access_changed", "stopped: you no longer have access to this server's files, or the server was suspended, restored or moved meanwhile")
+
+// fileAccessStands asks again what fileContext asked. The error is a database
+// that did not answer.
+func (s *Server) fileAccessStands(r *http.Request, srv *models.Server) (bool, error) {
+	u, err := s.resolveCurrentUser(r, false)
+	if err != nil {
+		return false, unlessNotFound(err)
+	}
+	now, err := s.Store.GetServer(srv.ID)
+	if err != nil {
+		return false, unlessNotFound(err)
+	}
+	if s.twoFactorMissing(u) || !s.can(u, now, models.PermFiles) ||
+		now.DesiredState == models.StateSuspended && !u.HasAdminPerm(models.AdminPermServers) ||
+		now.ClusterID != srv.ClusterID || now.Transfer != nil {
+		return false, nil
+	}
+	restoring, err := s.Store.HasActiveRestore(srv.ID)
+	return err == nil && !restoring, err
+}
+
+func unlessNotFound(err error) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+// fileExec runs a command of r's in the data manager of srv, for as long as r
+// may touch its files. It returns errFileAccessChanged when that is over.
+func (s *Server) fileExec(ctx context.Context, r *http.Request, srv *models.Server, cs kubernetes.Interface, cfg *rest.Config, pod string, cmd []string, stdin io.Reader, stdout io.Writer) error {
+	if ok, err := s.fileAccessStands(r, srv); err != nil {
+		return err
+	} else if !ok {
+		return errFileAccessChanged
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	// The exec waits for a write under way. Undone before cancel above, so that
+	// the connection's next request does not inherit the interruption.
+	if out, ok := stdout.(interface{ interrupt() }); ok {
+		defer context.AfterFunc(ctx, out.interrupt)()
+	}
+	go func() {
+		t := time.NewTicker(fileWatchInterval)
+		defer t.Stop()
+		failures := 0
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+			ok, err := s.fileAccessStands(r, srv)
+			if err != nil {
+				failures++
+			} else {
+				failures = 0
+			}
+			if err == nil && !ok || failures >= fileWatchFailures {
+				cancel(errFileAccessChanged)
+				return
+			}
+		}
+	}()
+	err := s.podExec(ctx, cs, cfg, srv.Namespace, pod, cmd, stdin, stdout)
+	if err != nil && errors.Is(context.Cause(ctx), errFileAccessChanged) {
+		return errFileAccessChanged
+	}
+	return err
+}
+
+// bodyReader counts what a request's body delivered and keeps why it ended. The
+// exec takes a body that broke off for one that ended.
+type bodyReader struct {
+	r io.Reader
+
+	mu  sync.Mutex
+	n   int64
+	err error // nil until the body ends
+}
+
+func (b *bodyReader) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.n += int64(n)
+	if err != nil {
+		b.err = err
+	}
+	return n, err
+}
+
+var errBodyCutShort = apierr.New("body_unreadable", "could not read body")
+
+// whole is how long the body was, once it has been read to its end.
+func (b *bodyReader) whole() (int64, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.err == nil || !errors.Is(b.err, io.EOF) {
+		var tooLarge *http.MaxBytesError
+		if errors.As(b.err, &tooLarge) {
+			return 0, tooLarge
+		}
+		return 0, errBodyCutShort
+	}
+	return b.n, nil
+}
+
+// spoolBody gathers a body in a temporary file of the server's volume, as an
+// upload in pieces does, then finishes it: puts it in place as the file dst, or
+// unpacks it into the directory dst when format names an archive's. The helper
+// reads a body that broke off, or whose request was stopped, like one that
+// ended; finishing apart leaves such a body without effect.
+func (s *Server) spoolBody(ctx context.Context, r *http.Request, srv *models.Server, cs kubernetes.Interface, cfg *rest.Config, pod, root, dst, format string, body io.Reader) (err error) {
+	id, err := newUploadID()
+	if err != nil {
+		return err
+	}
+	tmp := dst + ".quetzal-part-" + id
+	if format != "" {
+		tmp = path.Join(dst, ".quetzal-upload-"+id)
+		if err := s.fileExec(ctx, r, srv, cs, cfg, pod, fileCommand(root, "upload-check", dst, models.UploadArchive), nil, io.Discard); err != nil {
+			return err
+		}
+	}
+	defer func() {
+		if err != nil {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fileOpTimeout)
+			defer cancel()
+			_ = s.podExec(ctx, cs, cfg, srv.Namespace, pod, fileCommand(root, "upload-remove", tmp), nil, io.Discard)
+		}
+	}()
+	in := &bodyReader{r: body}
+	if err := s.fileExec(ctx, r, srv, cs, cfg, pod, fileCommand(root, "upload-append", tmp, "0"), in, io.Discard); err != nil {
+		return err
+	}
+	n, err := in.whole()
+	if err != nil {
+		return err
+	}
+	size := strconv.FormatInt(n, 10)
+	cmd := fileCommand(root, "upload-finish-file", tmp, dst, size)
+	if format != "" {
+		cmd = fileCommand(root, "upload-finish-archive", tmp, dst, size, format)
+	}
+	return s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, io.Discard)
+}

@@ -65,6 +65,7 @@ func (s *Server) uploadTemp(root string, u *models.FileUpload) string {
 }
 
 // podExec runs a command in a pod; tests replace it with the real local helper.
+// What a request asks for goes through fileExec.
 func (s *Server) podExec(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, ns, pod string, cmd []string, stdin io.Reader, stdout io.Writer) error {
 	if s.execHook != nil {
 		return s.execHook(ctx, cs, cfg, ns, pod, cmd, stdin, stdout)
@@ -148,7 +149,7 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), fileOpTimeout)
 	defer cancel()
-	if err := s.podExec(ctx, cs, cfg, srv.Namespace, pod,
+	if err := s.fileExec(ctx, r, srv, cs, cfg, pod,
 		fileCommand(root, "upload-check", jail(root, req.Path), kind), nil, io.Discard); err != nil {
 		writeFileOpError(w, "upload refused", err)
 		return
@@ -215,7 +216,7 @@ func (s *Server) handleGetUpload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	got, err := s.uploadReceived(r.Context(), cs, cfg, srv.Namespace, pod, root, up)
+	got, err := s.uploadReceived(r, srv, cs, cfg, pod, root, up)
 	if err != nil {
 		writeFileOpError(w, "could not read the upload", err)
 		return
@@ -223,11 +224,11 @@ func (s *Server) handleGetUpload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, uploadView{FileUpload: up, Received: got, ChunkMax: maxUploadChunk})
 }
 
-func (s *Server) uploadReceived(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, ns, pod, root string, up *models.FileUpload) (int64, error) {
-	ctx, cancel := context.WithTimeout(ctx, fileOpTimeout)
+func (s *Server) uploadReceived(r *http.Request, srv *models.Server, cs kubernetes.Interface, cfg *rest.Config, pod, root string, up *models.FileUpload) (int64, error) {
+	ctx, cancel := context.WithTimeout(r.Context(), fileOpTimeout)
 	defer cancel()
 	var out strings.Builder
-	if err := s.podExec(ctx, cs, cfg, ns, pod,
+	if err := s.fileExec(ctx, r, srv, cs, cfg, pod,
 		fileCommand(root, "upload-size", s.uploadTemp(root, up)), nil, &out); err != nil {
 		return 0, err
 	}
@@ -266,7 +267,7 @@ func (s *Server) handlePutUploadChunk(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), uploadChunkTimeout)
 	defer cancel()
 	var out strings.Builder
-	err = s.podExec(ctx, cs, cfg, srv.Namespace, pod,
+	err = s.fileExec(ctx, r, srv, cs, cfg, pod,
 		fileCommand(root, "upload-append", s.uploadTemp(root, up), strconv.FormatInt(offset, 10)),
 		http.MaxBytesReader(w, r.Body, n), &out)
 	got, perr := strconv.ParseInt(strings.TrimSpace(out.String()), 10, 64)
@@ -305,7 +306,7 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
-	err := s.podExec(ctx, cs, cfg, srv.Namespace, pod, cmd, nil, io.Discard)
+	err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, io.Discard)
 	var ex *console.ExitError
 	if errors.As(err, &ex) && ex.Code() == fileOpConflict {
 		// Not all there yet: the upload stays, to be completed.
@@ -313,7 +314,7 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusConflict, "upload_incomplete", strings.TrimSpace(ex.Stderr))
 		return
 	}
-	if err != nil && up.Kind == models.UploadFile {
+	if errors.Is(err, errFileAccessChanged) || err != nil && up.Kind == models.UploadFile {
 		// Everything arrived; only the last step failed, such as the
 		// destination's directory being removed meanwhile. The upload stays,
 		// so that finishing can be tried again rather than sending it all

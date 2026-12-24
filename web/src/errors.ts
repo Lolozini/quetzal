@@ -93,6 +93,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   event_type_unknown: (t, p) => t("Unknown event type: {type}.", p),
   expose_type_invalid: (t, p) => t("Invalid exposure type: {type}.", p),
   expose_without_ports: (t) => t("cannot publish a server that declares no ports"),
+  file_access_changed: (t) => t("stopped: you no longer have access to this server's files, or the server was suspended, restored or moved meanwhile"),
   file_name_duplicate: (t, p) => t("{name} is given twice.", p),
   file_name_invalid: (t, p) => t("Invalid file name: {name}.", p),
   files_required: (t) => t("no files given"),

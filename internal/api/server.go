@@ -55,7 +55,7 @@ type Server struct {
 	// DataReadyTimeout bounds how long file access waits for the data-manager pod
 	// to be ready (0 = defaultDataReadyTimeout). Overridable in tests.
 	DataReadyTimeout time.Duration
-	// execHook replaces console.Exec for the upload handlers; tests run the
+	// execHook replaces console.Exec for the file handlers; tests run the
 	// scripts locally with it.
 	execHook func(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, ns, pod string, cmd []string, stdin io.Reader, stdout io.Writer) error
 	// Secure marks cookies Secure (set when served over HTTPS).
