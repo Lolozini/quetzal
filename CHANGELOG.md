@@ -92,6 +92,8 @@ releases may include breaking changes).
   server's channels that stay more than half an hour behind skip to the present,
   and say so in the panel. A restart no longer sends a channel again
   what it had already received.
+- The panel hangs up on a mail server whose replies go on past 256 KiB, and on a
+  webhook whose response headers go past 64 KiB.
 
 ### Security
 

@@ -310,6 +310,30 @@ func greetingError(addr, mode string, err error) error {
 	return err
 }
 
+// maxSMTPReplies bounds what a mail server may say in one conversation, its TLS
+// handshake included: many times what a delivery to a long list of recipients
+// takes. net/smtp keeps the reply it is reading whole, and has no bound of its
+// own.
+const maxSMTPReplies = 256 << 10
+
+// boundedConn ends a connection whose other side has sent more than left bytes.
+type boundedConn struct {
+	net.Conn
+	left int
+}
+
+func (c *boundedConn) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		return 0, permanent(fmt.Errorf("email: the server's replies are longer than %d KiB", maxSMTPReplies>>10))
+	}
+	if len(p) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.Conn.Read(p)
+	c.left -= n
+	return n, err
+}
+
 // SendMail sends a plain-text email through trusted, operator-configured SMTP
 // settings in cfg (host, port, username, password, from, tls). Internal relays
 // are allowed. Never pass a tenant-selected endpoint here; use the dispatcher.
@@ -412,6 +436,7 @@ func send(ctx context.Context, cfg map[string]string, to []string, m Mail, trust
 	if err != nil {
 		return err
 	}
+	conn = &boundedConn{Conn: conn, left: maxSMTPReplies}
 	// net/smtp takes no context, so bound the whole conversation with a socket
 	// deadline. Without it a server that accepts the connection then stalls would
 	// block its lane forever.

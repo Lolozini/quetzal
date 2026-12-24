@@ -135,6 +135,8 @@ const maxRetryAfter = 10 * time.Second
 
 // New returns a dispatcher with homelab-sane defaults.
 func New(st Store) *Dispatcher {
+	transport := safefetch.SafeTransport()
+	transport.MaxResponseHeaderBytes = 64 << 10 // the body is bounded in doExpect2xx
 	return &Dispatcher{
 		Store:    st,
 		Interval: 15 * time.Second,
@@ -146,7 +148,7 @@ func New(st Store) *Dispatcher {
 		// re-checks every redirect hop. External endpoints are unaffected.
 		Client: &http.Client{
 			Timeout:       10 * time.Second,
-			Transport:     safefetch.SafeTransport(),
+			Transport:     transport,
 			CheckRedirect: safefetch.CheckRedirect,
 		},
 		Logger:   log.Default(),
