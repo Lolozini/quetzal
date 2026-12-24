@@ -1,13 +1,17 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"strings"
 	"testing"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/notify"
 	"github.com/lolozini/quetzal/internal/store"
 )
 
@@ -206,5 +210,29 @@ func TestWithMailATakenAddressGetsTheSameAnswer(t *testing.T) {
 	}
 	if got, _ := st.GetUserByUsername("bob"); got.Email != "" {
 		t.Errorf("bob took alice's address: %q", got.Email)
+	}
+}
+
+// Whoever asks for a confirmation mail hears that it did not leave, not how the
+// panel talks to its mail server.
+func TestAFailedConfirmationDoesNotShowTheMailServer(t *testing.T) {
+	ts, _, st, s, _ := newTestServerFull(t)
+	mailReady(t, st)
+	makeUser(t, st, "alice", "alicepw12", "")
+	c := loginAs(t, ts.URL, "alice", "alicepw12")
+	for _, f := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{errors.New("dial tcp 10.0.0.25:587: connect: connection refused"), http.StatusBadGateway, "confirmation_not_sent"},
+		{&notify.RecipientError{Err: errors.New("550 no such mailbox")}, http.StatusBadRequest, "mail_address_refused"},
+	} {
+		s.Mailer = func(context.Context, map[string]string, []string, notify.Mail) error { return f.err }
+		r := put(t, c, ts.URL+"/api/me/email", map[string]string{"email": "a@example.com", "password": "alicepw12"})
+		b, _ := io.ReadAll(r.Body)
+		if r.StatusCode != f.status || !strings.Contains(string(b), f.code) || strings.Contains(string(b), "10.0.0.25") {
+			t.Errorf("%v: answered %d %s, want %d %s", f.err, r.StatusCode, b, f.status, f.code)
+		}
 	}
 }

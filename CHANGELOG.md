@@ -224,6 +224,8 @@ releases may include breaking changes).
   an address that an account gave itself while the panel could send mail but had
   no public URL to confirm it by. The account confirms it once there is one.
   Addresses set before the upgrade, or by an administrator, are not concerned.
+- A confirmation mail that could not be sent is said without the exchange with
+  the mail server, which is in the apiserver's log (`confirmation_not_sent`).
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)

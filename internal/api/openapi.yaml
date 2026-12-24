@@ -2847,6 +2847,7 @@ components:
         - cluster_unknown_target
         - cluster_unreachable
         - confirmation_invalid
+        - confirmation_not_sent
         - conflict
         - copy_source_required
         - cpu_invalid

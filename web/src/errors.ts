@@ -62,6 +62,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   cluster_unknown: (t, p) => t("Unknown cluster: {cluster}.", p),
   cluster_unknown_target: (t) => t("unknown target cluster"),
   cluster_unreachable: (t) => t("could not reach the server's cluster"),
+  confirmation_not_sent: (t) => t("The confirmation mail could not be sent. An administrator can check the email settings."),
   confirmation_invalid: (t) => t("invalid or expired confirmation link"),
   copy_source_required: (t) => t("choose a file or folder to copy"),
   cpu_invalid: (t, p) => t("Invalid CPU limit: {cpu}.", p),

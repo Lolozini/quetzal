@@ -986,6 +986,7 @@ export const fr: Record<string, string> = {
   "cannot demote the last admin": "Le dernier administrateur ne peut pas être rétrogradé.",
   "cannot delete the last admin": "Le dernier administrateur ne peut pas être supprimé.",
   "cannot delete your own account": "Vous ne pouvez pas supprimer votre propre compte.",
+  "The confirmation mail could not be sent. An administrator can check the email settings.": "Le mail de confirmation n’a pas pu être envoyé. Un administrateur peut vérifier les réglages de messagerie.",
   "The two-factor setup was started again meanwhile. Start over, with the new code to scan.": "La mise en place de la double authentification a été relancée entre-temps. Recommencez, avec le nouveau code à scanner.",
   "two-factor authentication is already enabled": "L’authentification à deux facteurs est déjà activée.",
   "two-factor authentication is not enabled": "L’authentification à deux facteurs n’est pas activée.",

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/lolozini/quetzal/internal/auth"
 	"github.com/lolozini/quetzal/internal/mailtmpl"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/notify"
 	"github.com/lolozini/quetzal/internal/store"
 )
 
@@ -54,7 +56,16 @@ func (s *Server) sendEmailConfirmation(w http.ResponseWriter, r *http.Request, c
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	if err := s.Mailer(ctx, cfg, []string{address}, m); err != nil {
-		writeErr(w, http.StatusBadGateway, apierr.Detail("mail_send_failed", "could not send the confirmation mail", err))
+		// The conversation with the panel's mail server, its address included, is
+		// for the panel's log: whoever asks only has an account. What the server
+		// says of the address they gave is theirs to know.
+		log.Printf("confirmation mail for user %d: send: %v", u.ID, err)
+		var rcpt *notify.RecipientError
+		if errors.As(err, &rcpt) {
+			writeErr(w, http.StatusBadRequest, apierr.Detail("mail_address_refused", "the mail server refused this address", rcpt.Err))
+			return false
+		}
+		writeCode(w, http.StatusBadGateway, "confirmation_not_sent", "the confirmation mail could not be sent; an administrator can check the email settings")
 		return false
 	}
 	if err := s.Store.StartEmailConfirmation(&models.EmailConfirmation{
