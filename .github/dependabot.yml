@@ -10,6 +10,11 @@ updates:
     groups:
       go:
         update-types: [minor, patch]
+    ignore:
+      # A minor release of the Kubernetes modules only builds with the
+      # controller-runtime made for it, whose update brings them along.
+      - dependency-name: "k8s.io/*"
+        update-types: ["version-update:semver-minor"]
     labels: [dependencies]
     commit-message:
       prefix: chore
