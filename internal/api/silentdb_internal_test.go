@@ -1,12 +1,17 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -76,5 +81,83 @@ func TestAnUploadEndingUnderASilentDatabaseWaitsForIt(t *testing.T) {
 				t.Errorf("f.txt was put in place unchecked: %q", b)
 			}
 		})
+	}
+}
+
+// A database that does not answer is not a session that ended: the page would
+// send its reader back to the sign-in form, and drop the upload it was sending
+// in pieces, for the time of a restart.
+func TestASilentDatabaseIsNotASessionThatEnded(t *testing.T) {
+	h, c := newUploadHarness(t)
+	silent := h.silence(t)
+	about := h.ts.URL + "/api/me"
+
+	silent.Store(true)
+	if code, out := send(t, c, http.MethodGet, about, nil, ""); code != http.StatusServiceUnavailable || out["code"] != "unavailable" {
+		t.Errorf("with a silent database: %d %v, want 503 unavailable", code, out)
+	}
+	// A key is not said to be unknown either, where only a session is taken.
+	keyed := func() (int, map[string]any) {
+		req, _ := http.NewRequest(http.MethodPost, h.ts.URL+"/api/apikeys", strings.NewReader(`{"name":"k"}`))
+		req.Header.Set("Authorization", "Bearer "+apiKeyPrefix+"unknown")
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		return res.StatusCode, out
+	}
+	if code, out := keyed(); code != http.StatusServiceUnavailable || out["code"] != "unavailable" {
+		t.Errorf("a key, with a silent database: %d %v, want 503 unavailable", code, out)
+	}
+	silent.Store(false)
+	if code, out := send(t, c, http.MethodGet, about, nil, ""); code != http.StatusOK {
+		t.Errorf("once it answers again: %d %v", code, out)
+	}
+	if code, out := keyed(); code != http.StatusUnauthorized || out["code"] != "authentication_required" {
+		t.Errorf("an unknown key: %d %v, want 401 authentication_required", code, out)
+	}
+	// A session that is gone is still said to be.
+	if err := h.st.DB().Exec("DELETE FROM sessions").Error; err != nil {
+		t.Fatal(err)
+	}
+	if code, out := send(t, c, http.MethodGet, about, nil, ""); code != http.StatusUnauthorized || out["code"] != "authentication_required" {
+		t.Errorf("without a session: %d %v, want 401 authentication_required", code, out)
+	}
+	if code, out := send(t, http.DefaultClient, http.MethodGet, about, nil, ""); code != http.StatusUnauthorized || out["code"] != "authentication_required" {
+		t.Errorf("without a cookie: %d %v, want 401 authentication_required", code, out)
+	}
+}
+
+// What the panel writes when the database is silent is one line, whatever the
+// path asked for.
+func TestASilentDatabaseIsOneLogLine(t *testing.T) {
+	h, c := newUploadHarness(t)
+	silent := h.silence(t)
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	silent.Store(true)
+	code, _ := send(t, c, http.MethodGet, h.ts.URL+"/api/servers/a%0APOST%20%2Fapi%2Flogin%20200%1B%5B2J", nil, "")
+	silent.Store(false)
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("with a silent database: %d, want 503", code)
+	}
+	written := out.String()
+	if !strings.Contains(written, "could not read who sends") {
+		t.Fatalf("nothing was written: %q", written)
+	}
+	stamped := regexp.MustCompile(`^\d{4}/\d{2}/\d{2} `)
+	for _, line := range strings.Split(strings.TrimSpace(written), "\n") {
+		if !stamped.MatchString(line) {
+			t.Errorf("a line of the log was written by the request: %q", line)
+		}
+	}
+	if strings.ContainsRune(written, '\x1b') {
+		t.Errorf("the log carries a control character: %q", written)
 	}
 }

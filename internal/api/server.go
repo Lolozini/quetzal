@@ -588,7 +588,7 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 func (s *Server) admit(w http.ResponseWriter, r *http.Request, recordUse bool) (*models.User, bool) {
 	user, err := s.resolveCurrentUser(r, recordUse)
 	if err != nil {
-		writeCode(w, http.StatusUnauthorized, "authentication_required", "authentication required")
+		refuseUnknown(w, r, err)
 		return nil, false
 	}
 	// A panel that requires a second factor must not be usable without one.
@@ -607,6 +607,20 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request, recordUse bool) (
 		return nil, false
 	}
 	return user, true
+}
+
+// refuseUnknown answers a request whose sender could not be read. A database
+// that did not answer is not a session that ended: said as one, the page sends
+// its reader back to the sign-in form, and drops the upload it was sending in
+// pieces, for the time of a restart.
+func refuseUnknown(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, store.ErrNotFound) {
+		writeCode(w, http.StatusUnauthorized, "authentication_required", "authentication required")
+		return
+	}
+	log.Printf("could not read who sends %s %s: %v", r.Method, r.URL.EscapedPath(), err)
+	w.Header().Set("Retry-After", "5")
+	writeError(w, http.StatusServiceUnavailable, "the panel's database is not answering; try again in a moment")
 }
 
 // streamedBodies are the routes whose body is a file, passed on as it comes.
@@ -644,7 +658,7 @@ func (s *Server) sessionAuth(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if viaAPIKey(r) {
 			if _, err := s.resolveCurrentUser(r, false); err != nil {
-				writeCode(w, http.StatusUnauthorized, "authentication_required", "authentication required")
+				refuseUnknown(w, r, err)
 				return
 			}
 			writeCode(w, http.StatusForbidden, "session_required", "this needs a signed-in session: an API key cannot change the account's address, password, two-factor setting or keys")

@@ -140,6 +140,9 @@ releases may include breaking changes).
   suspended, restored or moved, and with `file_access_unchecked` (503) when the
   database has not answered for two minutes. An archive or a file of unknown length whose
   sending breaks off is dropped; what had arrived of it was kept.
+- The API answers 503 while the panel's database does not answer, the time of
+  its restart for one, where it answered 401: the page sent its reader back to
+  the sign-in form, and dropped the upload it was sending.
 - Connections to SFTP that never sign in no longer keep the others out: past 64,
   a new one takes the place of an older one. A directory is read as the client
   asks for it, so a very large one no longer takes the SFTP server's memory.
