@@ -2206,31 +2206,47 @@ type wakeRequest struct {
 	Token string `json:"token"`
 }
 
-// handleWake is the wake-on-connect callback from a server's activator: a valid
-// per-server token wakes a hibernated, wake-on-connect server. It always answers
-// 204 for any well-formed request — an unknown slug and a bad token are
-// indistinguishable, so a pod on the cluster (e.g. an untrusted game container)
-// can't probe which servers exist.
-func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
-	if ip := s.clientIP(r); !s.InternalLimiter.Allow(ip) {
-		tooManyRequests(w, s.InternalLimiter.RetryAfter(ip))
-		return
-	}
+// callbackServer reads an activator's callback and returns the server it is
+// for, or answers it: with 204 when the token is not that server's, or there is
+// no such server any more, so that a pod on the cluster (an untrusted game
+// container, say) cannot probe which servers exist.
+//
+// The token is checked before anything is counted or read. Calls with a good
+// one count for their server; the others for their address, which activators
+// may share with whoever sends them.
+func (s *Server) callbackServer(w http.ResponseWriter, r *http.Request, what string) *models.Server {
 	var req wakeRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
-		return
+		return nil
+	}
+	good := hmac.Equal([]byte(req.Token), []byte(crypto.WakeToken(s.WakeKey, req.Slug)))
+	key := "server:" + req.Slug
+	if !good {
+		key = "address:" + s.clientIP(r)
+	}
+	if !s.InternalLimiter.Allow(key) {
+		tooManyRequests(w, s.InternalLimiter.RetryAfter(key))
+		return nil
+	}
+	if !good {
+		log.Printf("%s: invalid token for %.63q", what, req.Slug)
+		w.WriteHeader(http.StatusNoContent)
+		return nil
 	}
 	srv, err := s.Store.GetServerBySlug(req.Slug)
 	if err != nil {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	want := crypto.WakeToken(s.WakeKey, srv.Slug)
-	if !hmac.Equal([]byte(req.Token), []byte(want)) {
-		// Don't reveal that the slug exists; log for operators and no-op.
-		log.Printf("wake: invalid token for %q", srv.Slug)
-		w.WriteHeader(http.StatusNoContent)
+	return srv
+}
+
+// handleWake is the wake-on-connect callback from a server's activator: a valid
+// per-server token wakes a hibernated, wake-on-connect server.
+func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
+	srv := s.callbackServer(w, r, "wake")
+	if srv == nil {
 		return
 	}
 	if srv.Hibernation.WakesOnConnect() && srv.Hibernated {
@@ -2247,18 +2263,8 @@ func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
 // server's idle timer (LastActiveAt). This is how UDP activity is measured —
 // /proc/net/tcp can't see it. Always 204 (no existence leak).
 func (s *Server) handleActive(w http.ResponseWriter, r *http.Request) {
-	if ip := s.clientIP(r); !s.InternalLimiter.Allow(ip) {
-		tooManyRequests(w, s.InternalLimiter.RetryAfter(ip))
-		return
-	}
-	var req wakeRequest
-	if err := decodeJSON(r, &req); err != nil {
-		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
-		return
-	}
-	srv, err := s.Store.GetServerBySlug(req.Slug)
-	if err != nil {
-		w.WriteHeader(http.StatusNoContent)
+	srv := s.callbackServer(w, r, "active")
+	if srv == nil {
 		return
 	}
 	if hmac.Equal([]byte(req.Token), []byte(crypto.WakeToken(s.WakeKey, srv.Slug))) {

@@ -80,7 +80,7 @@ type Server struct {
 	// Rate limiters (per-process). LoginLimiter is keyed by username and counts
 	// the browsers that never signed in to the account, DeviceLimiter by device
 	// cookie and counts those that did (see device.go), AuthIPLimiter by client
-	// address, InternalLimiter by client IP, ForgotLimiter by reset identifier,
+	// address, InternalLimiter by server (see callbackServer), ForgotLimiter by reset identifier,
 	// InviteLimiter by the account sending invitations.
 	// Replaceable in tests.
 	LoginLimiter  *ratelimit.Limiter
