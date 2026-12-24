@@ -14,8 +14,9 @@ automatically on startup.
    wait for it ([where it goes, and how to restore it](INSTALL.md#backing-up-the-panels-database)):
 
    ```sh
-   kubectl -n quetzal create job --from=cronjob/quetzal-db-backup db-before-upgrade
-   kubectl -n quetzal wait --for=condition=Complete --timeout=10m job/db-before-upgrade
+   job="db-before-upgrade-$(date +%s)"   # a name of its own: the last one's Job may still be there
+   kubectl -n quetzal create job --from=cronjob/quetzal-db-backup "$job"
+   kubectl -n quetzal wait --for=condition=Complete --timeout=10m "job/$job"
    ```
 
    Without it, for PostgreSQL, take a normal dump. For SQLite, snapshot the volume

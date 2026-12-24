@@ -474,8 +474,12 @@ To restore, stop the panel (`kubectl -n quetzal scale deploy/quetzal
   writable and `quetzal-db-backup` beside it), delete `/data/quetzal.db-wal` and
   `/data/quetzal.db-shm`, then copy the chosen file over `/data/quetzal.db`. The
   two files belong to the old database, and would damage the restored one.
-- PostgreSQL: `pg_restore --clean --if-exists --no-owner --dbname=<DSN> <file>`,
-  as the panel's own account.
+- PostgreSQL: `pg_restore --clean --if-exists --no-owner --host=<host>
+  --username=<user> --dbname=<database> <file>`, as the panel's own account,
+  its password in `PGPASSWORD` or a `.pgpass` file: in a DSN on the command line,
+  every account of that machine reads it. `--clean` drops what the copy holds
+  and nothing else. To go back over an upgrade, restore into an empty database
+  instead: a table the later version added would stay, rows included.
 
 Start the panel again on the version the copy was taken with, or a later one.
 It then brings the cluster to what the copy says: a server deleted since comes
