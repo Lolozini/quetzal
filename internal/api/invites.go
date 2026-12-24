@@ -90,15 +90,10 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "email_invalid", "invalid email")
 		return
 	}
-	if len(req.Permissions) == 0 {
-		writeCode(w, http.StatusBadRequest, "permission_required", "at least one permission is required")
+	perms, err := cleanPermissions(req.Permissions)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
-	}
-	for _, p := range req.Permissions {
-		if !models.ValidPermission(p) {
-			writeErr(w, http.StatusBadRequest, apierr.Newf("permission_invalid", apierr.Params{"permission": p}, "invalid permission: %s", p))
-			return
-		}
 	}
 	cfg, _ := s.Store.GetSMTPConfig()
 	base := s.publicURL()
@@ -125,7 +120,7 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	inv := &models.ServerInvite{
-		ServerID: srv.ID, Email: email, Permissions: req.Permissions, InvitedBy: u.ID,
+		ServerID: srv.ID, Email: email, Permissions: perms, InvitedBy: u.ID,
 		TokenHash: hashToken(token), ExpiresAt: time.Now().Add(inviteTTL),
 	}
 	if err := s.Store.SetServerInvite(inv); err != nil {
@@ -159,7 +154,7 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	inv.InvitedByName = u.Username
-	s.audit(r, srv.ID, "access.invite", email+": "+strings.Join(req.Permissions, ","))
+	s.audit(r, srv.ID, "access.invite", email+": "+strings.Join(perms, ","))
 	writeJSON(w, http.StatusCreated, inv)
 }
 

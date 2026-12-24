@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -673,6 +674,35 @@ type grantAccessRequest struct {
 	Permissions []string `json:"permissions"`
 }
 
+// cleanPermissions checks the permissions asked for on a server, and returns
+// each once, in the order of models.AllPermissions.
+func cleanPermissions(in []string) ([]string, error) {
+	if len(in) == 0 {
+		return nil, apierr.New("permission_required", "at least one permission is required")
+	}
+	for _, p := range in {
+		if !models.ValidPermission(p) {
+			p = cutText(p, 40)
+			return nil, apierr.Newf("permission_invalid", apierr.Params{"permission": p}, "invalid permission: %s", p)
+		}
+	}
+	var out []string
+	for _, p := range models.AllPermissions {
+		if slices.Contains(in, p) {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// cutText is s, or its first max bytes when it is longer, on a character's end.
+func cutText(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return strings.ToValidUTF8(s[:max], "") + "…"
+}
+
 func (s *Server) handleGrantAccess(w http.ResponseWriter, r *http.Request) {
 	srv, ok := s.requireOwnerOrAdmin(w, r)
 	if !ok {
@@ -692,21 +722,16 @@ func (s *Server) handleGrantAccess(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "user_already_owner", "user already owns this server")
 		return
 	}
-	if len(req.Permissions) == 0 {
-		writeCode(w, http.StatusBadRequest, "permission_required", "at least one permission is required")
+	perms, err := cleanPermissions(req.Permissions)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	for _, p := range req.Permissions {
-		if !models.ValidPermission(p) {
-			writeErr(w, http.StatusBadRequest, apierr.Newf("permission_invalid", apierr.Params{"permission": p}, "invalid permission: %s", p))
-			return
-		}
-	}
-	if err := s.Store.GrantAccess(srv.ID, target.ID, req.Permissions); err != nil {
+	if err := s.Store.GrantAccess(srv.ID, target.ID, perms); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.audit(r, srv.ID, "access.grant", target.Username+": "+strings.Join(req.Permissions, ","))
+	s.audit(r, srv.ID, "access.grant", target.Username+": "+strings.Join(perms, ","))
 	w.WriteHeader(http.StatusNoContent)
 }
 

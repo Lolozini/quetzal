@@ -120,6 +120,8 @@ releases may include breaking changes).
 - `GET /api/notifications/channels` lists the global channels, as documented,
   for an administrator who has the `notifications` permission without
   `servers`; it added the servers' own.
+- A permission named several times in an invitation or a grant counts once, and
+  permissions are kept in one order.
 
 ### Security
 
