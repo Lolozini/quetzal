@@ -1,0 +1,1365 @@
+{
+ "administrator's startup": {
+  "game": {
+   "kind": "Deployment",
+   "apiVersion": "apps/v1",
+   "metadata": {
+    "name": "server",
+    "namespace": "quetzal-srv-custom-ab12",
+    "labels": {
+     "app.kubernetes.io/managed-by": "quetzal",
+     "quetzal.dev/netpol": "restricted",
+     "quetzal.dev/server": "custom-ab12"
+    },
+    "annotations": {
+     "quetzal.dev/pod-spec": "4bf99a2d872dce3e53198ad8"
+    }
+   },
+   "spec": {
+    "replicas": 1,
+    "selector": {
+     "matchLabels": {
+      "quetzal.dev/server": "custom-ab12"
+     }
+    },
+    "template": {
+     "metadata": {
+      "labels": {
+       "app.kubernetes.io/managed-by": "quetzal",
+       "quetzal.dev/netpol": "restricted",
+       "quetzal.dev/server": "custom-ab12"
+      }
+     },
+     "spec": {
+      "volumes": [
+       {
+        "name": "data",
+        "persistentVolumeClaim": {
+         "claimName": "data"
+        }
+       },
+       {
+        "name": "quetzal-passwd",
+        "configMap": {
+         "name": "quetzal-passwd"
+        }
+       }
+      ],
+      "containers": [
+       {
+        "name": "server",
+        "image": "ghcr.io/pterodactyl/steamcmd:debian",
+        "command": [
+         "/bin/sh",
+         "-c",
+         "if command -v bash \u003e/dev/null 2\u003e\u00261; then exec bash -c \"$0\"; else exec sh -c \"$0\"; fi",
+         "echo \"started by $$ at $(date)\"; ./Engine/Binaries/Linux/FactoryServer-Linux-Shipping FactoryGame -Port=${SERVER_PORT} -ReliablePort=${RELIABLE_PORT}"
+        ],
+        "workingDir": "/home/container",
+        "ports": [
+         {
+          "name": "game",
+          "containerPort": 7777,
+          "protocol": "TCP"
+         },
+         {
+          "name": "game-udp",
+          "containerPort": 7777,
+          "protocol": "UDP"
+         },
+         {
+          "name": "reliable",
+          "containerPort": 8888,
+          "protocol": "TCP"
+         }
+        ],
+        "env": [
+         {
+          "name": "RELIABLE_PORT",
+          "value": "8888"
+         },
+         {
+          "name": "SERVER_MEMORY",
+          "value": "8192"
+         },
+         {
+          "name": "SERVER_PORT",
+          "value": "7777"
+         },
+         {
+          "name": "SERVER_IP",
+          "value": "0.0.0.0"
+         },
+         {
+          "name": "TZ",
+          "value": "UTC"
+         },
+         {
+          "name": "STARTUP",
+          "value": "echo \"started by $$ at $(date)\"; ./Engine/Binaries/Linux/FactoryServer-Linux-Shipping FactoryGame -Port=${SERVER_PORT} -ReliablePort=${RELIABLE_PORT}"
+         },
+         {
+          "name": "HOME",
+          "value": "/home/container"
+         }
+        ],
+        "resources": {
+         "limits": {
+          "cpu": "4",
+          "memory": "8602Mi"
+         },
+         "requests": {
+          "cpu": "1",
+          "memory": "8Gi"
+         }
+        },
+        "volumeMounts": [
+         {
+          "name": "data",
+          "mountPath": "/home/container"
+         },
+         {
+          "name": "quetzal-passwd",
+          "readOnly": true,
+          "mountPath": "/etc/passwd",
+          "subPath": "passwd"
+         },
+         {
+          "name": "quetzal-passwd",
+          "readOnly": true,
+          "mountPath": "/etc/group",
+          "subPath": "group"
+         }
+        ],
+        "imagePullPolicy": "IfNotPresent",
+        "securityContext": {
+         "capabilities": {
+          "drop": [
+           "ALL"
+          ]
+         },
+         "allowPrivilegeEscalation": false
+        },
+        "stdin": true
+       }
+      ],
+      "terminationGracePeriodSeconds": 30,
+      "automountServiceAccountToken": false,
+      "securityContext": {
+       "runAsUser": 988,
+       "runAsGroup": 988,
+       "runAsNonRoot": true,
+       "fsGroup": 988,
+       "seccompProfile": {
+        "type": "RuntimeDefault"
+       }
+      },
+      "affinity": {
+       "podAffinity": {
+        "requiredDuringSchedulingIgnoredDuringExecution": [
+         {
+          "labelSelector": {
+           "matchLabels": {
+            "quetzal.dev/data": "custom-ab12"
+           }
+          },
+          "topologyKey": "kubernetes.io/hostname"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "strategy": {
+     "type": "Recreate"
+    }
+   },
+   "status": {}
+  }
+ },
+ "image with its own entrypoint": {
+  "game": {
+   "kind": "Deployment",
+   "apiVersion": "apps/v1",
+   "metadata": {
+    "name": "server",
+    "namespace": "quetzal-srv-entrypoint-ab12",
+    "labels": {
+     "app.kubernetes.io/managed-by": "quetzal",
+     "quetzal.dev/netpol": "restricted",
+     "quetzal.dev/server": "entrypoint-ab12"
+    },
+    "annotations": {
+     "quetzal.dev/pod-spec": "7b69dacb0c97a7d34e385eee"
+    }
+   },
+   "spec": {
+    "replicas": 1,
+    "selector": {
+     "matchLabels": {
+      "quetzal.dev/server": "entrypoint-ab12"
+     }
+    },
+    "template": {
+     "metadata": {
+      "labels": {
+       "app.kubernetes.io/managed-by": "quetzal",
+       "quetzal.dev/netpol": "restricted",
+       "quetzal.dev/server": "entrypoint-ab12"
+      }
+     },
+     "spec": {
+      "volumes": [
+       {
+        "name": "data",
+        "persistentVolumeClaim": {
+         "claimName": "data"
+        }
+       },
+       {
+        "name": "quetzal-passwd",
+        "configMap": {
+         "name": "quetzal-passwd"
+        }
+       }
+      ],
+      "containers": [
+       {
+        "name": "server",
+        "image": "itzg/minecraft-server:latest",
+        "workingDir": "/data",
+        "ports": [
+         {
+          "name": "game",
+          "containerPort": 25565,
+          "protocol": "TCP"
+         }
+        ],
+        "env": [
+         {
+          "name": "EULA",
+          "value": "TRUE"
+         },
+         {
+          "name": "RCON_PASSWORD",
+          "value": "p$$w$rd"
+         },
+         {
+          "name": "TYPE",
+          "value": "PAPER"
+         },
+         {
+          "name": "SERVER_PORT",
+          "value": "25565"
+         },
+         {
+          "name": "SERVER_IP",
+          "value": "0.0.0.0"
+         },
+         {
+          "name": "TZ",
+          "value": "UTC"
+         },
+         {
+          "name": "HOME",
+          "value": "/data"
+         }
+        ],
+        "resources": {},
+        "volumeMounts": [
+         {
+          "name": "data",
+          "mountPath": "/data"
+         },
+         {
+          "name": "quetzal-passwd",
+          "readOnly": true,
+          "mountPath": "/etc/passwd",
+          "subPath": "passwd"
+         },
+         {
+          "name": "quetzal-passwd",
+          "readOnly": true,
+          "mountPath": "/etc/group",
+          "subPath": "group"
+         }
+        ],
+        "imagePullPolicy": "IfNotPresent",
+        "securityContext": {
+         "capabilities": {
+          "drop": [
+           "ALL"
+          ]
+         },
+         "allowPrivilegeEscalation": false
+        },
+        "stdin": true
+       }
+      ],
+      "terminationGracePeriodSeconds": 30,
+      "automountServiceAccountToken": false,
+      "securityContext": {
+       "runAsUser": 988,
+       "runAsGroup": 988,
+       "runAsNonRoot": true,
+       "fsGroup": 988,
+       "seccompProfile": {
+        "type": "RuntimeDefault"
+       }
+      },
+      "affinity": {
+       "podAffinity": {
+        "requiredDuringSchedulingIgnoredDuringExecution": [
+         {
+          "labelSelector": {
+           "matchLabels": {
+            "quetzal.dev/data": "entrypoint-ab12"
+           }
+          },
+          "topologyKey": "kubernetes.io/hostname"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "strategy": {
+     "type": "Recreate"
+    }
+   },
+   "status": {}
+  }
+ },
+ "modded minecraft": {
+  "game": {
+   "kind": "Deployment",
+   "apiVersion": "apps/v1",
+   "metadata": {
+    "name": "server",
+    "namespace": "quetzal-srv-modded-ab12",
+    "labels": {
+     "app.kubernetes.io/managed-by": "quetzal",
+     "quetzal.dev/netpol": "restricted",
+     "quetzal.dev/server": "modded-ab12"
+    },
+    "annotations": {
+     "quetzal.dev/pod-spec": "9728ae462c24dcb6a775cac9"
+    }
+   },
+   "spec": {
+    "replicas": 1,
+    "selector": {
+     "matchLabels": {
+      "quetzal.dev/server": "modded-ab12"
+     }
+    },
+    "template": {
+     "metadata": {
+      "labels": {
+       "app.kubernetes.io/managed-by": "quetzal",
+       "quetzal.dev/netpol": "restricted",
+       "quetzal.dev/server": "modded-ab12"
+      }
+     },
+     "spec": {
+      "volumes": [
+       {
+        "name": "data",
+        "persistentVolumeClaim": {
+         "claimName": "data"
+        }
+       },
+       {
+        "name": "quetzal-passwd",
+        "configMap": {
+         "name": "quetzal-passwd"
+        }
+       },
+       {
+        "name": "quetzal-config-bin",
+        "emptyDir": {}
+       }
+      ],
+      "initContainers": [
+       {
+        "name": "install",
+        "image": "ghcr.io/pelican-eggs/installers:debian",
+        "command": [
+         "/bin/sh",
+         "-c",
+         "for _qz_sh in \"$QUETZAL_INSTALL_SHELL\" bash ash sh; do\n  [ -n \"$_qz_sh\" ] || continue\n  if command -v \"$_qz_sh\" \u003e/dev/null 2\u003e\u00261; then\n    if [ \"$_qz_sh\" != \"$QUETZAL_INSTALL_SHELL\" ]; then\n      echo \"quetzal: this egg asks for '$QUETZAL_INSTALL_SHELL', which its install image does not have; running with '$_qz_sh' instead\" \u003e\u00262\n    fi\n    # The wrapper runs the egg's script as its own process, so hand it the\n    # interpreter resolved here -- otherwise it would fall back to sh and a\n    # bash-only egg would break on syntax the picker had already worked around.\n    QUETZAL_INSTALL_RESOLVED_SHELL=\"$_qz_sh\"\n    export QUETZAL_INSTALL_RESOLVED_SHELL\n    _qz_flag=/tmp/.quetzal-install-timed-out\n    rm -f \"$_qz_flag\" 2\u003e/dev/null\n    \"$_qz_sh\" -c \"$QUETZAL_INSTALL_SCRIPT\" \u0026\n    _qz_pid=$!\n    # The watchdog polls instead of sleeping the whole deadline in one go, so it\n    # leaves on its own once the script is done rather than outliving it; and its\n    # output goes nowhere, so its sleep never holds the container's stdout open\n    # after the install has finished writing to it.\n    ( _qz_left=$QUETZAL_INSTALL_TIMEOUT\n      while [ \"$_qz_left\" -gt 0 ]; do\n        kill -0 \"$_qz_pid\" 2\u003e/dev/null || exit 0\n        sleep 5\n        _qz_left=$((_qz_left - 5))\n      done\n      : \u003e \"$_qz_flag\" 2\u003e/dev/null\n      kill -9 \"$_qz_pid\" 2\u003e/dev/null ) \u003e/dev/null 2\u003e\u00261 \u0026\n    wait \"$_qz_pid\"\n    _qz_rc=$?\n    if [ -f \"$_qz_flag\" ]; then\n      echo \"quetzal: the install script was still running after $QUETZAL_INSTALL_TIMEOUT seconds and was stopped; the server is not marked installed, so it will run again on the next start\" \u003e\u00262\n      [ \"$_qz_rc\" -eq 0 ] \u0026\u0026 _qz_rc=124\n    fi\n    exit \"$_qz_rc\"\n  fi\ndone\necho \"quetzal: no usable shell in this install image (tried '$QUETZAL_INSTALL_SHELL', bash, ash, sh)\" \u003e\u00262\nexit 127"
+        ],
+        "env": [
+         {
+          "name": "JVM_EXTRA",
+          "value": "-Dkey=a$$b"
+         },
+         {
+          "name": "MOTD",
+          "value": "Prize: 5$ for $(whoami)"
+         },
+         {
+          "name": "PROJECT_ID",
+          "value": "925200"
+         },
+         {
+          "name": "SERVER_JARFILE",
+          "value": "server.jar"
+         },
+         {
+          "name": "VERSION_ID",
+          "value": "8094893"
+         },
+         {
+          "name": "SERVER_MEMORY",
+          "value": "14336"
+         },
+         {
+          "name": "SERVER_PORT",
+          "value": "25565"
+         },
+         {
+          "name": "SERVER_IP",
+          "value": "0.0.0.0"
+         },
+         {
+          "name": "TZ",
+          "value": "UTC"
+         },
+         {
+          "name": "STARTUP",
+          "value": "java -Xms128M -XX:MaxRAMPercentage=95.0 -Dterminal.jline=false -Dterminal.ansi=true $( [[  ! -f unix_args.txt ]] \u0026\u0026 printf %s \"-jar ${SERVER_JARFILE}\" || printf %s \"@unix_args.txt\" )"
+         },
+         {
+          "name": "QUETZAL_INSTALL_GEN",
+          "value": "0"
+         },
+         {
+          "name": "QUETZAL_INSTALL_WIPE",
+          "value": "0"
+         },
+         {
+          "name": "HOME",
+          "value": "/mnt/server"
+         },
+         {
+          "name": "QUETZAL_INSTALL_SHELL",
+          "value": "bash"
+         },
+         {
+          "name": "QUETZAL_INSTALL_SCRIPT",
+          "value": "marker=\"/mnt/server/.quetzal-installed\"\nif [ -f \"$marker\" ]; then\n  cur=\"$(cat \"$marker\" 2\u003e/dev/null)\"\n  [ \"$cur\" = \"$QUETZAL_INSTALL_GEN\" ] \u0026\u0026 exit 0\n  { [ \"$QUETZAL_INSTALL_GEN\" = \"0\" ] || [ -z \"$QUETZAL_INSTALL_GEN\" ]; } \u0026\u0026 exit 0\nfi\nif [ \"$QUETZAL_INSTALL_WIPE\" = \"1\" ]; then\n  rm -rf \"/mnt/server/\"* \"/mnt/server/\".[!.]* 2\u003e/dev/null || true\nfi\n_qz_egg_sh=${QUETZAL_INSTALL_RESOLVED_SHELL:-sh}\n\"$_qz_egg_sh\" -c \"$QUETZAL_INSTALL_USER_SCRIPT\"\n_qz_rc=$?\nif [ \"$_qz_rc\" -ne 0 ]; then\n  echo \"quetzal: the install script exited with status $_qz_rc; the server is not marked installed, so it will run again on the next start\" \u003e\u00262\n  exit \"$_qz_rc\"\nfi\nprintf '%s' \"$QUETZAL_INSTALL_GEN\" \u003e \"$marker\"\n\nchown -R 988:988 \"/mnt/server\" 2\u003e/dev/null || true\n"
+         },
+         {
+          "name": "QUETZAL_INSTALL_USER_SCRIPT",
+          "value": "#!/bin/bash\ncd /mnt/server\nJSON=$(curl -sSL \"https://example.invalid/${PROJECT_ID}\")\necho \"pid $$, ${JSON}\"\n"
+         },
+         {
+          "name": "QUETZAL_INSTALL_TIMEOUT",
+          "value": "21600"
+         }
+        ],
+        "resources": {
+         "limits": {
+          "cpu": "4",
+          "memory": "14Gi"
+         },
+         "requests": {
+          "cpu": "1",
+          "memory": "14Gi"
+         }
+        },
+        "volumeMounts": [
+         {
+          "name": "data",
+          "mountPath": "/mnt/server"
+         }
+        ],
+        "imagePullPolicy": "IfNotPresent",
+        "securityContext": {
+         "capabilities": {
+          "drop": [
+           "NET_RAW",
+           "MKNOD",
+           "SYS_CHROOT",
+           "AUDIT_WRITE"
+          ]
+         },
+         "runAsUser": 0,
+         "runAsNonRoot": false,
+         "allowPrivilegeEscalation": true
+        }
+       },
+       {
+        "name": "render-copy",
+        "image": "ghcr.io/lolozini/quetzal:0.21.5",
+        "command": [
+         "/usr/local/bin/quetzal-configrender"
+        ],
+        "env": [
+         {
+          "name": "QUETZAL_INSTALL_TO",
+          "value": "/quetzal-bin/configrender"
+         }
+        ],
+        "resources": {
+         "limits": {
+          "memory": "128Mi"
+         },
+         "requests": {
+          "cpu": "10m",
+          "memory": "16Mi"
+         }
+        },
+        "volumeMounts": [
+         {
+          "name": "quetzal-config-bin",
+          "mountPath": "/quetzal-bin"
+         }
+        ],
+        "imagePullPolicy": "IfNotPresent",
+        "securityContext": {
+         "capabilities": {
+          "drop": [
+           "ALL"
+          ]
+         },
+         "allowPrivilegeEscalation": false
+        }
+       },
+       {
+        "name": "render-config",
+        "image": "ghcr.io/pelican-eggs/yolks:java_21",
+        "command": [
+         "/quetzal-bin/configrender"
+        ],
+        "env": [
+         {
+          "name": "JVM_EXTRA",
+          "value": "-Dkey=a$$b"
+         },
+         {
+          "name": "MOTD",
+          "value": "Prize: 5$ for $(whoami)"
+         },
+         {
+          "name": "PROJECT_ID",
+          "value": "925200"
+         },
+         {
+          "name": "SERVER_JARFILE",
+          "value": "server.jar"
+         },
+         {
+          "name": "VERSION_ID",
+          "value": "8094893"
+         },
+         {
+          "name": "SERVER_MEMORY",
+          "value": "14336"
+         },
+         {
+          "name": "SERVER_PORT",
+          "value": "25565"
+         },
+         {
+          "name": "SERVER_IP",
+          "value": "0.0.0.0"
+         },
+         {
+          "name": "TZ",
+          "value": "UTC"
+         },
+         {
+          "name": "STARTUP",
+          "value": "java -Xms128M -XX:MaxRAMPercentage=95.0 -Dterminal.jline=false -Dterminal.ansi=true $( [[  ! -f unix_args.txt ]] \u0026\u0026 printf %s \"-jar ${SERVER_JARFILE}\" || printf %s \"@unix_args.txt\" )"
+         },
+         {
+          "name": "QUETZAL_DATA_PATH",
+          "value": "/home/container"
+         },
+         {
+          "name": "QUETZAL_CONFIG_FILES",
+          "value": "[{\"path\":\"server.properties\",\"parser\":\"properties\",\"find\":{\"motd\":\"${MOTD}\",\"server-port\":\"25565\"}}]"
+         },
+         {
+          "name": "HOME",
+          "value": "/home/container"
+         }
+        ],
+        "resources": {
+         "limits": {
+          "memory": "128Mi"
+         },
+         "requests": {
+          "cpu": "10m",
+          "memory": "16Mi"
+         }
+        },
+        "volumeMounts": [
+         {
+          "name": "data",
+          "mountPath": "/home/container"
+         },
+         {
+          "name": "quetzal-config-bin",
+          "readOnly": true,
+          "mountPath": "/quetzal-bin"
+         }
+        ],
+        "imagePullPolicy": "IfNotPresent",
+        "securityContext": {
+         "capabilities": {
+          "drop": [
+           "ALL"
+          ]
+         },
+         "allowPrivilegeEscalation": false
+        }
+       }
+      ],
+      "containers": [
+       {
+        "name": "server",
+        "image": "ghcr.io/pelican-eggs/yolks:java_21",
+        "command": [
+         "/bin/sh",
+         "-c",
+         "if command -v bash \u003e/dev/null 2\u003e\u00261; then exec bash -c \"$0\"; else exec sh -c \"$0\"; fi",
+         "java -Xms128M -XX:MaxRAMPercentage=95.0 -Dterminal.jline=false -Dterminal.ansi=true $( [[  ! -f unix_args.txt ]] \u0026\u0026 printf %s \"-jar ${SERVER_JARFILE}\" || printf %s \"@unix_args.txt\" )"
+        ],
+        "workingDir": "/home/container",
+        "ports": [
+         {
+          "name": "game",
+          "containerPort": 25565,
+          "protocol": "TCP"
+         }
+        ],
+        "env": [
+         {
+          "name": "JVM_EXTRA",
+          "value": "-Dkey=a$$b"
+         },
+         {
+          "name": "MOTD",
+          "value": "Prize: 5$ for $(whoami)"
+         },
+         {
+          "name": "PROJECT_ID",
+          "value": "925200"
+         },
+         {
+          "name": "SERVER_JARFILE",
+          "value": "server.jar"
+         },
+         {
+          "name": "VERSION_ID",
+          "value": "8094893"
+         },
+         {
+          "name": "SERVER_MEMORY",
+          "value": "14336"
+         },
+         {
+          "name": "SERVER_PORT",
+          "value": "25565"
+         },
+         {
+          "name": "SERVER_IP",
+          "value": "0.0.0.0"
+         },
+         {
+          "name": "TZ",
+          "value": "UTC"
+         },
+         {
+          "name": "STARTUP",
+          "value": "java -Xms128M -XX:MaxRAMPercentage=95.0 -Dterminal.jline=false -Dterminal.ansi=true $( [[  ! -f unix_args.txt ]] \u0026\u0026 printf %s \"-jar ${SERVER_JARFILE}\" || printf %s \"@unix_args.txt\" )"
+         },
+         {
+          "name": "HOME",
+          "value": "/home/container"
+         }
+        ],
+        "resources": {
+         "limits": {
+          "cpu": "4",
+          "memory": "15053Mi"
+         },
+         "requests": {
+          "cpu": "1",
+          "memory": "14Gi"
+         }
+        },
+        "volumeMounts": [
+         {
+          "name": "data",
+          "mountPath": "/home/container"
+         },
+         {
+          "name": "quetzal-passwd",
+          "readOnly": true,
+          "mountPath": "/etc/passwd",
+          "subPath": "passwd"
+         },
+         {
+          "name": "quetzal-passwd",
+          "readOnly": true,
+          "mountPath": "/etc/group",
+          "subPath": "group"
+         }
+        ],
+        "imagePullPolicy": "IfNotPresent",
+        "securityContext": {
+         "capabilities": {
+          "drop": [
+           "ALL"
+          ]
+         },
+         "allowPrivilegeEscalation": false
+        },
+        "stdin": true
+       }
+      ],
+      "terminationGracePeriodSeconds": 30,
+      "automountServiceAccountToken": false,
+      "securityContext": {
+       "runAsUser": 988,
+       "runAsGroup": 988,
+       "runAsNonRoot": true,
+       "fsGroup": 988,
+       "seccompProfile": {
+        "type": "RuntimeDefault"
+       }
+      },
+      "affinity": {
+       "podAffinity": {
+        "requiredDuringSchedulingIgnoredDuringExecution": [
+         {
+          "labelSelector": {
+           "matchLabels": {
+            "quetzal.dev/data": "modded-ab12"
+           }
+          },
+          "topologyKey": "kubernetes.io/hostname"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "strategy": {
+     "type": "Recreate"
+    }
+   },
+   "status": {}
+  }
+ },
+ "steamcmd game behind a proxy": {
+  "activator": {
+   "kind": "Deployment",
+   "apiVersion": "apps/v1",
+   "metadata": {
+    "name": "activator",
+    "namespace": "quetzal-srv-steam-ab12",
+    "labels": {
+     "app.kubernetes.io/managed-by": "quetzal",
+     "quetzal.dev/activator": "steam-ab12"
+    },
+    "annotations": {
+     "quetzal.dev/pod-spec": "8bae225d00b682835cb85875"
+    }
+   },
+   "spec": {
+    "replicas": 1,
+    "selector": {
+     "matchLabels": {
+      "quetzal.dev/activator": "steam-ab12"
+     }
+    },
+    "template": {
+     "metadata": {
+      "labels": {
+       "app.kubernetes.io/managed-by": "quetzal",
+       "quetzal.dev/activator": "steam-ab12"
+      }
+     },
+     "spec": {
+      "containers": [
+       {
+        "name": "activator",
+        "image": "ghcr.io/lolozini/quetzal:0.21.5",
+        "command": [
+         "/usr/local/bin/quetzal-activator"
+        ],
+        "ports": [
+         {
+          "containerPort": 25575,
+          "protocol": "TCP"
+         },
+         {
+          "containerPort": 8211,
+          "protocol": "UDP"
+         }
+        ],
+        "env": [
+         {
+          "name": "QUETZAL_WAKE_URL",
+          "value": "http://quetzal.quetzal.svc:8080/api/internal/wake"
+         },
+         {
+          "name": "QUETZAL_WAKE_SLUG",
+          "value": "steam-ab12"
+         },
+         {
+          "name": "QUETZAL_WAKE_TOKEN",
+          "value": "token"
+         },
+         {
+          "name": "QUETZAL_TCP_PORTS",
+          "value": "25575"
+         },
+         {
+          "name": "QUETZAL_MODE",
+          "value": "proxy"
+         },
+         {
+          "name": "QUETZAL_BACKEND",
+          "value": "server-internal.quetzal-srv-steam-ab12.svc"
+         },
+         {
+          "name": "QUETZAL_UDP_PORTS",
+          "value": "8211"
+         },
+         {
+          "name": "QUETZAL_ACTIVE_URL",
+          "value": "http://quetzal.quetzal.svc:8080/api/internal/active"
+         }
+        ],
+        "resources": {
+         "limits": {
+          "memory": "64Mi"
+         },
+         "requests": {
+          "cpu": "10m",
+          "memory": "16Mi"
+         }
+        },
+        "imagePullPolicy": "IfNotPresent",
+        "securityContext": {
+         "capabilities": {
+          "drop": [
+           "ALL"
+          ]
+         },
+         "readOnlyRootFilesystem": true,
+         "allowPrivilegeEscalation": false
+        }
+       }
+      ],
+      "automountServiceAccountToken": false,
+      "securityContext": {
+       "runAsUser": 65532,
+       "runAsNonRoot": true,
+       "seccompProfile": {
+        "type": "RuntimeDefault"
+       }
+      }
+     }
+    },
+    "strategy": {}
+   },
+   "status": {}
+  },
+  "game": {
+   "kind": "Deployment",
+   "apiVersion": "apps/v1",
+   "metadata": {
+    "name": "server",
+    "namespace": "quetzal-srv-steam-ab12",
+    "labels": {
+     "app.kubernetes.io/managed-by": "quetzal",
+     "quetzal.dev/netpol": "restricted",
+     "quetzal.dev/server": "steam-ab12"
+    },
+    "annotations": {
+     "quetzal.dev/pod-spec": "754394c669097c13b6200dd0"
+    }
+   },
+   "spec": {
+    "replicas": 1,
+    "selector": {
+     "matchLabels": {
+      "quetzal.dev/server": "steam-ab12"
+     }
+    },
+    "template": {
+     "metadata": {
+      "labels": {
+       "app.kubernetes.io/managed-by": "quetzal",
+       "quetzal.dev/netpol": "restricted",
+       "quetzal.dev/server": "steam-ab12"
+      }
+     },
+     "spec": {
+      "volumes": [
+       {
+        "name": "data",
+        "persistentVolumeClaim": {
+         "claimName": "data"
+        }
+       },
+       {
+        "name": "quetzal-passwd",
+        "configMap": {
+         "name": "quetzal-passwd"
+        }
+       }
+      ],
+      "initContainers": [
+       {
+        "name": "install",
+        "image": "ghcr.io/pterodactyl/installers:debian",
+        "command": [
+         "/bin/sh",
+         "-c",
+         "for _qz_sh in \"$QUETZAL_INSTALL_SHELL\" bash ash sh; do\n  [ -n \"$_qz_sh\" ] || continue\n  if command -v \"$_qz_sh\" \u003e/dev/null 2\u003e\u00261; then\n    if [ \"$_qz_sh\" != \"$QUETZAL_INSTALL_SHELL\" ]; then\n      echo \"quetzal: this egg asks for '$QUETZAL_INSTALL_SHELL', which its install image does not have; running with '$_qz_sh' instead\" \u003e\u00262\n    fi\n    # The wrapper runs the egg's script as its own process, so hand it the\n    # interpreter resolved here -- otherwise it would fall back to sh and a\n    # bash-only egg would break on syntax the picker had already worked around.\n    QUETZAL_INSTALL_RESOLVED_SHELL=\"$_qz_sh\"\n    export QUETZAL_INSTALL_RESOLVED_SHELL\n    _qz_flag=/tmp/.quetzal-install-timed-out\n    rm -f \"$_qz_flag\" 2\u003e/dev/null\n    \"$_qz_sh\" -c \"$QUETZAL_INSTALL_SCRIPT\" \u0026\n    _qz_pid=$!\n    # The watchdog polls instead of sleeping the whole deadline in one go, so it\n    # leaves on its own once the script is done rather than outliving it; and its\n    # output goes nowhere, so its sleep never holds the container's stdout open\n    # after the install has finished writing to it.\n    ( _qz_left=$QUETZAL_INSTALL_TIMEOUT\n      while [ \"$_qz_left\" -gt 0 ]; do\n        kill -0 \"$_qz_pid\" 2\u003e/dev/null || exit 0\n        sleep 5\n        _qz_left=$((_qz_left - 5))\n      done\n      : \u003e \"$_qz_flag\" 2\u003e/dev/null\n      kill -9 \"$_qz_pid\" 2\u003e/dev/null ) \u003e/dev/null 2\u003e\u00261 \u0026\n    wait \"$_qz_pid\"\n    _qz_rc=$?\n    if [ -f \"$_qz_flag\" ]; then\n      echo \"quetzal: the install script was still running after $QUETZAL_INSTALL_TIMEOUT seconds and was stopped; the server is not marked installed, so it will run again on the next start\" \u003e\u00262\n      [ \"$_qz_rc\" -eq 0 ] \u0026\u0026 _qz_rc=124\n    fi\n    exit \"$_qz_rc\"\n  fi\ndone\necho \"quetzal: no usable shell in this install image (tried '$QUETZAL_INSTALL_SHELL', bash, ash, sh)\" \u003e\u00262\nexit 127"
+        ],
+        "env": [
+         {
+          "name": "MAX_PLAYERS",
+          "value": "16"
+         },
+         {
+          "name": "PUBLIC_IP"
+         },
+         {
+          "name": "RCON_ENABLE",
+          "value": "true"
+         },
+         {
+          "name": "SERVER_NAME",
+          "value": "Pals \u0026 co $(hostname)"
+         },
+         {
+          "name": "SRCDS_APPID",
+          "value": "2394010"
+         },
+         {
+          "name": "ADMIN_PASSWORD",
+          "valueFrom": {
+           "secretKeyRef": {
+            "name": "server-env",
+            "key": "ADMIN_PASSWORD"
+           }
+          }
+         },
+         {
+          "name": "SERVER_MEMORY",
+          "value": "12288"
+         },
+         {
+          "name": "SERVER_PORT",
+          "value": "8211"
+         },
+         {
+          "name": "SERVER_IP",
+          "value": "0.0.0.0"
+         },
+         {
+          "name": "TZ",
+          "value": "UTC"
+         },
+         {
+          "name": "STARTUP",
+          "value": "/home/container/Pal/Binaries/Linux/PalServer-Linux-Shipping Pal -port=${SERVER_PORT} -players=${MAX_PLAYERS} -publicip=${PUBLIC_IP} $( [ \"$RCON_ENABLE\" == \"true\" ] \u0026\u0026 printf %s \"-rcon\" ) -servername=\"${SERVER_NAME}\" -adminpassword=\"${ADMIN_PASSWORD}\""
+         },
+         {
+          "name": "QUETZAL_INSTALL_GEN",
+          "value": "0"
+         },
+         {
+          "name": "QUETZAL_INSTALL_WIPE",
+          "value": "0"
+         },
+         {
+          "name": "HOME",
+          "value": "/mnt/server"
+         },
+         {
+          "name": "QUETZAL_INSTALL_SHELL",
+          "value": "bash"
+         },
+         {
+          "name": "QUETZAL_INSTALL_SCRIPT",
+          "value": "marker=\"/mnt/server/.quetzal-installed\"\nif [ -f \"$marker\" ]; then\n  cur=\"$(cat \"$marker\" 2\u003e/dev/null)\"\n  [ \"$cur\" = \"$QUETZAL_INSTALL_GEN\" ] \u0026\u0026 exit 0\n  { [ \"$QUETZAL_INSTALL_GEN\" = \"0\" ] || [ -z \"$QUETZAL_INSTALL_GEN\" ]; } \u0026\u0026 exit 0\nfi\nif [ \"$QUETZAL_INSTALL_WIPE\" = \"1\" ]; then\n  rm -rf \"/mnt/server/\"* \"/mnt/server/\".[!.]* 2\u003e/dev/null || true\nfi\n_qz_egg_sh=${QUETZAL_INSTALL_RESOLVED_SHELL:-sh}\n\"$_qz_egg_sh\" -c \"$QUETZAL_INSTALL_USER_SCRIPT\"\n_qz_rc=$?\nif [ \"$_qz_rc\" -ne 0 ]; then\n  echo \"quetzal: the install script exited with status $_qz_rc; the server is not marked installed, so it will run again on the next start\" \u003e\u00262\n  exit \"$_qz_rc\"\nfi\nprintf '%s' \"$QUETZAL_INSTALL_GEN\" \u003e \"$marker\"\n\nchown -R 988:988 \"/mnt/server\" 2\u003e/dev/null || true\n"
+         },
+         {
+          "name": "QUETZAL_INSTALL_USER_SCRIPT",
+          "value": "cd /tmp\nmkdir -p /mnt/server/steamcmd\n./steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update ${SRCDS_APPID} validate +quit\n"
+         },
+         {
+          "name": "QUETZAL_INSTALL_TIMEOUT",
+          "value": "21600"
+         }
+        ],
+        "resources": {
+         "limits": {
+          "cpu": "6",
+          "memory": "12Gi"
+         },
+         "requests": {
+          "cpu": "1500m",
+          "memory": "12Gi"
+         }
+        },
+        "volumeMounts": [
+         {
+          "name": "data",
+          "mountPath": "/mnt/server"
+         }
+        ],
+        "imagePullPolicy": "IfNotPresent",
+        "securityContext": {
+         "capabilities": {
+          "drop": [
+           "NET_RAW",
+           "MKNOD",
+           "SYS_CHROOT",
+           "AUDIT_WRITE"
+          ]
+         },
+         "runAsUser": 0,
+         "runAsNonRoot": false,
+         "allowPrivilegeEscalation": true
+        }
+       }
+      ],
+      "containers": [
+       {
+        "name": "server",
+        "image": "ghcr.io/pterodactyl/steamcmd:debian",
+        "command": [
+         "/bin/sh",
+         "-c",
+         "if command -v bash \u003e/dev/null 2\u003e\u00261; then exec bash -c \"$0\"; else exec sh -c \"$0\"; fi",
+         "/home/container/Pal/Binaries/Linux/PalServer-Linux-Shipping Pal -port=${SERVER_PORT} -players=${MAX_PLAYERS} -publicip=${PUBLIC_IP} $( [ \"$RCON_ENABLE\" == \"true\" ] \u0026\u0026 printf %s \"-rcon\" ) -servername=\"${SERVER_NAME}\" -adminpassword=\"${ADMIN_PASSWORD}\""
+        ],
+        "workingDir": "/home/container",
+        "ports": [
+         {
+          "name": "game",
+          "containerPort": 8211,
+          "protocol": "UDP"
+         },
+         {
+          "name": "rcon",
+          "containerPort": 25575,
+          "protocol": "TCP"
+         }
+        ],
+        "env": [
+         {
+          "name": "MAX_PLAYERS",
+          "value": "16"
+         },
+         {
+          "name": "PUBLIC_IP"
+         },
+         {
+          "name": "RCON_ENABLE",
+          "value": "true"
+         },
+         {
+          "name": "SERVER_NAME",
+          "value": "Pals \u0026 co $(hostname)"
+         },
+         {
+          "name": "SRCDS_APPID",
+          "value": "2394010"
+         },
+         {
+          "name": "ADMIN_PASSWORD",
+          "valueFrom": {
+           "secretKeyRef": {
+            "name": "server-env",
+            "key": "ADMIN_PASSWORD"
+           }
+          }
+         },
+         {
+          "name": "SERVER_MEMORY",
+          "value": "12288"
+         },
+         {
+          "name": "SERVER_PORT",
+          "value": "8211"
+         },
+         {
+          "name": "SERVER_IP",
+          "value": "0.0.0.0"
+         },
+         {
+          "name": "TZ",
+          "value": "UTC"
+         },
+         {
+          "name": "STARTUP",
+          "value": "/home/container/Pal/Binaries/Linux/PalServer-Linux-Shipping Pal -port=${SERVER_PORT} -players=${MAX_PLAYERS} -publicip=${PUBLIC_IP} $( [ \"$RCON_ENABLE\" == \"true\" ] \u0026\u0026 printf %s \"-rcon\" ) -servername=\"${SERVER_NAME}\" -adminpassword=\"${ADMIN_PASSWORD}\""
+         },
+         {
+          "name": "HOME",
+          "value": "/home/container"
+         }
+        ],
+        "resources": {
+         "limits": {
+          "cpu": "6",
+          "memory": "12902Mi"
+         },
+         "requests": {
+          "cpu": "1500m",
+          "memory": "12Gi"
+         }
+        },
+        "volumeMounts": [
+         {
+          "name": "data",
+          "mountPath": "/home/container"
+         },
+         {
+          "name": "quetzal-passwd",
+          "readOnly": true,
+          "mountPath": "/etc/passwd",
+          "subPath": "passwd"
+         },
+         {
+          "name": "quetzal-passwd",
+          "readOnly": true,
+          "mountPath": "/etc/group",
+          "subPath": "group"
+         }
+        ],
+        "imagePullPolicy": "IfNotPresent",
+        "securityContext": {
+         "capabilities": {
+          "drop": [
+           "ALL"
+          ]
+         },
+         "allowPrivilegeEscalation": false
+        },
+        "stdin": true
+       }
+      ],
+      "terminationGracePeriodSeconds": 30,
+      "automountServiceAccountToken": false,
+      "securityContext": {
+       "runAsUser": 988,
+       "runAsGroup": 988,
+       "runAsNonRoot": true,
+       "fsGroup": 988,
+       "seccompProfile": {
+        "type": "RuntimeDefault"
+       }
+      },
+      "affinity": {
+       "podAffinity": {
+        "requiredDuringSchedulingIgnoredDuringExecution": [
+         {
+          "labelSelector": {
+           "matchLabels": {
+            "quetzal.dev/data": "steam-ab12"
+           }
+          },
+          "topologyKey": "kubernetes.io/hostname"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "strategy": {
+     "type": "Recreate"
+    }
+   },
+   "status": {}
+  }
+ },
+ "voice server": {
+  "game": {
+   "kind": "Deployment",
+   "apiVersion": "apps/v1",
+   "metadata": {
+    "name": "server",
+    "namespace": "quetzal-srv-voice-ab12",
+    "labels": {
+     "app.kubernetes.io/managed-by": "quetzal",
+     "quetzal.dev/netpol": "restricted",
+     "quetzal.dev/server": "voice-ab12"
+    },
+    "annotations": {
+     "quetzal.dev/pod-spec": "831eab4632e7d5e521e20907"
+    }
+   },
+   "spec": {
+    "replicas": 1,
+    "selector": {
+     "matchLabels": {
+      "quetzal.dev/server": "voice-ab12"
+     }
+    },
+    "template": {
+     "metadata": {
+      "labels": {
+       "app.kubernetes.io/managed-by": "quetzal",
+       "quetzal.dev/netpol": "restricted",
+       "quetzal.dev/server": "voice-ab12"
+      }
+     },
+     "spec": {
+      "volumes": [
+       {
+        "name": "data",
+        "persistentVolumeClaim": {
+         "claimName": "data"
+        }
+       },
+       {
+        "name": "quetzal-passwd",
+        "configMap": {
+         "name": "quetzal-passwd"
+        }
+       }
+      ],
+      "containers": [
+       {
+        "name": "server",
+        "image": "ghcr.io/pelican-eggs/yolks:debian",
+        "command": [
+         "/bin/sh",
+         "-c",
+         "if command -v bash \u003e/dev/null 2\u003e\u00261; then exec bash -c \"$0\"; else exec sh -c \"$0\"; fi",
+         "./ts3server default_voice_port=${SERVER_PORT} query_port=${QUERY_PORT} filetransfer_port=${FILE_TRANSFER} license_accepted=1"
+        ],
+        "workingDir": "/home/container",
+        "ports": [
+         {
+          "name": "voice",
+          "containerPort": 9987,
+          "protocol": "UDP"
+         },
+         {
+          "name": "files",
+          "containerPort": 30033,
+          "protocol": "TCP"
+         }
+        ],
+        "env": [
+         {
+          "name": "FILE_TRANSFER",
+          "value": "30033"
+         },
+         {
+          "name": "QUERY_PORT",
+          "value": "10011"
+         },
+         {
+          "name": "SERVER_MEMORY",
+          "value": "512"
+         },
+         {
+          "name": "SERVER_PORT",
+          "value": "9987"
+         },
+         {
+          "name": "SERVER_IP",
+          "value": "0.0.0.0"
+         },
+         {
+          "name": "TZ",
+          "value": "UTC"
+         },
+         {
+          "name": "STARTUP",
+          "value": "./ts3server default_voice_port=${SERVER_PORT} query_port=${QUERY_PORT} filetransfer_port=${FILE_TRANSFER} license_accepted=1"
+         },
+         {
+          "name": "HOME",
+          "value": "/home/container"
+         }
+        ],
+        "resources": {
+         "limits": {
+          "memory": "589Mi"
+         },
+         "requests": {
+          "memory": "512Mi"
+         }
+        },
+        "volumeMounts": [
+         {
+          "name": "data",
+          "mountPath": "/home/container"
+         },
+         {
+          "name": "quetzal-passwd",
+          "readOnly": true,
+          "mountPath": "/etc/passwd",
+          "subPath": "passwd"
+         },
+         {
+          "name": "quetzal-passwd",
+          "readOnly": true,
+          "mountPath": "/etc/group",
+          "subPath": "group"
+         }
+        ],
+        "imagePullPolicy": "IfNotPresent",
+        "securityContext": {
+         "capabilities": {
+          "drop": [
+           "ALL"
+          ]
+         },
+         "allowPrivilegeEscalation": false
+        },
+        "stdin": true
+       }
+      ],
+      "terminationGracePeriodSeconds": 30,
+      "automountServiceAccountToken": false,
+      "securityContext": {
+       "runAsUser": 988,
+       "runAsGroup": 988,
+       "runAsNonRoot": true,
+       "fsGroup": 988,
+       "seccompProfile": {
+        "type": "RuntimeDefault"
+       }
+      },
+      "affinity": {
+       "podAffinity": {
+        "requiredDuringSchedulingIgnoredDuringExecution": [
+         {
+          "labelSelector": {
+           "matchLabels": {
+            "quetzal.dev/data": "voice-ab12"
+           }
+          },
+          "topologyKey": "kubernetes.io/hostname"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "strategy": {
+     "type": "Recreate"
+    }
+   },
+   "status": {}
+  }
+ }
+}
