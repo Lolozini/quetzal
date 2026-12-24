@@ -2200,6 +2200,7 @@ paths:
     get:
       tags: [Notifications]
       summary: Panel-wide event feed (admin)
+      description: Takes the notifications and the audit permissions.
       responses:
         "200":
           description: OK
@@ -2903,6 +2904,7 @@ components:
         - kubeconfig_invalid
         - last_admin_delete
         - last_admin_demote
+        - limits_owner_only
         - load_balancer_admin_only
         - mail_address_refused
         - mail_not_configured
