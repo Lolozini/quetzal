@@ -280,3 +280,71 @@ func TestClassifyUDP(t *testing.T) {
 		t.Errorf("the asleep MOTD %q cannot go in a Bedrock line", mcAsleepMOTD)
 	}
 }
+
+// The activator answers pings in a sleeping server's place at a bounded rate:
+// a client's list gets its answer, a stream of pings does not get one each.
+func TestPongsForASleepingServerAreBounded(t *testing.T) {
+	w, _ := countingWaker()
+	p := &proxy{waker: w, activity: &activity{}}
+	p.bedrock.remember(raknetPongBytes(1, "MCPE;A world;712;1.21.40;3;10;123456;Level;Survival;1;19132;19133;"))
+	c := udpProxy(t, p, closedUDPAddr(t))
+	const sent = 200
+	start := time.Now()
+	for i := range sent {
+		_, _ = c.Write(raknetPingBytes(uint64(i)))
+	}
+	got := 0
+	buf := make([]byte, 1500)
+	_ = c.SetReadDeadline(time.Now().Add(pongWait + time.Second))
+	for {
+		if _, err := c.Read(buf); err != nil {
+			break
+		}
+		got++
+	}
+	seconds := int(time.Since(start).Seconds()) + 1
+	if got == 0 || got > pongsPerAddress*seconds || got >= sent {
+		t.Errorf("%d pings got %d answers, want some and at most %d a second", sent, got, pongsPerAddress)
+	}
+}
+
+func TestPongBudget(t *testing.T) {
+	var b pongBudget
+	now := time.Unix(1000, 0)
+	taken := func(ip string, n int) (ok int) {
+		for range n {
+			if b.take(ip, now) {
+				ok++
+			}
+		}
+		return ok
+	}
+	if n := taken("a", pongsPerAddress+5); n != pongsPerAddress {
+		t.Errorf("one address got %d, want %d", n, pongsPerAddress)
+	}
+	if n := taken("b", 1); n != 1 {
+		t.Error("another address was refused because of the first")
+	}
+	total := pongsPerAddress + 1
+	for i := range pongsPerSecond {
+		total += taken(string(rune('A'+i)), 1)
+	}
+	if total != pongsPerSecond {
+		t.Errorf("%d answers in a second, want %d", total, pongsPerSecond)
+	}
+	now = now.Add(time.Second)
+	if taken("a", 1) != 1 {
+		t.Error("the budget did not come back the next second")
+	}
+}
+
+// A line too long for a server list is not kept: the answer stays short.
+func TestAnOverlongPongLineIsNotKept(t *testing.T) {
+	var b bedrockPong
+	const line = "MCPE;A world;712;1.21.40;3;10;1;Level;Survival;1;19132;19133;"
+	b.remember(raknetPongBytes(1, line))
+	b.remember(raknetPongBytes(1, line+strings.Repeat("x", 4000)))
+	if got := b.asleep(raknetPingBytes(2)); len(got) == 0 || len(got) > raknetPongHeaderLen+maxPongLine {
+		t.Errorf("the answer is %d bytes long", len(got))
+	}
+}

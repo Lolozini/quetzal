@@ -101,6 +101,7 @@ type proxy struct {
 	gate wakeGate
 	// bedrock answers a Bedrock server list while the server sleeps.
 	bedrock bedrockPong
+	pongs   pongBudget
 	// proxyProtocol starts each player connection to the game with a PROXY
 	// protocol v2 header carrying the player's address (proxyheader.go).
 	proxyProtocol bool
@@ -913,7 +914,7 @@ func (p *proxy) serveUDP(pc *net.UDPConn, backendAddr string) {
 		p.udp.mu.Unlock()
 		sent := time.Now()
 		_, _ = be.Write(data)
-		if kind == packetPing {
+		if kind == packetPing && p.pongs.take(f.ip, now) {
 			if pong := p.bedrock.asleep(data); pong != nil {
 				time.AfterFunc(pongWait, func() {
 					p.udp.mu.Lock()
