@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -65,6 +66,7 @@ func (s *Server) uploadTemp(root string, u *models.FileUpload) string {
 }
 
 // podExec runs a command in a pod; tests replace it with the real local helper.
+// What a request asks for goes through fileExec.
 func (s *Server) podExec(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, ns, pod string, cmd []string, stdin io.Reader, stdout io.Writer) error {
 	if s.execHook != nil {
 		return s.execHook(ctx, cs, cfg, ns, pod, cmd, stdin, stdout)
@@ -148,7 +150,7 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), fileOpTimeout)
 	defer cancel()
-	if err := s.podExec(ctx, cs, cfg, srv.Namespace, pod,
+	if err := s.fileExec(ctx, r, srv, cs, cfg, pod,
 		fileCommand(root, "upload-check", jail(root, req.Path), kind), nil, io.Discard); err != nil {
 		writeFileOpError(w, "upload refused", err)
 		return
@@ -215,7 +217,7 @@ func (s *Server) handleGetUpload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	got, err := s.uploadReceived(r.Context(), cs, cfg, srv.Namespace, pod, root, up)
+	got, err := s.uploadReceived(r, srv, cs, cfg, pod, root, up)
 	if err != nil {
 		writeFileOpError(w, "could not read the upload", err)
 		return
@@ -223,11 +225,11 @@ func (s *Server) handleGetUpload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, uploadView{FileUpload: up, Received: got, ChunkMax: maxUploadChunk})
 }
 
-func (s *Server) uploadReceived(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, ns, pod, root string, up *models.FileUpload) (int64, error) {
-	ctx, cancel := context.WithTimeout(ctx, fileOpTimeout)
+func (s *Server) uploadReceived(r *http.Request, srv *models.Server, cs kubernetes.Interface, cfg *rest.Config, pod, root string, up *models.FileUpload) (int64, error) {
+	ctx, cancel := context.WithTimeout(r.Context(), fileOpTimeout)
 	defer cancel()
 	var out strings.Builder
-	if err := s.podExec(ctx, cs, cfg, ns, pod,
+	if err := s.fileExec(ctx, r, srv, cs, cfg, pod,
 		fileCommand(root, "upload-size", s.uploadTemp(root, up)), nil, &out); err != nil {
 		return 0, err
 	}
@@ -266,7 +268,7 @@ func (s *Server) handlePutUploadChunk(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), uploadChunkTimeout)
 	defer cancel()
 	var out strings.Builder
-	err = s.podExec(ctx, cs, cfg, srv.Namespace, pod,
+	err = s.fileExec(ctx, r, srv, cs, cfg, pod,
 		fileCommand(root, "upload-append", s.uploadTemp(root, up), strconv.FormatInt(offset, 10)),
 		http.MaxBytesReader(w, r.Body, n), &out)
 	got, perr := strconv.ParseInt(strings.TrimSpace(out.String()), 10, 64)
@@ -291,21 +293,23 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.lockUpload(w, up, fileJobTimeout+time.Minute) {
+	if up.Kind == models.UploadArchive {
+		done, ok := s.fileJob(w, r, srv)
+		if !ok {
+			return
+		}
+		defer done()
+	}
+	if !s.lockUpload(w, up, fileStreamTimeout+time.Minute) {
 		return
 	}
 	tmp, dst, size := s.uploadTemp(root, up), jail(root, up.Path), strconv.FormatInt(up.Size, 10)
-	var cmd []string
-	timeout := fileOpTimeout
+	var err error
 	if up.Kind == models.UploadArchive {
-		cmd = fileCommand(root, "upload-finish-archive", tmp, dst, size, up.Format)
-		timeout = fileJobTimeout
+		err = s.fileJobExec(r, srv, cs, cfg, pod, fileStreamTimeout, fileCommand(root, "upload-finish-archive", tmp, dst, size, up.Format), io.Discard)
 	} else {
-		cmd = fileCommand(root, "upload-finish-file", tmp, dst, size)
+		err = s.fileJobExec(r, srv, cs, cfg, pod, fileOpTimeout, fileCommand(root, "upload-finish-file", tmp, dst, size), io.Discard)
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
-	defer cancel()
-	err := s.podExec(ctx, cs, cfg, srv.Namespace, pod, cmd, nil, io.Discard)
 	var ex *console.ExitError
 	if errors.As(err, &ex) && ex.Code() == fileOpConflict {
 		// Not all there yet: the upload stays, to be completed.
@@ -313,7 +317,12 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusConflict, "upload_incomplete", strings.TrimSpace(ex.Stderr))
 		return
 	}
-	if err != nil && up.Kind == models.UploadFile {
+	if up.Kind == models.UploadArchive {
+		s.auditFiles(r, srv, "files.extract", up.Path+" ("+up.Format+")", err)
+	} else {
+		s.auditFiles(r, srv, "files.write", up.Path, err)
+	}
+	if errors.As(err, new(nothingDone)) || err != nil && up.Kind == models.UploadFile {
 		// Everything arrived; only the last step failed, such as the
 		// destination's directory being removed meanwhile. The upload stays,
 		// so that finishing can be tried again rather than sending it all
@@ -328,11 +337,6 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeFileOpError(w, "extract failed", err)
 		return
-	}
-	if up.Kind == models.UploadArchive {
-		s.audit(r, srv.ID, "files.extract", up.Path+" ("+up.Format+")")
-	} else {
-		s.audit(r, srv.ID, "files.write", up.Path)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -366,6 +370,12 @@ func (s *Server) removeUploadTemp(ctx context.Context, cs kubernetes.Interface, 
 // cannot be reached is kept before it is forgotten anyway.
 const uploadGiveUp = 7 * 24 * time.Hour
 
+// uploadPodWait is how long the collection looks for a server's data manager.
+// A variable for the tests.
+var uploadPodWait = 5 * time.Second
+
+var errNoDataPod = errors.New("the server's files cannot be reached")
+
 // CollectUploads removes the uploads left alone past their expiry, temporary
 // file first. A server whose files cannot be reached right now keeps its
 // uploads for the next pass, for a week at most.
@@ -375,15 +385,24 @@ func (s *Server) CollectUploads(ctx context.Context) {
 		log.Printf("upload gc: %v", err)
 		return
 	}
+	// A server that could not be reached is not asked again for each of its
+	// uploads: the others' wait behind them.
+	unreachable := map[uint]bool{}
 	for i := range ups {
 		up := &ups[i]
+		if unreachable[up.ServerID] && time.Since(up.ExpiresAt) <= uploadGiveUp {
+			continue
+		}
 		srv, err := s.Store.GetServer(up.ServerID)
 		if errors.Is(err, store.ErrNotFound) {
 			_ = s.Store.DeleteUpload(up.ID)
 			continue
 		}
-		if err == nil {
+		if err == nil && unreachable[up.ServerID] {
+			err = errNoDataPod
+		} else if err == nil {
 			err = s.collectUpload(ctx, srv, up)
+			unreachable[up.ServerID] = errors.Is(err, errNoDataPod)
 		}
 		switch {
 		case err == nil:
@@ -404,9 +423,12 @@ func (s *Server) collectUpload(ctx context.Context, srv *models.Server, up *mode
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	pod, err := s.dataPodName(ctx, cs, srv.Namespace, srv.Slug)
+	// A data manager that is down is not waited for: there is a next pass.
+	look, stop := context.WithTimeout(ctx, uploadPodWait)
+	defer stop()
+	pod, err := s.dataPodName(look, cs, srv.Namespace, srv.Slug)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %v", errNoDataPod, err)
 	}
 	return s.removeUploadTemp(ctx, cs, cfg, srv.Namespace, pod, s.dataRoot(srv), up)
 }

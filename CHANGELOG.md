@@ -51,6 +51,17 @@ releases may include breaking changes).
   minutes with a few servers, to the servers, schedules and backups of the
   others. In the metrics, `quetzal_controller_ticks_total` counts the passes of
   all clusters, and the durations and timestamps are the slowest cluster's.
+- SFTP: an account has at most 11 connections and 11 sessions at once on a
+  server, and a server 16 in all; a session has at most 128 files open. A client
+  that goes over is told so. The SFTP container's memory limit goes from 64 to
+  128 MiB, so the data-manager pod of the servers with SFTP on restarts once.
+- An account can have 32 file operations under way at once, and 3 copies,
+  archives or extractions on one server, which takes 6 in all. One more answers
+  429 with `file_requests_too_many` or `file_jobs_too_many`. `HEAD` on a file's
+  content or archive answers 405: it read the whole file for nobody.
+- An account can have 20 consoles open; the next one says so and closes
+  (`consoles_too_many`). A console waiting for its server to come up looks for it
+  every five seconds after the first minute, rather than every second and a half.
 
 ### Fixed
 
@@ -80,6 +91,33 @@ releases may include breaking changes).
   says so.
 - A server without a port, a chat bot's, can be created from the panel: the form
   asked for an in-cluster exposure and did not show the menu that sets it.
+- A download interrupted by its reader ends with its request: what the server's
+  pod still had to send is dropped instead of being written to a response that
+  is over.
+- An operation on a server's files asks again, before it acts and while it runs,
+  whether its account may touch them, as the console and SFTP do. It ends with
+  `file_access_changed` (409) once the access is withdrawn or the server is
+  suspended, restored or moved. An archive or a file of unknown length whose
+  sending breaks off is dropped; what had arrived of it was kept.
+- Connections to SFTP that never sign in no longer keep the others out: past 64,
+  a new one takes the place of an older one. A directory is read as the client
+  asks for it, so a very large one no longer takes the SFTP server's memory.
+- SFTP refuses to open or truncate what is not a regular file, a named pipe left
+  by the game for one: it waited for the pipe's other end and never came back.
+- An SFTP session ends when the account it signed in as loses its access, even if
+  the same key is another account's too.
+- What a failed file operation says is kept up to 8 KiB.
+- A deletion, a move, a copy or an extraction that fails part way is in the
+  server's activity ("failed, may be partly done"), as is one whose client left
+  before the end: what it had done showed nowhere. Copies, archives and
+  extractions now run to their end when the page that asked for them is closed.
+- A file operation or a setup log that could not reach a server's pod says that
+  (`files_unreachable`), and leaves the connection's error to the panel's log.
+- The setup log is read up to 1 MiB for each step.
+- An archive whose hard links are chained backwards more than 100 deep is
+  refused: each took a pass over all of them.
+- The collection of abandoned uploads no longer waits for a server that is down
+  once for each of its uploads, with the other servers' behind it.
 
 ### Security
 

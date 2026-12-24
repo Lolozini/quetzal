@@ -16,6 +16,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -213,11 +214,11 @@ func containerRunning(p *corev1.Pod, name string) bool {
 	return false
 }
 
-// exec runs a command in the server's container with a bounded timeout.
-func (s *Server) execFile(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, ns, pod string, cmd []string, stdin io.Reader, stdout io.Writer) error {
+// execFile is fileExec for a short operation, with its timeout.
+func (s *Server) execFile(ctx context.Context, r *http.Request, srv *models.Server, cs kubernetes.Interface, cfg *rest.Config, pod string, cmd []string, stdin io.Reader, stdout io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, fileOpTimeout)
 	defer cancel()
-	return console.Exec(ctx, cs, cfg, ns, pod, cmd, stdin, stdout)
+	return s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, stdin, stdout)
 }
 
 // The helper's exit codes. A path that leaves the data directory is the caller's
@@ -233,6 +234,18 @@ const (
 // writeFileOpError answers a failed file operation with the status that matches
 // its cause: the caller's when the helper refused the path, ours otherwise.
 func writeFileOpError(w http.ResponseWriter, what string, err error) {
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.Is(err, errFileAccessChanged):
+		writeErr(w, http.StatusConflict, errFileAccessChanged)
+		return
+	case errors.Is(err, errBodyCutShort):
+		writeErr(w, http.StatusBadRequest, errBodyCutShort)
+		return
+	case errors.As(err, &tooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("the body is larger than %d MiB", tooLarge.Limit>>20))
+		return
+	}
 	var ex *console.ExitError
 	if errors.As(err, &ex) {
 		// The script's own words, without the exec plumbing around them.
@@ -244,8 +257,28 @@ func writeFileOpError(w http.ResponseWriter, what string, err error) {
 			writeError(w, http.StatusNotFound, ex.Stderr)
 			return
 		}
+		if ex.Code() > 0 && ex.Stderr != "" {
+			writeError(w, http.StatusBadGateway, what+": "+ex.Stderr)
+			return
+		}
 	}
-	writeError(w, http.StatusBadGateway, what+": "+err.Error())
+	// The helper did not get to say anything: what is left is about the way to
+	// it, and names the cluster's or the node's address.
+	log.Printf("files: %s: %v", what, err)
+	writeErr(w, http.StatusBadGateway, apierr.Newf("files_unreachable", nil,
+		"%s: this server's files could not be reached; try again, and tell an administrator if it goes on", what))
+}
+
+// kubeNotice is what a user is told of err, an answer of Kubernetes about one of
+// their server's objects. That the object is not there, or not ready for the
+// request, is theirs to know. Any other error names addresses of the cluster, and
+// is left to the log.
+func kubeNotice(what string, err error) string {
+	if apierrors.IsBadRequest(err) || apierrors.IsNotFound(err) {
+		return what + ": " + err.Error()
+	}
+	log.Printf("%s: %v", what, err)
+	return what + "; the panel's log says why"
 }
 
 // countingWriter tracks how many bytes have reached the client, which is what
@@ -262,6 +295,14 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// interrupt makes a write that is blocked, on a client that has stopped
+// reading, fail (see fileExec).
+func (c *countingWriter) interrupt() {
+	if w, ok := c.w.(http.ResponseWriter); ok {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now())
+	}
+}
+
 // streamFailed ends a download that failed.
 //
 // Before the first byte, that is an ordinary error response. After it, the
@@ -276,6 +317,7 @@ func streamFailed(w http.ResponseWriter, what string, sent int64, err error) {
 		// Nothing was written, so the download headers set in advance still
 		// describe an attachment that will not be sent.
 		w.Header().Del("Content-Disposition")
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 		writeFileOpError(w, what, err)
 		return
 	}
@@ -471,7 +513,7 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancelCause(r.Context())
 	defer cancel(nil)
 	out := newListingWriter(w, cancel)
-	execErr := s.execFile(ctx, cs, cfg, srv.Namespace, pod, fileCommand(root, "list", dir), nil, out)
+	execErr := s.execFile(ctx, r, srv, cs, cfg, pod, fileCommand(root, "list", dir), nil, out)
 	if sent, err := out.finish(execErr); err != nil {
 		streamFailed(w, "list failed", sent, err)
 	}
@@ -494,7 +536,7 @@ func (s *Server) handleReadFile(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), fileStreamTimeout)
 	defer cancel()
 	out := &countingWriter{w: w}
-	if err := console.Exec(ctx, cs, cfg, srv.Namespace, pod, cmd, nil, out); err != nil {
+	if err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, out); err != nil {
 		streamFailed(w, "read failed", out.n, err)
 		return
 	}
@@ -512,13 +554,18 @@ func (s *Server) handleArchiveFile(w http.ResponseWriter, r *http.Request) {
 	if name == "/" || name == "." || name == "" {
 		name = "files"
 	}
+	done, ok := s.fileJob(w, r, srv)
+	if !ok {
+		return
+	}
+	defer done()
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+sanitizeFilename(name)+`.tar.gz"`)
 	cmd := fileCommand(root, "archive", full)
 	ctx, cancel := context.WithTimeout(r.Context(), fileStreamTimeout)
 	defer cancel()
 	out := &countingWriter{w: w}
-	if err := console.Exec(ctx, cs, cfg, srv.Namespace, pod, cmd, nil, out); err != nil {
+	if err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, out); err != nil {
 		streamFailed(w, "archive failed", out.n, err)
 	}
 }
@@ -539,21 +586,27 @@ func (s *Server) handleExtractArchive(w http.ResponseWriter, r *http.Request) {
 	if strings.EqualFold(r.URL.Query().Get("format"), "zip") {
 		format = "zip"
 	}
+	done, ok := s.fileJob(w, r, srv)
+	if !ok {
+		return
+	}
+	defer done()
 	body := http.MaxBytesReader(w, r.Body, 2<<30) // 2 GiB cap
 	ctx, cancel := context.WithTimeout(r.Context(), extractTimeout)
 	defer cancel()
-	cmd := fileCommand(root, "extract", dir, format)
-	if err := console.Exec(ctx, cs, cfg, srv.Namespace, pod, cmd, body, io.Discard); err != nil {
+	err := s.spoolBody(ctx, r, srv, cs, cfg, pod, root, dir, format, body)
+	s.auditFiles(r, srv, "files.extract", relParam(r)+" ("+format+")", err)
+	if err != nil {
 		writeFileOpError(w, "extract failed", err)
 		return
 	}
-	s.audit(r, srv.ID, "files.extract", relParam(r)+" ("+format+")")
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // maxRetriableWrite bounds how much of an upload is held in memory so a failed
 // write can be retried. Editor saves and config files sit far below it; a larger
-// body still streams straight through, but gets a single attempt.
+// body still streams straight through, but gets a single attempt. All of them
+// together stay under writeBufferTotal.
 const maxRetriableWrite = 8 << 20 // 8 MiB
 
 func (s *Server) handleWriteFile(w http.ResponseWriter, r *http.Request) {
@@ -572,8 +625,13 @@ func (s *Server) handleWriteFile(w http.ResponseWriter, r *http.Request) {
 	expected := ""
 	if r.ContentLength >= 0 {
 		expected = strconv.FormatInt(r.ContentLength, 10)
-		if r.ContentLength <= maxRetriableWrite {
+		if done, ok := s.holdWrite(r, r.ContentLength); ok {
+			defer done()
+			// A client that stops sending does not keep the memory.
+			rc := http.NewResponseController(w)
+			_ = rc.SetReadDeadline(time.Now().Add(uploadChunkTimeout))
 			buf, err := io.ReadAll(body)
+			_ = rc.SetReadDeadline(time.Time{})
 			if err != nil {
 				writeCode(w, http.StatusBadRequest, "body_unreadable", "could not read body")
 				return
@@ -590,18 +648,27 @@ func (s *Server) handleWriteFile(w http.ResponseWriter, r *http.Request) {
 	write := func(in io.Reader) error {
 		ctx, cancel := context.WithTimeout(r.Context(), fileJobTimeout)
 		defer cancel()
-		return console.Exec(ctx, cs, cfg, srv.Namespace, pod,
+		if expected == "" {
+			// Of unknown length, so the helper cannot tell a body that broke
+			// off from a whole one.
+			return s.spoolBody(ctx, r, srv, cs, cfg, pod, root, full, "", in)
+		}
+		return s.fileExec(ctx, r, srv, cs, cfg, pod,
 			fileCommand(root, "write", full, expected), in, io.Discard)
 	}
 	err := write(src)
-	if err != nil && retry != nil {
-		err = write(bytes.NewReader(retry))
+	if err != nil && retry != nil && !errors.Is(err, errFileAccessChanged) {
+		// A second attempt that did not start says nothing of the first, which
+		// may have written the file.
+		if again := write(bytes.NewReader(retry)); !errors.As(again, new(nothingDone)) {
+			err = again
+		}
 	}
+	s.auditFiles(r, srv, "files.write", relParam(r), err)
 	if err != nil {
 		writeFileOpError(w, "write failed", err)
 		return
 	}
-	s.audit(r, srv.ID, "files.write", relParam(r))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -611,11 +678,12 @@ func (s *Server) handleMkdir(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	full := jail(root, r.URL.Query().Get("path"))
-	if err := s.execFile(r.Context(), cs, cfg, srv.Namespace, pod, fileCommand(root, "mkdir", full), nil, io.Discard); err != nil {
+	err := s.fileJobExec(r, srv, cs, cfg, pod, fileOpTimeout, fileCommand(root, "mkdir", full), io.Discard)
+	s.auditFiles(r, srv, "files.mkdir", relParam(r), err)
+	if err != nil {
 		writeFileOpError(w, "mkdir failed", err)
 		return
 	}
-	s.audit(r, srv.ID, "files.mkdir", relParam(r))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -630,14 +698,12 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	full := jail(root, rel)
-	// A world folder takes longer than a minute to delete on slow storage.
-	ctx, cancel := context.WithTimeout(r.Context(), fileJobTimeout)
-	defer cancel()
-	if err := console.Exec(ctx, cs, cfg, srv.Namespace, pod, fileCommand(root, "delete", full), nil, io.Discard); err != nil {
+	err := s.fileJobExec(r, srv, cs, cfg, pod, fileStreamTimeout, fileCommand(root, "delete", full), io.Discard)
+	s.auditFiles(r, srv, "files.delete", rel, err)
+	if err != nil {
 		writeFileOpError(w, "delete failed", err)
 		return
 	}
-	s.audit(r, srv.ID, "files.delete", rel)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -653,11 +719,12 @@ func (s *Server) handleRenameFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	to := jail(root, toRel)
-	if err := s.execFile(r.Context(), cs, cfg, srv.Namespace, pod, fileCommand(root, "rename", from, to), nil, io.Discard); err != nil {
+	err := s.fileJobExec(r, srv, cs, cfg, pod, fileOpTimeout, fileCommand(root, "rename", from, to), io.Discard)
+	s.auditFiles(r, srv, "files.rename", relParam(r)+" -> "+toRel, err)
+	if err != nil {
 		writeFileOpError(w, "rename failed", err)
 		return
 	}
-	s.audit(r, srv.ID, "files.rename", relParam(r)+" -> "+toRel)
 	w.WriteHeader(http.StatusNoContent)
 }
 

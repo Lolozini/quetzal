@@ -1183,4 +1183,13 @@ export function consoleSocket(id: number): WebSocket {
 export interface ConsoleMessage {
   type: "stdout" | "stdin" | "status" | "error";
   data: string;
+  // On an "error" that has one, as in the API's answers.
+  code?: string;
+  params?: ErrorParams;
+}
+
+// consoleError says a console's error in the active language.
+export function consoleError(m: ConsoleMessage, t: TFunc): string {
+  const text = m.code ? ERROR_TEXTS.get(m.code) : undefined;
+  return text ? text(t, m.params ?? {}) : m.data;
 }

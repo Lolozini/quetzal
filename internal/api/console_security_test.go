@@ -57,6 +57,65 @@ func TestConsoleClosesOversizedMessage(t *testing.T) {
 	}
 }
 
+// An account's consoles are bounded, and the page is told why the next one
+// closes.
+func TestConsolesAreBoundedByAccount(t *testing.T) {
+	ts, _, st := newTestServerStore(t)
+	u := &models.User{Username: "many-consoles", PasswordHash: "x"}
+	if err := st.CreateUser(u); err != nil {
+		t.Fatal(err)
+	}
+	srv := &models.Server{Slug: "many-consoles", Namespace: "many-consoles", OwnerID: u.ID, DesiredState: models.StateRunning}
+	if err := st.CreateServer(srv); err != nil {
+		t.Fatal(err)
+	}
+	token := "many-consoles-session"
+	hash := sha256.Sum256([]byte(token))
+	if err := st.CreateSession(&models.Session{Token: hex.EncodeToString(hash[:]), UserID: u.ID, ExpiresAt: time.Now().Add(time.Hour)}, u.PasswordHash); err != nil {
+		t.Fatal(err)
+	}
+	open := func() (*websocket.Conn, map[string]any) {
+		t.Helper()
+		ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(ts.URL, "http")+"/api/servers/"+itoa(srv.ID)+"/console", http.Header{"Authorization": {"Bearer " + token}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ws.Close() })
+		_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+		var m map[string]any
+		if err := ws.ReadJSON(&m); err != nil {
+			t.Fatal(err)
+		}
+		return ws, m
+	}
+	var first *websocket.Conn
+	for range 20 {
+		ws, m := open()
+		if m["type"] != "status" {
+			t.Fatalf("a console within the limit = %v", m)
+		}
+		if first == nil {
+			first = ws
+		}
+	}
+	ws, m := open()
+	if m["type"] != "error" || m["code"] != "consoles_too_many" || m["params"].(map[string]any)["max"] != float64(20) {
+		t.Fatalf("one more = %v, want consoles_too_many with its limit", m)
+	}
+	if _, _, err := ws.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseTryAgainLater) {
+		t.Errorf("then %v, want close 1013", err)
+	}
+	_ = first.Close()
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, m := open(); m["type"] == "status" {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("a console that closed did not give its place back")
+		}
+	}
+}
+
 func TestConsoleRevokesExistingConnection(t *testing.T) {
 	for _, kind := range []string{"session", "expired-session", "key", "access", "idle-access"} {
 		t.Run(kind, func(t *testing.T) {

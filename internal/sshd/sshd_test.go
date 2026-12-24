@@ -340,6 +340,68 @@ func TestSFTPSymlinkGoesWhereTheClientSaid(t *testing.T) {
 // SFTP took any name with any key: the recette of 0.10.0 signed in as qa-admin
 // with another account's key (R-10). A key goes with its accounts' names now,
 // and what a session changes is told, with who changed it.
+// One key on two accounts: a session ends with the access of the account it
+// signed in as, and the other account's goes on.
+func TestASessionEndsWithItsOwnAccount(t *testing.T) {
+	signer, pub := newKeyPair(t)
+	hostKey, err := crypto.GenerateSSHHostKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	users := []string{"alice", "bob"}
+	srv, err := New(Config{
+		Addr: "127.0.0.1:0", Root: t.TempDir(), HostKey: hostKey,
+		RevokeCheckInterval: 25 * time.Millisecond,
+		AuthorizedKeys: func() []authkeys.Key {
+			mu.Lock()
+			defer mu.Unlock()
+			return []authkeys.Key{{Key: pub, Users: users}}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = srv.Serve() }()
+	t.Cleanup(func() { _ = srv.Close() })
+	ended := func(user string) <-chan struct{} {
+		c, err := ssh.Dial("tcp", srv.Addr().String(), &ssh.ClientConfig{
+			User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
+			HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		done := make(chan struct{})
+		go func() { _ = c.Wait(); close(done) }()
+		return done
+	}
+	alice, bob := ended("alice"), ended("bob")
+	time.Sleep(100 * time.Millisecond) // several checks: both stay
+	select {
+	case <-alice:
+		t.Fatal("alice was cut while she has access")
+	case <-bob:
+		t.Fatal("bob was cut while they have access")
+	default:
+	}
+	mu.Lock()
+	users = []string{"bob"}
+	mu.Unlock()
+	select {
+	case <-alice:
+	case <-time.After(2 * time.Second):
+		t.Fatal("alice's session goes on without her access")
+	}
+	time.Sleep(100 * time.Millisecond)
+	select {
+	case <-bob:
+		t.Fatal("bob was cut with alice")
+	default:
+	}
+}
+
 func TestAKeyGoesWithItsAccountAndChangesAreLogged(t *testing.T) {
 	root := t.TempDir()
 	signer, pub := newKeyPair(t)

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -47,16 +48,6 @@ const defaultRevokeInterval = 5 * time.Second
 // credentials at all. A real SSH handshake finishes in well under a second.
 const defaultHandshakeTimeout = 15 * time.Second
 
-// defaultMaxPending bounds how many connections may be mid-handshake at once, so
-// the memory that can be tied up before anyone proves who they are is bounded by
-// a constant rather than by the attacker's connection rate.
-//
-// This does mean a flood can fill the slots and keep legitimate clients out. That
-// is the trade deliberately taken: SFTP being unreachable for a while is a far
-// smaller failure than the pod, and the file manager with it, being killed, and
-// the handshake timeout keeps the slots turning over.
-const defaultMaxPending = 256
-
 // pubkeyExt carries the authenticated public key (base64 of its wire form) from
 // the auth callback to the connection handler, so we can re-check it later.
 const pubkeyExt = "quetzal-pubkey"
@@ -85,9 +76,13 @@ type Config struct {
 	// HandshakeTimeout is how long a connection may take to authenticate before
 	// it is dropped. Defaults to defaultHandshakeTimeout.
 	HandshakeTimeout time.Duration
-	// MaxPendingHandshakes caps concurrent unauthenticated connections; further
-	// ones are closed immediately. Defaults to defaultMaxPending.
+	// MaxPendingHandshakes caps concurrent unauthenticated connections; one
+	// more takes the place of an older one. Defaults to defaultMaxPending.
 	MaxPendingHandshakes int
+	// MaxPerAccount caps the connections of one account, and its sessions;
+	// MaxTotal those of all accounts. Default to defaultMaxPerAccount and
+	// defaultMaxTotal.
+	MaxPerAccount, MaxTotal int
 }
 
 // Server is a key-only SFTP server.
@@ -98,15 +93,19 @@ type Server struct {
 
 	done  chan struct{}
 	ready chan struct{} // closed once Serve has bound (or failed to bind)
-	// pending is a counting semaphore over connections that have not finished
-	// authenticating; a slot is released as soon as the handshake resolves.
-	pending chan struct{}
-	mu      sync.Mutex
-	// conns maps each live connection to the wire form of the key it
-	// authenticated with, so the revoke loop can drop sessions whose key is
-	// no longer authorized.
-	conns map[*ssh.ServerConn]string
+	// pending are the connections that have not finished authenticating.
+	pending *pendingConns
+	// connections and sessions count what the authenticated ones hold.
+	connections, sessions *quota
+	mu                    sync.Mutex
+	// conns maps each live connection to what it authenticated with, so the
+	// revoke loop can drop the ones that could not sign in any more.
+	conns map[*ssh.ServerConn]identity
 }
+
+// identity is the key, in wire form, and the account a connection signed in
+// with.
+type identity struct{ key, account string }
 
 // New validates the config and prepares the SSH server config.
 func New(cfg Config) (*Server, error) {
@@ -143,17 +142,28 @@ func New(cfg Config) (*Server, error) {
 		},
 	}
 	sc.AddHostKey(signer)
-	maxPending := cfg.MaxPendingHandshakes
-	if maxPending <= 0 {
-		maxPending = defaultMaxPending
+	for _, limit := range []struct {
+		value *int
+		def   int
+	}{
+		{&cfg.MaxPendingHandshakes, defaultMaxPending},
+		{&cfg.MaxPerAccount, defaultMaxPerAccount},
+		{&cfg.MaxTotal, defaultMaxTotal},
+	} {
+		if *limit.value <= 0 {
+			*limit.value = limit.def
+		}
 	}
 	return &Server{
 		cfg:     cfg,
 		sshConf: sc,
 		done:    make(chan struct{}),
 		ready:   make(chan struct{}),
-		conns:   make(map[*ssh.ServerConn]string),
-		pending: make(chan struct{}, maxPending),
+		conns:   make(map[*ssh.ServerConn]identity),
+		pending: newPendingConns(cfg.MaxPendingHandshakes),
+
+		connections: newQuota(cfg.MaxPerAccount, cfg.MaxTotal),
+		sessions:    newQuota(cfg.MaxPerAccount, cfg.MaxTotal),
 	}, nil
 }
 
@@ -175,14 +185,12 @@ func (s *Server) Serve() error {
 		if err != nil {
 			return err // listener closed
 		}
-		// Take a handshake slot before spawning anything, so a flood costs an
-		// accept and a close rather than a goroutine apiece.
-		select {
-		case s.pending <- struct{}{}:
-			go s.handleConn(conn)
-		default:
-			_ = conn.Close()
+		c := &preAuthConn{Conn: conn}
+		if !s.pending.admit(c, s.done) {
+			_ = c.Close()
+			continue // closing: Accept fails next
 		}
+		go s.handleConn(c)
 	}
 }
 
@@ -232,17 +240,25 @@ func (s *Server) revokeLoop() {
 	}
 }
 
-// dropRevoked closes any open connection whose authenticated key is no longer
-// returned by AuthorizedKeys (revoked key, or a subuser who lost file access).
+// dropRevoked closes any open connection whose key AuthorizedKeys no longer
+// returns for its account: a revoked key, or a subuser who lost file access. The
+// key may still be another account's; a session going on under the name of the
+// one that lost it would have its changes recorded as that one's.
 func (s *Server) dropRevoked() {
-	authorized := make(map[string]bool)
+	authorized := make(map[string]authkeys.Key)
 	for _, ak := range s.cfg.AuthorizedKeys() {
-		authorized[string(ak.Key.Marshal())] = true
+		authorized[string(ak.Key.Marshal())] = ak
 	}
 	s.mu.Lock()
 	var revoked []*ssh.ServerConn
-	for c, blob := range s.conns {
-		if !authorized[blob] {
+	for c, id := range s.conns {
+		ak, ok := authorized[id.key]
+		if ok {
+			var account string
+			account, ok = ak.Account(id.account)
+			ok = ok && account == id.account
+		}
+		if !ok {
 			revoked = append(revoked, c)
 		}
 	}
@@ -252,15 +268,15 @@ func (s *Server) dropRevoked() {
 	}
 }
 
-func (s *Server) handleConn(c net.Conn) {
+func (s *Server) handleConn(c *preAuthConn) {
 	defer c.Close()
-	// The slot is held only for the handshake; an authenticated session gives it
-	// back and is bounded by the key it holds instead.
+	// The slot is held only for the handshake; an authenticated connection gives
+	// it back once it is counted for its account instead.
 	freed := false
 	free := func() {
 		if !freed {
 			freed = true
-			<-s.pending
+			s.pending.done(c)
 		}
 	}
 	defer free()
@@ -270,24 +286,38 @@ func (s *Server) handleConn(c net.Conn) {
 	if err != nil {
 		return // failed handshake/auth
 	}
+	c.signedIn.Store(true)
+	defer sconn.Close()
+	account := ""
+	if sconn.Permissions != nil {
+		account = sconn.Permissions.Extensions[userExt]
+	}
+	if !s.connections.take(account) {
+		// Said on the first session it asks for: SSH has no earlier place
+		// a client would show.
+		go ssh.DiscardRequests(reqs)
+		if nc, ok := <-chans; ok {
+			_ = nc.Reject(ssh.ResourceShortage, s.tooMany("connections"))
+		}
+		return
+	}
+	defer s.connections.give(account)
 	// Authenticated: an SFTP session is long-lived and legitimately idle between
 	// operations, so the deadline that made sense for an anonymous connection
 	// would now disconnect a working client mid-transfer.
 	_ = c.SetDeadline(time.Time{})
 	free()
-	defer sconn.Close()
 
 	// Track the connection by the key it authenticated with so the revoke loop
 	// can cut it off if that key is later removed.
-	var blob, user string
+	var blob string
 	if sconn.Permissions != nil {
 		if raw, err := base64.StdEncoding.DecodeString(sconn.Permissions.Extensions[pubkeyExt]); err == nil {
 			blob = string(raw)
 		}
-		user = sconn.Permissions.Extensions[userExt]
 	}
 	s.mu.Lock()
-	s.conns[sconn] = blob
+	s.conns[sconn] = identity{blob, account}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
@@ -302,12 +332,25 @@ func (s *Server) handleConn(c net.Conn) {
 			_ = nc.Reject(ssh.UnknownChannelType, "only session channels")
 			continue
 		}
-		ch, chReqs, err := nc.Accept()
-		if err != nil {
+		if !s.sessions.take(account) {
+			_ = nc.Reject(ssh.ResourceShortage, s.tooMany("sessions"))
 			continue
 		}
-		go s.serveSession(ch, chReqs, user)
+		ch, chReqs, err := nc.Accept()
+		if err != nil {
+			s.sessions.give(account)
+			continue
+		}
+		go func() {
+			defer s.sessions.give(account)
+			s.serveSession(ch, chReqs, account)
+		}()
 	}
+}
+
+// tooMany says which limit a client went over.
+func (s *Server) tooMany(what string) string {
+	return fmt.Sprintf("too many SFTP %s open on this server: at most %d for an account and %d in all; close some and try again", what, s.cfg.MaxPerAccount, s.cfg.MaxTotal)
 }
 
 // handshakeTimeout returns the configured pre-auth deadline, or the default.
@@ -350,6 +393,36 @@ type root struct {
 	base string
 	dir  *os.Root
 	err  error
+	open atomic.Int32 // files and directories the session holds open
+}
+
+// hold counts a file the session keeps open until its client closes it. The
+// request server keeps req as long: the packet it came in, up to 256 KiB, is let
+// go of, its attributes having been read.
+func (r *root) hold(req *sftp.Request, f *os.File, err error) (*heldFile, error) {
+	if err != nil {
+		return nil, err
+	}
+	req.Attrs, req.Filepath = nil, strings.Clone(req.Filepath)
+	if r.open.Add(1) > maxOpenHandles {
+		r.open.Add(-1)
+		_ = f.Close()
+		return nil, fmt.Errorf("too many files open in this session: at most %d", maxOpenHandles)
+	}
+	return &heldFile{File: f, root: r}, nil
+}
+
+type heldFile struct {
+	*os.File
+	root   *root
+	closed atomic.Bool
+}
+
+func (h *heldFile) Close() error {
+	if !h.closed.Swap(true) {
+		h.root.open.Add(-1)
+	}
+	return h.File.Close()
 }
 
 func rootedHandlers(base string) sftp.Handlers {
@@ -376,12 +449,36 @@ func (r *root) safe(p string, deref bool) (string, error) {
 	return fileops.Resolve(r.dir, r.resolve(p), deref)
 }
 
+// openRegular opens a file and nothing else. The game can leave a named pipe in
+// its data, and opening one waits for its other end for as long as it takes:
+// nothing, the client leaving included, ends that wait.
+func (r *root) openRegular(p string, flags int) (*os.File, error) {
+	f, err := r.dir.OpenFile(p, flags|syscall.O_NONBLOCK, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = errors.New("not a regular file")
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 func (r *root) Fileread(req *sftp.Request) (io.ReaderAt, error) {
 	p, err := r.safe(req.Filepath, true)
 	if err != nil {
 		return nil, err
 	}
-	return r.dir.OpenFile(p, os.O_RDONLY, 0)
+	opened, err := r.openRegular(p, os.O_RDONLY)
+	f, err := r.hold(req, opened, err)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
 }
 
 func (r *root) Filewrite(req *sftp.Request) (io.WriterAt, error) {
@@ -399,7 +496,12 @@ func (r *root) Filewrite(req *sftp.Request) (io.WriterAt, error) {
 	}
 	// Deliberately not honoring pf.Append: the request server writes via
 	// WriteAt at explicit offsets, which is invalid on a file opened O_APPEND.
-	return r.dir.OpenFile(p, flags, 0o644)
+	opened, err := r.openRegular(p, flags)
+	f, err := r.hold(req, opened, err)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
 }
 
 func (r *root) Filecmd(req *sftp.Request) error {
@@ -482,7 +584,7 @@ func (r *root) setAttrs(p string, flags sftp.FileAttrFlags, attr *sftp.FileStat)
 		}
 		return nil, nil
 	}
-	f, err := r.dir.OpenFile(p, os.O_WRONLY, 0)
+	f, err := r.openRegular(p, os.O_WRONLY)
 	if err != nil {
 		return nil, err
 	}
@@ -517,16 +619,12 @@ func (r *root) Filelist(req *sftp.Request) (sftp.ListerAt, error) {
 	}
 	switch req.Method {
 	case "List":
-		f, err := r.dir.OpenFile(p, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+		opened, err := r.dir.OpenFile(p, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+		f, err := r.hold(req, opened, err)
 		if err != nil {
 			return nil, err
 		}
-		defer f.Close()
-		infos, err := f.Readdir(-1)
-		if err != nil {
-			return nil, err
-		}
-		return listerat(infos), nil
+		return &dirLister{f: f}, nil
 	case "Stat":
 		fi, err := r.dir.Stat(p)
 		if err != nil {
@@ -567,6 +665,25 @@ func (r *root) Readlink(name string) (string, error) {
 	}
 	return target, nil
 }
+
+// dirLister reads a directory as its client asks for it, so that what a session
+// holds does not grow with the directory. The request server asks for one batch
+// after the other, and closes it with the handle.
+type dirLister struct {
+	f    *heldFile
+	next int64
+}
+
+func (d *dirLister) ListAt(dst []os.FileInfo, off int64) (int, error) {
+	if off != d.next {
+		return 0, fmt.Errorf("sshd: directory read at %d, expected %d", off, d.next)
+	}
+	infos, err := d.f.Readdir(len(dst)) // io.EOF at the end, with no entry
+	d.next += int64(len(infos))
+	return copy(dst, infos), err
+}
+
+func (d *dirLister) Close() error { return d.f.Close() }
 
 // listerat adapts a slice of FileInfo to sftp.ListerAt.
 type listerat []os.FileInfo

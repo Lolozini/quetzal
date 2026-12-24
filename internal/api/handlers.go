@@ -2264,6 +2264,12 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 		return // Upgrade already wrote the response
 	}
 	defer conn.Close()
+	account := userFrom(r.Context()).ID
+	if !s.work.consoles.take(account, 1, maxConsoles) {
+		refuseConsole(conn)
+		return
+	}
+	defer s.work.consoles.give(account, 1)
 	authorize := func() bool {
 		u, err := s.resolveCurrentUser(r, false)
 		if err != nil || s.twoFactorMissing(u) {
@@ -2320,7 +2326,7 @@ func (s *Server) handleInstallLog(w http.ResponseWriter, r *http.Request) {
 	}
 	pod, err := cs.CoreV1().Pods(srv.Namespace).Get(r.Context(), podName, metav1.GetOptions{})
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, apierr.Detail("pod_unreadable", "could not read the pod", err))
+		writeCode(w, http.StatusBadGateway, "pod_unreadable", kubeNotice("could not read the pod", err))
 		return
 	}
 	type step struct {
@@ -2353,7 +2359,7 @@ func (s *Server) handleInstallLog(w http.ResponseWriter, r *http.Request) {
 		st := step{Step: name}
 		st.State, st.Message = describeContainerState(states[name])
 		if out, err := console.ContainerLog(r.Context(), cs, srv.Namespace, podName, name, installLogTail); err != nil {
-			st.Err = err.Error()
+			st.Err = kubeNotice("could not read its log", err)
 		} else {
 			st.Log = out
 		}

@@ -19,9 +19,11 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
+	k8stesting "k8s.io/client-go/testing"
 	utilexec "k8s.io/client-go/util/exec"
 
 	"github.com/lolozini/quetzal/internal/auth"
@@ -101,6 +103,8 @@ func (h *uploadHarness) run(ctx context.Context, _ kubernetes.Interface, _ *rest
 	c.Stdin, c.Stdout, c.Stderr = stdin, stdout, &stderr
 	if c.Stdin == nil {
 		c.Stdin = strings.NewReader("")
+	} else {
+		c.Stdin = errorIsEOF{stdin}
 	}
 	err := c.Run()
 	var ee *exec.ExitError
@@ -108,6 +112,17 @@ func (h *uploadHarness) run(ctx context.Context, _ kubernetes.Interface, _ *rest
 		return &console.ExitError{Err: utilexec.CodeExitError{Err: err, Code: ee.ExitCode()}, Stderr: stderr.String()}
 	}
 	return err
+}
+
+// errorIsEOF ends where r fails, as the exec's input does in the pod.
+type errorIsEOF struct{ r io.Reader }
+
+func (e errorIsEOF) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err != nil {
+		err = io.EOF
+	}
+	return n, err
 }
 
 func uploadUser(t *testing.T, st *store.Store, name string) *models.User {
@@ -365,5 +380,48 @@ func TestCollectUploads(t *testing.T) {
 	}
 	if ups, _ := h.st.ExpiredUploads(); len(ups) != 0 {
 		t.Errorf("the expired upload is still recorded")
+	}
+}
+
+// A server whose files cannot be reached costs the collection one short look,
+// not one for each of its uploads, and the others' are collected.
+func TestAnUnreachableServerDoesNotHoldTheCollection(t *testing.T) {
+	was := uploadPodWait
+	uploadPodWait = 100 * time.Millisecond
+	t.Cleanup(func() { uploadPodWait = was })
+	h, c := newUploadHarness(t)
+	down := &models.Server{TemplateID: h.srv.TemplateID, Slug: "down", Namespace: "quetzal-srv-down", OwnerID: h.srv.OwnerID, DesiredState: models.StateStopped}
+	if err := h.st.CreateServer(down); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 5 {
+		up := &models.FileUpload{ID: strings.Repeat(strconv.Itoa(i), 32), ServerID: down.ID, UserID: 1, Path: "x", Kind: models.UploadFile, Size: 1, ExpiresAt: time.Now().Add(-time.Hour)}
+		if err := h.st.CreateUpload(up); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, id := startUpload(t, c, h, map[string]any{"path": "plugins/a.jar", "size": 10})
+	if err := h.st.TouchUpload(id, time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	looks := 0
+	h.s.Clientset.(*fake.Clientset).PrependReactor("list", "pods", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if a.GetNamespace() == down.Namespace {
+			looks++
+		}
+		return false, nil, nil
+	})
+	h.s.CollectUploads(context.Background())
+	if looks > 2 {
+		t.Errorf("the server that is down was looked for %d times", looks)
+	}
+	left, _ := h.st.ExpiredUploads()
+	if len(left) != 5 {
+		t.Errorf("%d uploads left, want the five of the server that is down", len(left))
+	}
+	for _, u := range left {
+		if u.ServerID != down.ID {
+			t.Errorf("%s was not collected", u.ID)
+		}
 	}
 }

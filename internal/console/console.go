@@ -9,7 +9,6 @@
 package console
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,6 +40,11 @@ const (
 	pingPeriod = (pongWait * 9) / 10
 	// pollInterval is how often we re-check for a running container while waiting.
 	pollInterval = 1500 * time.Millisecond
+	// A container that has not come up after pollPatience, an image being
+	// pulled or a server that cannot start, is looked for every slowPoll: all
+	// the consoles of a cluster share one client.
+	slowPoll     = 5 * time.Second
+	pollPatience = time.Minute
 	// Match the SFTP live-key check cadence. Input and reattachment also check.
 	revokeInterval  = 5 * time.Second
 	maxInputMessage = 16 * 1024
@@ -52,6 +56,9 @@ type Message struct {
 	// "status", or "error".
 	Type string `json:"type"`
 	Data string `json:"data"`
+	// Code and Params say which "error" it is, as in the API's answers.
+	Code   string         `json:"code,omitempty"`
+	Params map[string]any `json:"params,omitempty"`
 }
 
 // ErrNoPod is FindRunningPod's answer for a server that has no pod at all.
@@ -100,13 +107,32 @@ var SetupContainers = []string{
 // which is the whole point: an install script that failed is gone by the time
 // anyone asks why.
 func ContainerLog(ctx context.Context, cs kubernetes.Interface, ns, pod, container string, tail int64) (string, error) {
-	opts := &corev1.PodLogOptions{Container: container}
+	limit := int64(maxLogBytes)
+	opts := &corev1.PodLogOptions{Container: container, LimitBytes: &limit}
 	if tail > 0 {
 		opts.TailLines = &tail
 	}
-	data, err := cs.CoreV1().Pods(ns).GetLogs(pod, opts).DoRaw(ctx)
+	stream, err := cs.CoreV1().Pods(ns).GetLogs(pod, opts).Stream(ctx)
 	if err != nil {
 		return "", err
+	}
+	defer stream.Close()
+	return readLog(stream)
+}
+
+// maxLogBytes bounds the log ContainerLog returns: a line has no length limit of
+// its own, so a number of lines bounds nothing.
+const maxLogBytes = 1 << 20
+
+// readLog reads a log up to maxLogBytes, whatever its sender makes of the limit
+// it was given.
+func readLog(r io.Reader) (string, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxLogBytes))
+	if err != nil {
+		return "", err
+	}
+	if len(data) == maxLogBytes {
+		return strings.ToValidUTF8(string(data), "") + "\n[…]", nil
 	}
 	return string(data), nil
 }
@@ -143,6 +169,7 @@ func runningContainerPod(ctx context.Context, cs kubernetes.Interface, ns, slug 
 // waitForRunningPod blocks until the server's main container is running,
 // returning its pod name, or ctx.Err() if the context is cancelled first.
 func waitForRunningPod(ctx context.Context, cs kubernetes.Interface, ns, slug string) (string, error) {
+	started := time.Now()
 	for {
 		if pod, ok := runningContainerPod(ctx, cs, ns, slug); ok {
 			return pod, nil
@@ -150,9 +177,18 @@ func waitForRunningPod(ctx context.Context, cs kubernetes.Interface, ns, slug st
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
-		case <-time.After(pollInterval):
+		case <-time.After(pollDelay(time.Since(started))):
 		}
 	}
+}
+
+// pollDelay is how long to wait before looking for a container again, having
+// looked for it for that long.
+func pollDelay(waited time.Duration) time.Duration {
+	if waited < pollPatience {
+		return pollInterval
+	}
+	return slowPoll
 }
 
 // Stream wires a WebSocket to a server's console until the client disconnects.
@@ -442,16 +478,76 @@ func Exec(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, ns, po
 	if err != nil {
 		return err
 	}
-	var stderr bytes.Buffer
-	err = executor.StreamWithContext(ctx, remotecommand.StreamOptions{
+	return run(ctx, executor, stdin, stdout)
+}
+
+// run streams a command through executor. StreamWithContext returns as soon as
+// ctx ends, while the goroutines copying the command's output may still have a
+// block to deliver. The caller's writer is often an HTTP response, which must
+// not be touched once its handler has returned: so nothing reaches stdout, nor
+// the error text, after run has returned.
+func run(ctx context.Context, executor remotecommand.Executor, stdin io.Reader, stdout io.Writer) error {
+	out := &execWriter{w: stdout}
+	var text headBuffer
+	stderr := &execWriter{w: &text}
+	err := executor.StreamWithContext(ctx, remotecommand.StreamOptions{
 		Stdin:  stdin,
-		Stdout: stdout,
-		Stderr: &stderr,
+		Stdout: out,
+		Stderr: stderr,
 	})
+	out.close()
+	stderr.close()
 	if err != nil {
-		return &ExitError{Err: err, Stderr: strings.TrimSpace(stderr.String())}
+		return &ExitError{Err: err, Stderr: strings.TrimSpace(text.String())}
 	}
 	return nil
+}
+
+// maxStderr is how much of what a command says on its way to failing is kept.
+// It is a sentence or two; a name it quotes, out of an archive for one, can be
+// megabytes long.
+const maxStderr = 8 << 10
+
+// headBuffer keeps the first maxStderr bytes written to it, as valid text.
+type headBuffer struct{ b []byte }
+
+func (h *headBuffer) Write(p []byte) (int, error) {
+	if room := maxStderr - len(h.b); room > 0 {
+		h.b = append(h.b, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
+
+func (h *headBuffer) String() string {
+	if len(h.b) < maxStderr {
+		return string(h.b)
+	}
+	return strings.ToValidUTF8(string(h.b), "") + "…"
+}
+
+var errExecReturned = errors.New("the command's output is no longer read")
+
+// execWriter passes writes on to w until it is closed. close waits for a
+// write under way.
+type execWriter struct {
+	mu     sync.Mutex
+	w      io.Writer
+	closed bool
+}
+
+func (b *execWriter) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return 0, errExecReturned
+	}
+	return b.w.Write(p)
+}
+
+func (b *execWriter) close() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.closed = true
 }
 
 // ExitError is a command that ran and failed. It keeps the exit code and stderr

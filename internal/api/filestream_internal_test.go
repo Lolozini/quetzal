@@ -6,6 +6,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	utilexec "k8s.io/client-go/util/exec"
+
+	"github.com/lolozini/quetzal/internal/console"
 )
 
 // Before the first byte is written, a failure is still an ordinary error
@@ -68,5 +73,37 @@ func TestCountingWriter(t *testing.T) {
 	}
 	if rec.Body.String() != "abcdefgh" {
 		t.Errorf("body = %q", rec.Body.String())
+	}
+}
+
+// What the helper says is for the caller. What went wrong on the way to it is
+// not: it names addresses of the cluster.
+func TestAFileErrorKeepsTheClustersAddresses(t *testing.T) {
+	refused := errors.New("error dialing backend: dial tcp 10.0.0.4:10250: connect: connection refused")
+	for name, c := range map[string]struct {
+		err        error
+		code, says string
+	}{
+		"transport":     {&console.ExitError{Err: refused}, "files_unreachable", "write failed: this server's files could not be reached"},
+		"other":         {refused, "files_unreachable", "could not be reached"},
+		"helper failed": {&console.ExitError{Err: utilexec.CodeExitError{Err: errors.New("exit 1"), Code: 1}, Stderr: "no space left on device"}, "upstream_failed", "write failed: no space left on device"},
+	} {
+		rec := httptest.NewRecorder()
+		writeFileOpError(rec, "write failed", c.err)
+		body := rec.Body.String()
+		if rec.Code != http.StatusBadGateway || !strings.Contains(body, c.code) || !strings.Contains(body, c.says) || strings.Contains(body, "10.0.0.4") {
+			t.Errorf("%s = %d %s", name, rec.Code, body)
+		}
+	}
+	if got := kubeNotice("could not read its log", refused); strings.Contains(got, "10.0.0.4") {
+		t.Errorf("a connection error reads %q", got)
+	}
+	waiting := apierrors.NewBadRequest("container install is waiting to start: PodInitializing")
+	if got := kubeNotice("could not read its log", waiting); !strings.Contains(got, "waiting to start") {
+		t.Errorf("a container that has not started reads %q", got)
+	}
+	relayed := apierrors.NewInternalError(refused)
+	if got := kubeNotice("could not read its log", relayed); strings.Contains(got, "10.0.0.4") {
+		t.Errorf("a kubelet's error relayed by the API server reads %q", got)
 	}
 }
