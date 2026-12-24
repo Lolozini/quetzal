@@ -167,14 +167,16 @@ an upgrade unless their desired spec changed; the release notes say when a
 version changes it.
 
 A server's pods run small helpers out of the Quetzal image: the config file
-renderer, the SFTP server and the wake-on-connect activator. A running pod keeps
-the helper image it started with, and gets the new one the next time it
+renderer, the SFTP server and the wake-on-connect activator. A running game's pod
+keeps the helper image it started with, and gets the new one the next time it
 restarts for another reason: a stop and start, hibernation, a changed setting.
 The activator is the exception: it takes the new image while its server
 sleeps, when nobody goes through it but a player waking the server, who at
 worst tries again. In wake-and-drop mode it only runs then, so it takes it with
 the upgrade; the transparent proxy carries every player while the game is up,
-and takes it the next time the server sleeps.
+and takes it the next time the server sleeps. The other is the data manager,
+the pod behind the file manager and SFTP: it is replaced by the upgrade itself,
+which ends the SFTP sessions and file operations under way, and no game.
 
 ## Rolling back
 

@@ -931,7 +931,10 @@ func (r *Reconciler) ensureDataDeployment(ctx context.Context, s *models.Server,
 	} else if active || s.Transfer != nil {
 		replicas = 0
 	}
-	return r.applyKeepingHelpers(ctx, BuildDataDeployment(s, t, r.ActivatorImage, replicas), r.ActivatorImage)
+	// It takes a new version's helpers and limits at once, unlike the game's
+	// pod: nothing else would ever replace it, no player goes through it, and
+	// what it runs takes files and connections from outside.
+	return r.applyNewHelpers(ctx, BuildDataDeployment(s, t, r.ActivatorImage, replicas), r.ActivatorImage)
 }
 
 func (r *Reconciler) ensurePVC(ctx context.Context, want *corev1.PersistentVolumeClaim) error {

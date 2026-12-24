@@ -363,7 +363,12 @@ func BuildDataDeployment(s *models.Server, t *models.Template, systemImage strin
 				corev1.ResourceCPU:    resource.MustParse("50m"),
 				corev1.ResourceMemory: resource.MustParse("64Mi"),
 			},
-			Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("512Mi")},
+			// The CPU of file operations is not in its owner's quota: enough for a
+			// compression and another operation at once, not for the whole node.
+			Limits: corev1.ResourceList{
+				corev1.ResourceCPU:    resource.MustParse("2"),
+				corev1.ResourceMemory: resource.MustParse("512Mi"),
+			},
 		},
 		SecurityContext: buildContainerSecurityContext(t),
 	}
@@ -1567,7 +1572,10 @@ func sftpSidecar(s *models.Server, t *models.Template, dataPath string) corev1.C
 				corev1.ResourceCPU:    resource.MustParse("10m"),
 				corev1.ResourceMemory: resource.MustParse("16Mi"),
 			},
-			Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("64Mi")},
+			Limits: corev1.ResourceList{
+				corev1.ResourceCPU:    resource.MustParse("1"), // some 100 MB/s of transfers
+				corev1.ResourceMemory: resource.MustParse("64Mi"),
+			},
 		},
 		SecurityContext: buildContainerSecurityContext(t),
 	}
