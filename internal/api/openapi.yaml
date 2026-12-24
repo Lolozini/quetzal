@@ -3637,7 +3637,12 @@ components:
             succeeds, or returns to Succeeded carrying the reason it could not.
         sourceId: { type: integer }
         sizeBytes: { type: integer, format: int64 }
-        message: { type: string }
+        message:
+          type: string
+          description: >-
+            Why it failed, or what it did not do as asked. The database's own
+            error is left out without the databases permission, and the line of
+            .quetzalignore at fault without the files one.
         createdAt: { type: string, format: date-time }
         completedAt: { type: string, format: date-time }
         databases:
@@ -3656,7 +3661,8 @@ components:
             started, the paths its snapshot left out (.gitignore syntax). A
             restore of it leaves those paths as they are on the server. Absent
             when the backup copied every file; its message then says why, if
-            the server's list could not be applied.
+            the server's list could not be applied, or when the caller has not
+            the files permission.
         full:
           type: boolean
           description: >-

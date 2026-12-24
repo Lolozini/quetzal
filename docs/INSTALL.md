@@ -587,7 +587,9 @@ may be compromised.
 
 **What each of a server's permissions allows.** `view` is its page: its state,
 address and resource usage, and the lists of its backups, schedules and
-activity -- a backup's message says what failed, never where the backups go.
+activity -- a backup's message says what failed, never where the backups go;
+the database's own error takes `databases`, and the `.quetzalignore` a backup
+applied takes `files`.
 Everything else needs its own permission: `power` to start, stop, restart or
 kill it; `console` for the live console and the setup log, commands included;
 `schedules` to manage its scheduled tasks; `backups` to take, restore and

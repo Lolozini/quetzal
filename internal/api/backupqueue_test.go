@@ -2,7 +2,9 @@ package api_test
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/lolozini/quetzal/internal/models"
@@ -83,6 +85,46 @@ func TestAnImportIsNotReachedAsABackup(t *testing.T) {
 		}
 		if got, err := st.GetBackup(b.ID); err != nil || got.Phase != phase {
 			t.Errorf("the import is now %+v, %v", got, err)
+		}
+	}
+}
+
+// The list of backups gives each member what their permissions open: the
+// database client's error with databases, the ignore file's text with files.
+func TestTheBackupListFollowsThePermissions(t *testing.T) {
+	admin, base, id, st := backupsOf(t)
+	host, _, _ := strings.Cut(base, "/api/")
+	for _, b := range []*models.Backup{
+		{Phase: models.BackupFailed, Message: "database s1_a could not be dumped: db-error"},
+		{Phase: models.BackupSucceeded, Ignored: "/ignored-path/", Message: "every file was copied: .quetzalignore was not applied: line 1: ignore-line"},
+	} {
+		b.ServerID, b.Direction = id, models.DirBackup
+		if err := st.CreateBackup(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		permissions     []string
+		database, files bool
+	}{
+		"viewer": {[]string{"view"}, false, false},
+		"dba":    {[]string{"view", "databases"}, true, false},
+		"filer":  {[]string{"view", "files"}, false, true},
+	} {
+		createUser(t, admin, host, map[string]any{"username": name, "password": "supersecret"})
+		if r := post(t, admin, base+"/access", map[string]any{"username": name, "permissions": c.permissions}); r.StatusCode != http.StatusNoContent {
+			t.Fatalf("grant = %d", r.StatusCode)
+		}
+		r, err := loginAs(t, host, name, "supersecret").Get(base + "/backups")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(r.Body)
+		r.Body.Close()
+		for word, want := range map[string]bool{"could not be dumped": true, "db-error": c.database, "ignored-path": c.files, "ignore-line": c.files} {
+			if got := strings.Contains(string(body), word); got != want {
+				t.Errorf("%s reads %q: %v, want %v", name, word, got, want)
+			}
 		}
 	}
 }

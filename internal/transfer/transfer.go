@@ -146,7 +146,7 @@ func (m *Manager) advanceBackingUp(ctx context.Context, srv *models.Server) {
 			log.Printf("transfer %s: advance: %v", srv.Slug, err)
 		}
 	case models.BackupFailed:
-		m.rollback(ctx, srv, "backup failed: "+b.Message)
+		m.rollback(ctx, srv, "backup failed: "+backup.PublicMessage(b.Message))
 	}
 }
 
@@ -188,7 +188,7 @@ func (m *Manager) advanceRestoring(ctx context.Context, srv *models.Server) {
 		}
 		m.advanceCommitting(ctx, srv)
 	case models.BackupFailed:
-		m.rollback(ctx, srv, "restore failed: "+r.Message)
+		m.rollback(ctx, srv, "restore failed: "+backup.PublicMessage(r.Message))
 	}
 }
 

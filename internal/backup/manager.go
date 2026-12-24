@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -363,8 +362,9 @@ func (m *Manager) processRunning(ctx context.Context) {
 				msg = databaseFailure(logs)
 				log.Printf("backup: %s #%d of %s failed in %s: %s", b.Direction, b.ID, srv.Slug, step, msg)
 			} else {
-				log.Printf("backup: %s #%d of %s failed: %s", b.Direction, b.ID, srv.Slug, failureLine(logs, Repository(cfg, srv.Slug)))
-				msg = failureMessage(logs, Repository(cfg, srv.Slug))
+				repo := jobRepository(ctx, cs, srv.Namespace, b.ID, Repository(cfg, srv.Slug))
+				log.Printf("backup: %s #%d of %s failed: %s", b.Direction, b.ID, srv.Slug, failureLine(logs, repo))
+				msg = failureMessage(logs, repo)
 			}
 			if msg == "" {
 				msg = string(b.Direction) + " job failed"
@@ -910,7 +910,7 @@ func failedStep(ctx context.Context, cs kubernetes.Interface, ns, jobName string
 			name := failedContainer(p)
 			// Its log stops where the limit stopped it, and does not say so.
 			if reason := overLimit(p); reason != "" {
-				return name, "Fatal: " + reason
+				return name, reason
 			}
 			if name == "" {
 				continue
@@ -995,7 +995,7 @@ func (m *Manager) announce(b *models.Backup) {
 		if b.Phase == models.BackupSucceeded {
 			typ, text = models.EventDatabaseImported, fmt.Sprintf("%s loaded into database %s", b.Path, db)
 		} else {
-			typ, text = models.EventDatabaseImportFailed, fmt.Sprintf("loading %s into database %s failed: %s", b.Path, db, b.Message)
+			typ, text = models.EventDatabaseImportFailed, fmt.Sprintf("loading %s into database %s failed: %s", b.Path, db, PublicMessage(b.Message))
 		}
 	case b.Direction == models.DirRestore && b.Phase == models.BackupSucceeded:
 		typ, text = models.EventRestoreSucceeded, fmt.Sprintf("restored backup #%d", b.SourceID)
@@ -1006,7 +1006,7 @@ func (m *Manager) announce(b *models.Backup) {
 			text += "; " + b.Message
 		}
 	case b.Direction == models.DirRestore:
-		typ, text = models.EventRestoreFailed, fmt.Sprintf("restoring backup #%d failed: %s", b.SourceID, b.Message)
+		typ, text = models.EventRestoreFailed, fmt.Sprintf("restoring backup #%d failed: %s", b.SourceID, PublicMessage(b.Message))
 	case b.Phase == models.BackupSucceeded:
 		typ, text = models.EventBackupSucceeded, fmt.Sprintf("backup #%d completed", b.ID)
 		if b.SizeBytes > 0 {
@@ -1016,7 +1016,7 @@ func (m *Manager) announce(b *models.Backup) {
 			text += ", with " + databaseList(b.Databases)
 		}
 	default:
-		typ, text = models.EventBackupFailed, fmt.Sprintf("backup #%d failed: %s", b.ID, b.Message)
+		typ, text = models.EventBackupFailed, fmt.Sprintf("backup #%d failed: %s", b.ID, PublicMessage(b.Message))
 	}
 	if err := m.Store.AddEvent(&models.Event{ServerID: srv.ID, Type: typ, Message: srv.Slug + ": " + text}); err != nil {
 		log.Printf("backup: announce %d: %v", b.ID, err)
@@ -1048,34 +1048,6 @@ func byteSize(n int64) string {
 		return fmt.Sprintf("%.0f %ciB", v, "KMGTPE"[exp])
 	}
 	return fmt.Sprintf("%.1f %ciB", v, "KMGTPE"[exp])
-}
-
-// redactRepository removes the restic repository URL from a message destined for
-// the panel. restic names the repository in most of its errors, and a backup's
-// message is readable by anyone with view access to the server — the weakest
-// per-server permission — while the backup target itself is admin-only. On a
-// panel with customers that would hand every one of them the operator's object
-// store endpoint, bucket and prefix layout. What the message is actually for
-// ("Access Denied", "no space left") survives the substitution.
-func redactRepository(msg, repo string) string {
-	if msg == "" || repo == "" {
-		return msg
-	}
-	msg = strings.ReplaceAll(msg, repo, "the backup repository")
-	// restic also prints the URL without its "s3:" scheme prefix in places.
-	bare := strings.TrimPrefix(repo, "s3:")
-	if bare != repo {
-		msg = strings.ReplaceAll(msg, bare, "the backup repository")
-	}
-	// And an error about the bucket names the object store by its own URL and
-	// address, which this missed: Get "http://10.96.39.25:9000/bucket/?location=":
-	// dial tcp 10.96.39.25:9000: connection refused.
-	if u, err := url.Parse(bare); err == nil && u.Host != "" {
-		origin := u.Scheme + "://" + u.Host
-		msg = regexp.MustCompile(regexp.QuoteMeta(origin)+`[^\s"]*`).ReplaceAllString(msg, "the object store")
-		msg = strings.ReplaceAll(msg, u.Host, "the object store")
-	}
-	return msg
 }
 
 // failureMessage says why a restic run failed, for the backup's record: what

@@ -112,6 +112,12 @@ releases may include breaking changes).
   queries of an imported SQL file answer is not logged.
 - Suspending a server calls off its backups, restores and imports that have not
   started. They ran on the suspended server.
+- What a failed backup, restore or import says to someone who only sees the
+  server: neither the database client's error (it takes the `databases`
+  permission), nor the text of `.quetzalignore` (`files`), nor any address of
+  the backup target, one it had before included. The activity log and the
+  notifications say what failed; the databases list and the controller's log say
+  why.
 - A database import is out of reach of the backups' routes, and so takes the
   `databases` permission to cancel or clear, as it does to start.
 - At most 20 backups of a server may wait to run; one more is refused with

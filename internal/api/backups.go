@@ -277,6 +277,16 @@ func (s *Server) handleListBackups(w http.ResponseWriter, r *http.Request) {
 			bs[i].OtherTarget = otherTarget(&bs[i], cfg)
 		}
 	}
+	// What a message quotes, and the ignore file, take the permission their
+	// source does.
+	u := userFrom(r.Context())
+	seesDatabases, seesFiles := s.can(u, srv, models.PermDatabases), s.can(u, srv, models.PermFiles)
+	for i := range bs {
+		if !seesFiles {
+			bs[i].Ignored = ""
+		}
+		bs[i].Message = backup.MessageFor(bs[i].Message, seesDatabases, seesFiles)
+	}
 	writeJSON(w, http.StatusOK, bs)
 }
 
