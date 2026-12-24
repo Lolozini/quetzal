@@ -605,12 +605,16 @@ func (s *Server) emailFree(w http.ResponseWriter, email string, except uint) boo
 	return true
 }
 
+// maxEmailLength is the longest address an account has: what its column holds.
+const maxEmailLength = 190
+
 // looksLikeEmail is a light sanity check (not full RFC validation): one '@' with
-// non-empty local and domain parts and no whitespace.
+// non-empty local and domain parts, no whitespace, and at most maxEmailLength
+// characters.
 func looksLikeEmail(s string) bool {
 	s = strings.TrimSpace(s)
 	at := strings.IndexByte(s, '@')
-	return at > 0 && at < len(s)-1 && !strings.ContainsAny(s, " \t\r\n")
+	return len(s) <= maxEmailLength && at > 0 && at < len(s)-1 && !strings.ContainsAny(s, " \t\r\n")
 }
 
 func (s *Server) lookupUser(w http.ResponseWriter, r *http.Request) (*models.User, bool) {

@@ -82,3 +82,10 @@ func TestAnSSHKeysNameIsHeldToALength(t *testing.T) {
 		t.Errorf("an ordinary key = %d %s", w.Code, w.Body)
 	}
 }
+
+func TestAnAddressIsHeldToALength(t *testing.T) {
+	at := func(n int) string { return strings.Repeat("a", n-len("@example.com")) + "@example.com" }
+	if !looksLikeEmail(at(maxEmailLength)) || looksLikeEmail(at(maxEmailLength+1)) {
+		t.Errorf("an address is not held to %d characters", maxEmailLength)
+	}
+}

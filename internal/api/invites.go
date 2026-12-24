@@ -38,7 +38,7 @@ func (s *Server) inviteSignupAllowed() bool {
 func inviteEmail(raw string) (string, bool) {
 	raw = strings.TrimSpace(raw)
 	a, err := mail.ParseAddress(raw)
-	if err != nil || a.Name != "" || a.Address != raw || len(raw) > 190 || !looksLikeEmail(raw) {
+	if err != nil || a.Name != "" || a.Address != raw || !looksLikeEmail(raw) {
 		return "", false
 	}
 	return strings.ToLower(raw), true

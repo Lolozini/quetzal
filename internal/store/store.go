@@ -2289,8 +2289,30 @@ func (s *Store) RevokeAccess(serverID, userID uint) error {
 
 // ---- Audit log ----
 
+// maxLogText bounds, in characters, what an audit entry or an event says. Most of
+// it is text of whoever acted (a name, a path), which a request may carry a
+// megabyte of, and the audit log is kept for good unless told otherwise.
+const maxLogText = 4000
+
+// logText is s as the logs keep it: at most maxLogText characters, from both its
+// ends, so that nothing put before what matters hides it, and text to any
+// database. PostgreSQL refuses a NUL byte and what is not UTF-8, which a
+// file's path may hold, and the entry was then lost.
+func logText(s string) string {
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "\uFFFD")
+	if len(s) <= maxLogText {
+		return s
+	}
+	c := []rune(s)
+	if len(c) <= maxLogText {
+		return s
+	}
+	return string(c[:maxLogText/2]) + "…" + string(c[len(c)-maxLogText/2:])
+}
+
 // AddAudit appends an audit entry (best-effort; never blocks the action).
 func (s *Store) AddAudit(e *models.AuditEntry) error {
+	e.Detail = logText(e.Detail)
 	return s.db.Create(e).Error
 }
 
