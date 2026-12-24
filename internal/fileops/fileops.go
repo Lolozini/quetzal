@@ -45,7 +45,17 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 5
 	}
 	defer r.Close()
-	err = execute(r, args[1], args[2:], stdin, stdout)
+	if last := len(args) - 1; args[last] == Framed && (args[1] == "read" || args[1] == "archive") {
+		frames := frameWriter{stdout}
+		err = execute(r, args[1], args[2:last], stdin, frames)
+		end := uint32(frameWhole)
+		if err != nil {
+			end = frameFailed
+		}
+		err = errors.Join(err, frames.mark(end))
+	} else {
+		err = execute(r, args[1], args[2:], stdin, stdout)
+	}
 	if err == nil {
 		return 0
 	}

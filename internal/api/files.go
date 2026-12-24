@@ -539,7 +539,7 @@ func (s *Server) handleReadFile(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), fileStreamTimeout)
 	defer cancel()
 	out := &countingWriter{w: w}
-	if err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, out); err != nil {
+	if err := s.fileDownload(ctx, r, srv, cs, cfg, pod, cmd, out); err != nil {
 		streamFailed(w, "read failed", out.n, err)
 		return
 	}
@@ -568,7 +568,7 @@ func (s *Server) handleArchiveFile(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), fileStreamTimeout)
 	defer cancel()
 	out := &countingWriter{w: w}
-	if err := s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, out); err != nil {
+	if err := s.fileDownload(ctx, r, srv, cs, cfg, pod, cmd, out); err != nil {
 		streamFailed(w, "archive failed", out.n, err)
 	}
 }

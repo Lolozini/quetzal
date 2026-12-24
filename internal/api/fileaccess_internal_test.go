@@ -265,7 +265,7 @@ func TestADownloadStopsWithTheAccess(t *testing.T) {
 	h, c := newUploadHarness(t)
 	ended := make(chan struct{})
 	h.s.execHook = func(ctx context.Context, _ kubernetes.Interface, _ *rest.Config, _, _ string, _ []string, _ io.Reader, out io.Writer) error {
-		block := bytes.Repeat([]byte("x"), 64<<10)
+		block := append([]byte{0, 1, 0, 0}, bytes.Repeat([]byte("x"), 64<<10)...) // a frame
 		for ctx.Err() == nil {
 			if _, err := out.Write(block); err != nil {
 				return err
@@ -287,6 +287,11 @@ func TestADownloadStopsWithTheAccess(t *testing.T) {
 	}
 	defer r.Body.Close()
 	time.Sleep(200 * time.Millisecond) // the socket's buffers fill; nobody reads
+	select {
+	case <-ended:
+		t.Fatal("the download ended before the suspension")
+	default:
+	}
 	if err := h.st.SetDesiredState(h.srv.ID, models.StateSuspended); err != nil {
 		t.Fatal(err)
 	}
@@ -351,5 +356,76 @@ func TestAStreamedBodyOutlivesASilentDatabase(t *testing.T) {
 				t.Errorf("f.txt = %q", b)
 			}
 		})
+	}
+}
+
+// An exec that loses the end of a file says nothing of it: the download fails
+// all the same, instead of passing for the whole file.
+func TestADownloadCutShortFails(t *testing.T) {
+	h, c := newUploadHarness(t)
+	whole := strings.Repeat("0123456789", 50_000)
+	mkfile(t, filepath.Join(h.data, "f"), whole)
+	for _, route := range []string{"/content?path=f", "/archive?path=f"} {
+		for _, lost := range []int{0, 1, 4, 1000} {
+			h.s.execHook = func(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, ns, pod string, cmd []string, in io.Reader, out io.Writer) error {
+				var sent bytes.Buffer
+				if err := h.run(ctx, cs, cfg, ns, pod, cmd, strings.NewReader(""), &sent); err != nil {
+					return err
+				}
+				_, err := out.Write(sent.Bytes()[:sent.Len()-lost])
+				return err
+			}
+			r, err := c.Get(h.files(route))
+			if err != nil {
+				if lost == 0 {
+					t.Errorf("%s: %v", route, err)
+				}
+				continue // broken off before anything was sent
+			}
+			got, err := io.ReadAll(r.Body)
+			r.Body.Close()
+			if lost == 0 && (err != nil || route == "/content?path=f" && string(got) != whole) {
+				t.Errorf("%s: %d bytes, %v", route, len(got), err)
+			}
+			if lost > 0 && err == nil && r.StatusCode == http.StatusOK {
+				t.Errorf("%s with %d bytes lost passes for whole", route, lost)
+			}
+		}
+	}
+}
+
+// The command stays until the client has everything: closing the connection
+// takes with it what is still on its way.
+func TestADownloadHoldsItsCommandToTheEnd(t *testing.T) {
+	h, c := newUploadHarness(t)
+	mkfile(t, filepath.Join(h.data, "f"), "whole")
+	var early atomic.Bool
+	h.s.execHook = func(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, ns, pod string, cmd []string, in io.Reader, out io.Writer) error {
+		var sent bytes.Buffer
+		if err := h.run(ctx, cs, cfg, ns, pod, cmd, strings.NewReader(""), &sent); err != nil {
+			return err
+		}
+		let := make(chan struct{})
+		go func() { _, _ = io.Copy(io.Discard, in); close(let) }()
+		_, _ = out.Write(sent.Bytes()[:sent.Len()-1])
+		select {
+		case <-let:
+			early.Store(true)
+		case <-time.After(100 * time.Millisecond):
+		}
+		_, err := out.Write(sent.Bytes()[sent.Len()-1:])
+		<-let
+		return err
+	}
+	r, err := c.Get(h.files("/content?path=f"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	if b, err := io.ReadAll(r.Body); err != nil || string(b) != "whole" {
+		t.Errorf("%q, %v", b, err)
+	}
+	if early.Load() {
+		t.Error("the command was let go before the end of its output")
 	}
 }
