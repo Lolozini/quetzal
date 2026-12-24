@@ -1,12 +1,15 @@
 package reconciler
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 
 	"github.com/lolozini/quetzal/internal/models"
 )
@@ -251,5 +254,40 @@ func TestManagedDBTemporaryFilesAreBounded(t *testing.T) {
 	}
 	if !slices.Contains(c.Args, "--tmpdir=/tmp") || !slices.Contains(c.Args, "--loose-max-tmp-total-space-usage=1536M") {
 		t.Errorf("args = %q, want temporary files held under the volume's size", c.Args)
+	}
+}
+
+// A managed database runs behind its network policy or not at all.
+func TestAManagedDBWaitsForItsNetworkPolicy(t *testing.T) {
+	st := reconStore(t)
+	h := &models.DatabaseHost{Name: "m", Kind: models.DBHostManaged, StorageSize: "1Gi"}
+	if err := st.CreateDatabaseHost(h, "rootpw"); err != nil {
+		t.Fatal(err)
+	}
+	refused := errors.New("refused")
+	cl := fakeCluster(refuse(func(*networkingv1.NetworkPolicy) error { return refused }))
+	r := newTestReconciler(cl, st)
+	deployed := func() bool {
+		t.Helper()
+		if err := r.ReconcileDatabaseHosts(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		return get(t, cl, h.ManagedNamespace(), ManagedDBServiceName, &appsv1.Deployment{})
+	}
+	r.ControlPlaneNamespace = "quetzal"
+	if deployed() {
+		t.Error("the database was started without its policy")
+	}
+	refused = nil
+	if !deployed() {
+		t.Error("the database was not started once its policy was there")
+	}
+	// Without a namespace to let in, nothing can be said of ingress; egress is
+	// closed all the same.
+	r.ControlPlaneNamespace = ""
+	deployed()
+	var np networkingv1.NetworkPolicy
+	if !get(t, cl, h.ManagedNamespace(), "quetzal-db-ingress", &np) || !slices.Contains(np.Spec.PolicyTypes, networkingv1.PolicyTypeEgress) {
+		t.Errorf("policy = %+v, want egress closed", np.Spec)
 	}
 }

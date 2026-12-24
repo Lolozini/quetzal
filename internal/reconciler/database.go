@@ -139,12 +139,17 @@ func (r *Reconciler) ReconcileDatabaseHosts(ctx context.Context) error {
 			continue
 		}
 		r.ensureRoleBinding(ctx, ns)
+		// The policy first, as for a server: without it the database would run
+		// open to the cluster, and on.
+		if err := r.ensureManagedDBNetworkPolicy(ctx, h); err != nil {
+			log.Printf("db host %d: its network policy, without which nothing else is applied: %v", h.ID, err)
+			continue
+		}
 		for _, obj := range objs[1:] {
 			if err := r.apply(ctx, obj); err != nil {
 				log.Printf("db host %d: apply %T: %v", h.ID, obj, err)
 			}
 		}
-		r.ensureManagedDBNetworkPolicy(ctx, h)
 	}
 	return r.gcManagedDBNamespaces(ctx, valid)
 }
@@ -153,22 +158,21 @@ func (r *Reconciler) ReconcileDatabaseHosts(ctx context.Context) error {
 // with the servers that hold a database on it. It is rewritten on every resync,
 // so a database added or dropped between two passes is reflected on the next
 // one — the same convergence the servers' own egress rules rely on.
-func (r *Reconciler) ensureManagedDBNetworkPolicy(ctx context.Context, h *models.DatabaseHost) {
+func (r *Reconciler) ensureManagedDBNetworkPolicy(ctx context.Context, h *models.DatabaseHost) error {
 	if r.ControlPlaneNamespace == "" {
 		r.warnOnce("db-netpol-no-namespace",
 			"managed databases are left reachable from anywhere in the cluster: the control plane's own namespace is unknown (POD_NAMESPACE), and a policy without it would block provisioning")
-		return
+		p := BuildManagedDBNetworkPolicy(h, nil)
+		p.Spec.PolicyTypes, p.Spec.Ingress = []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}, nil
+		return r.apply(ctx, p)
 	}
 	namespaces, err := r.Store.ServerNamespacesUsingHost(h.ID)
 	if err != nil {
 		// Rewriting the policy from an incomplete list would cut live servers off
 		// from their database. Leave the last good one in place and retry.
-		log.Printf("db host %d: list server namespaces (its ingress policy is left as it is): %v", h.ID, err)
-		return
+		return fmt.Errorf("list server namespaces: %w", err)
 	}
-	if err := r.apply(ctx, BuildManagedDBNetworkPolicy(h, append(namespaces, r.ControlPlaneNamespace))); err != nil {
-		log.Printf("db host %d: apply ingress policy: %v", h.ID, err)
-	}
+	return r.apply(ctx, BuildManagedDBNetworkPolicy(h, append(namespaces, r.ControlPlaneNamespace)))
 }
 
 // BuildManagedDBNetworkPolicy restricts who may open a connection to a managed

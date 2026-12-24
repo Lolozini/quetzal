@@ -131,6 +131,7 @@ releases may include breaking changes).
   - The temporary files of a managed host go to a volume of 2 GiB at most
     instead of the node's disk, its queries take 512 MiB of it each and 1.5 GiB
     together, and it uses 2 CPUs at most.
+  - A managed host is started once its network policy is in place, not before.
 
 ## [0.21.5] - 2026-12-12
 
