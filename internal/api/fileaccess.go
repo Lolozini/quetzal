@@ -95,15 +95,16 @@ func (s *Server) checkFileAccess(r *http.Request, srv *models.Server) error {
 }
 
 // fileJobExec is fileExec for a command that works in the pod without exchanging
-// anything with the client: deleting, moving, copying, packing, unpacking. Such a
-// command goes on when its exec is cut, so cutting it, with the client or with
-// its access, would only lose sight of it: its place among the account's
-// operations would be free, and what it did would not be recorded.
-func (s *Server) fileJobExec(r *http.Request, srv *models.Server, cs kubernetes.Interface, cfg *rest.Config, pod string, cmd []string, stdout io.Writer) error {
+// anything with the client: deleting, moving, copying, packing, unpacking, putting
+// an upload in place. Such a command goes on when its exec is cut, so cutting it,
+// with the client or with its access, would only lose sight of it: its place
+// among the account's operations would be free, and what it did would not be
+// recorded.
+func (s *Server) fileJobExec(r *http.Request, srv *models.Server, cs kubernetes.Interface, cfg *rest.Config, pod string, timeout time.Duration, cmd []string, stdout io.Writer) error {
 	if err := s.checkFileAccess(r, srv); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), fileStreamTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), timeout)
 	defer cancel()
 	return s.podExec(ctx, cs, cfg, srv.Namespace, pod, cmd, nil, stdout)
 }
@@ -220,9 +221,8 @@ func (s *Server) spoolBody(ctx context.Context, r *http.Request, srv *models.Ser
 		return nothingDone{err}
 	}
 	size := strconv.FormatInt(n, 10)
-	cmd := fileCommand(root, "upload-finish-file", tmp, dst, size)
 	if format != "" {
-		return s.fileJobExec(r, srv, cs, cfg, pod, fileCommand(root, "upload-finish-archive", tmp, dst, size, format), io.Discard)
+		return s.fileJobExec(r, srv, cs, cfg, pod, fileStreamTimeout, fileCommand(root, "upload-finish-archive", tmp, dst, size, format), io.Discard)
 	}
-	return s.fileExec(ctx, r, srv, cs, cfg, pod, cmd, nil, io.Discard)
+	return s.fileJobExec(r, srv, cs, cfg, pod, fileOpTimeout, fileCommand(root, "upload-finish-file", tmp, dst, size), io.Discard)
 }

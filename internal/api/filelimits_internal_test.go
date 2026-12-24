@@ -331,3 +331,42 @@ func TestANameThatIsNotTextIsRecorded(t *testing.T) {
 		}
 	}
 }
+
+// The short operations too are recorded when their client leaves before the
+// answer: the pod does them all the same.
+func TestAShortOperationIsRecordedWithoutItsClient(t *testing.T) {
+	for action, req := range map[string][3]string{
+		"files.mkdir":  {http.MethodPost, "/mkdir?path=d", ""},
+		"files.rename": {http.MethodPost, "/rename?path=f&to=g", ""},
+		"files.write":  {http.MethodPut, "/content?path=h", "x"},
+	} {
+		t.Run(action, func(t *testing.T) {
+			h, c := newUploadHarness(t)
+			mkfile(t, filepath.Join(h.data, "f"), "x")
+			ctx, leave := context.WithCancel(context.Background())
+			h.s.execHook = func(execCtx context.Context, cs kubernetes.Interface, cfg *rest.Config, ns, pod string, cmd []string, in io.Reader, out io.Writer) error {
+				// Done in the pod, then the client leaves before it is told.
+				if err := h.run(context.WithoutCancel(execCtx), cs, cfg, ns, pod, cmd, in, out); err != nil {
+					return err
+				}
+				leave()
+				time.Sleep(100 * time.Millisecond)
+				return execCtx.Err()
+			}
+			r, _ := http.NewRequestWithContext(ctx, req[0], h.files(req[1]), strings.NewReader(req[2]))
+			if resp, err := c.Do(r); err == nil {
+				resp.Body.Close()
+			}
+			eventuallyTrue(t, func() bool { return len(h.audited(t, action)) == 1 })
+		})
+	}
+}
+
+func eventuallyTrue(t *testing.T, f func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); !f(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("still not so after 5 seconds")
+		}
+	}
+}

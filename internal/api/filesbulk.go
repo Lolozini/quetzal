@@ -79,7 +79,7 @@ func (s *Server) handleBulkDelete(w http.ResponseWriter, r *http.Request) {
 	for _, f := range req.Files {
 		cmd = append(cmd, dir+"/"+f)
 	}
-	err := s.fileJobExec(r, srv, cs, cfg, pod, cmd, io.Discard)
+	err := s.fileJobExec(r, srv, cs, cfg, pod, fileStreamTimeout, cmd, io.Discard)
 	s.auditFiles(r, srv, "files.delete", describeBulk(req.Root, req.Files), err)
 	if err != nil {
 		writeFileOpError(w, "delete failed", err)
@@ -117,7 +117,7 @@ func (s *Server) handleBulkMove(w http.ResponseWriter, r *http.Request) {
 	for _, f := range req.Files {
 		cmd = append(cmd, dir+"/"+f)
 	}
-	err := s.fileJobExec(r, srv, cs, cfg, pod, cmd, io.Discard)
+	err := s.fileJobExec(r, srv, cs, cfg, pod, fileStreamTimeout, cmd, io.Discard)
 	s.auditFiles(r, srv, "files.move", describeBulk(req.Root, req.Files)+" -> "+req.Destination, err)
 	if err != nil {
 		writeFileOpError(w, "move failed", err)
@@ -186,7 +186,7 @@ func (s *Server) handleCopyFile(w http.ResponseWriter, r *http.Request) {
 		cmd = append(cmd, path.Join(path.Dir(src), c))
 	}
 	var out strings.Builder
-	if err := s.fileJobExec(r, srv, cs, cfg, pod, cmd, &out); err != nil {
+	if err := s.fileJobExec(r, srv, cs, cfg, pod, fileStreamTimeout, cmd, &out); err != nil {
 		s.auditFiles(r, srv, "files.copy", strings.TrimPrefix(rel, "/"), err)
 		writeFileOpError(w, "copy failed", err)
 		return
@@ -220,7 +220,7 @@ func (s *Server) handleCompressFiles(w http.ResponseWriter, r *http.Request) {
 	defer done()
 	name := "archive-" + time.Now().UTC().Format("2006-01-02-150405") + ".tar.gz"
 	cmd := append(fileCommand(root, "compress", jail(root, req.Root), name), req.Files...)
-	err := s.fileJobExec(r, srv, cs, cfg, pod, cmd, io.Discard)
+	err := s.fileJobExec(r, srv, cs, cfg, pod, fileStreamTimeout, cmd, io.Discard)
 	s.auditFiles(r, srv, "files.compress", describeBulk(req.Root, req.Files)+" -> "+name, err)
 	if err != nil {
 		writeFileOpError(w, "archive failed", err)
@@ -285,7 +285,7 @@ func (s *Server) handleDecompressFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer done()
 	cmd := fileCommand(root, "decompress", jail(root, req.Path), format)
-	err := s.fileJobExec(r, srv, cs, cfg, pod, cmd, io.Discard)
+	err := s.fileJobExec(r, srv, cs, cfg, pod, fileStreamTimeout, cmd, io.Discard)
 	s.auditFiles(r, srv, "files.decompress", req.Path, err)
 	if err != nil {
 		writeFileOpError(w, "extract failed", err)

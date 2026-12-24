@@ -306,9 +306,9 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 	tmp, dst, size := s.uploadTemp(root, up), jail(root, up.Path), strconv.FormatInt(up.Size, 10)
 	var err error
 	if up.Kind == models.UploadArchive {
-		err = s.fileJobExec(r, srv, cs, cfg, pod, fileCommand(root, "upload-finish-archive", tmp, dst, size, up.Format), io.Discard)
+		err = s.fileJobExec(r, srv, cs, cfg, pod, fileStreamTimeout, fileCommand(root, "upload-finish-archive", tmp, dst, size, up.Format), io.Discard)
 	} else {
-		err = s.execFile(r.Context(), r, srv, cs, cfg, pod, fileCommand(root, "upload-finish-file", tmp, dst, size), nil, io.Discard)
+		err = s.fileJobExec(r, srv, cs, cfg, pod, fileOpTimeout, fileCommand(root, "upload-finish-file", tmp, dst, size), io.Discard)
 	}
 	var ex *console.ExitError
 	if errors.As(err, &ex) && ex.Code() == fileOpConflict {
@@ -316,6 +316,11 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 		_ = s.Store.TouchUpload(up.ID, time.Now().Add(uploadIdle))
 		writeCode(w, http.StatusConflict, "upload_incomplete", strings.TrimSpace(ex.Stderr))
 		return
+	}
+	if up.Kind == models.UploadArchive {
+		s.auditFiles(r, srv, "files.extract", up.Path+" ("+up.Format+")", err)
+	} else {
+		s.auditFiles(r, srv, "files.write", up.Path, err)
 	}
 	if errors.As(err, new(nothingDone)) || err != nil && up.Kind == models.UploadFile {
 		// Everything arrived; only the last step failed, such as the
@@ -329,11 +334,6 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 	// Archive completion removes its temporary file whether or not it
 	// unpacked, so the upload is over either way.
 	_ = s.Store.DeleteUpload(up.ID)
-	if up.Kind == models.UploadArchive {
-		s.auditFiles(r, srv, "files.extract", up.Path+" ("+up.Format+")", err)
-	} else {
-		s.auditFiles(r, srv, "files.write", up.Path, nil)
-	}
 	if err != nil {
 		writeFileOpError(w, "extract failed", err)
 		return

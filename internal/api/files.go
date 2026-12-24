@@ -660,11 +660,11 @@ func (s *Server) handleWriteFile(w http.ResponseWriter, r *http.Request) {
 	if err != nil && retry != nil && !errors.Is(err, errFileAccessChanged) {
 		err = write(bytes.NewReader(retry))
 	}
+	s.auditFiles(r, srv, "files.write", relParam(r), err)
 	if err != nil {
 		writeFileOpError(w, "write failed", err)
 		return
 	}
-	s.auditFiles(r, srv, "files.write", relParam(r), nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -674,11 +674,12 @@ func (s *Server) handleMkdir(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	full := jail(root, r.URL.Query().Get("path"))
-	if err := s.execFile(r.Context(), r, srv, cs, cfg, pod, fileCommand(root, "mkdir", full), nil, io.Discard); err != nil {
+	err := s.fileJobExec(r, srv, cs, cfg, pod, fileOpTimeout, fileCommand(root, "mkdir", full), io.Discard)
+	s.auditFiles(r, srv, "files.mkdir", relParam(r), err)
+	if err != nil {
 		writeFileOpError(w, "mkdir failed", err)
 		return
 	}
-	s.auditFiles(r, srv, "files.mkdir", relParam(r), nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -693,7 +694,7 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	full := jail(root, rel)
-	err := s.fileJobExec(r, srv, cs, cfg, pod, fileCommand(root, "delete", full), io.Discard)
+	err := s.fileJobExec(r, srv, cs, cfg, pod, fileStreamTimeout, fileCommand(root, "delete", full), io.Discard)
 	s.auditFiles(r, srv, "files.delete", rel, err)
 	if err != nil {
 		writeFileOpError(w, "delete failed", err)
@@ -714,11 +715,12 @@ func (s *Server) handleRenameFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	to := jail(root, toRel)
-	if err := s.execFile(r.Context(), r, srv, cs, cfg, pod, fileCommand(root, "rename", from, to), nil, io.Discard); err != nil {
+	err := s.fileJobExec(r, srv, cs, cfg, pod, fileOpTimeout, fileCommand(root, "rename", from, to), io.Discard)
+	s.auditFiles(r, srv, "files.rename", relParam(r)+" -> "+toRel, err)
+	if err != nil {
 		writeFileOpError(w, "rename failed", err)
 		return
 	}
-	s.auditFiles(r, srv, "files.rename", relParam(r)+" -> "+toRel, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
