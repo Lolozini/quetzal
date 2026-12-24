@@ -425,17 +425,13 @@ func sftpCollectorFor(st *store.Store, clients cluster.Clients) *sftpactivity.Co
 			}
 			return names, nil
 		},
-		Logs: func(ctx context.Context, ns, pod string, since time.Time) (string, error) {
-			// A long session's worth at most; the rest is read on the next pass,
-			// from the last change this one found.
-			limit := int64(1 << 20)
-			opts := &corev1.PodLogOptions{Container: "sftp", Timestamps: true, LimitBytes: &limit}
+		Logs: func(ctx context.Context, ns, pod string, since time.Time) (io.ReadCloser, error) {
+			opts := &corev1.PodLogOptions{Container: "sftp", Timestamps: true}
 			if !since.IsZero() {
 				t := metav1.NewTime(since)
 				opts.SinceTime = &t
 			}
-			b, err := clients.Clientset.CoreV1().Pods(ns).GetLogs(pod, opts).DoRaw(ctx)
-			return string(b), err
+			return clients.Clientset.CoreV1().Pods(ns).GetLogs(pod, opts).Stream(ctx)
 		},
 	}
 }
