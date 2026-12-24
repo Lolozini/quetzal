@@ -468,7 +468,8 @@ as a failed Job (`kubectl -n quetzal get jobs`), not in the panel. A copy that
 fails, on a full volume for one, leaves the earlier ones as they were and
 nothing of its own; an old copy is only deleted once a newer one is whole, so
 a full volume stays full until you make room. A copy taken by hand while the
-nightly one runs is safe: each is whole, under its own name.
+nightly one runs is safe: each is whole, under the name of
+the second it was made.
 
 **Keep the encryption key too**, somewhere else: the S3 keys, passwords and 2FA
 secrets in a copy cannot be read without it. It is the `quetzal-secretkey`

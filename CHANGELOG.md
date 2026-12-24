@@ -26,9 +26,10 @@ releases may include breaking changes).
   `networkPolicyCheck: false` in the chart turns it off. The prerequisite is now
   written in [INSTALL.md](docs/INSTALL.md#prerequisites).
 - A server can limit how many times an hour one address may wake it (`wakesPerAddress`
-  in `hibernation`, *Settings → Sleep* in the panel): a scanner that keeps coming
-  back otherwise keeps it up. TCP only, as the source of a UDP packet can be
-  forged. Off by default, since players behind one
+  in `hibernation`, *Settings → Hibernation → Limits per address* in the panel,
+  where the connections allowed per address are now too): a scanner that keeps
+  coming back otherwise keeps it up. TCP only, as the source of a UDP packet can
+  be forged. Off by default, since players behind one
   proxy, NAT or node share an address. See [LIMITS.md](docs/LIMITS.md#wake-on-connect-and-the-proxy).
 - An administrator can choose the node port of a server's port, among the free ones
   of the panel's range, on the server's page (`nodePorts` in
