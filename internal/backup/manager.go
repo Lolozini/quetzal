@@ -424,7 +424,7 @@ func (m *Manager) resumeSubmission(ctx context.Context, cs kubernetes.Interface,
 func (m *Manager) holdOperation(b *models.Backup, code, message string) {
 	if err := m.Store.DB().Model(&models.Backup{}).
 		Where("id = ? AND phase = ?", b.ID, models.BackupRunning).
-		Updates(map[string]any{"message": message, "notes": note.Of(note.New(code, message))}).Error; err != nil {
+		Updates(map[string]any{"message": message, "notes": note.Of(note.New(code, message)).Beside(message)}).Error; err != nil {
 		log.Printf("backup %d: record blocked operation: %v", b.ID, err)
 	}
 }

@@ -83,3 +83,32 @@ func TestNotesAreStoredAsPlainText(t *testing.T) {
 		t.Errorf("detail of %d bytes, starting %q; message of %d", len(d), d[:8], len(msg))
 	}
 }
+
+// An operation held for an administrator has its code beside its message, as
+// every other has: a version from before the notes that ends the operation
+// writes another message there, and the code is not read as what that one says.
+func TestAHeldOperationsCodeGoesWithItsMessage(t *testing.T) {
+	m, st, srv, _, _ := dbFixture(t, true)
+	b := &models.Backup{ServerID: srv.ID, Direction: models.DirRestore, Phase: models.BackupRunning}
+	if err := st.CreateBackup(b); err != nil {
+		t.Fatal(err)
+	}
+	m.holdOperation(b, "job_missing", "the operation Job is missing")
+	got, err := st.GetBackup(b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Notes) != 1 || got.Notes[0].Code != "job_missing" {
+		t.Fatalf("held: notes %+v", got.Notes)
+	}
+	if err := st.DB().Model(&models.Backup{}).Where("id = ?", b.ID).
+		Updates(map[string]any{"phase": models.BackupSucceeded, "message": "restore completed"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got, err = st.GetBackup(b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got.Message != "restore completed" || len(got.Notes) != 0 {
+		t.Errorf("ended by a version without notes: %q is still read with the %d notes of the message before", got.Message, len(got.Notes))
+	}
+}
