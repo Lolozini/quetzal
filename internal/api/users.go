@@ -770,6 +770,9 @@ func (s *Server) handleServerAudit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	for i := range es {
+		es[i].Detail = maskInvited(es[i].Action, es[i].Detail)
+	}
 	total, _ := s.Store.CountAudit(srv.ID)
 	writeCount(w, total)
 	writeJSON(w, http.StatusOK, es)

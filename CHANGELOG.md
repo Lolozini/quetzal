@@ -199,6 +199,9 @@ releases may include breaking changes).
 - A request has two minutes to arrive, and a file being sent may stop for as
   long; past that the connection is closed. One left idle between two requests is
   closed after two minutes.
+- A server's activity shows the address of someone invited to it as
+  `c…@example.com`, entries made before the upgrade included. The invitations
+  themselves show it whole, to the server's owner and to administrators.
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)

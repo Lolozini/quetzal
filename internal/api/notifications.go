@@ -590,6 +590,9 @@ func (s *Server) handleServerEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not list events")
 		return
 	}
+	for i := range es {
+		es[i].Message = maskInvited(es[i].Type, es[i].Message)
+	}
 	writeJSON(w, http.StatusOK, es)
 }
 
