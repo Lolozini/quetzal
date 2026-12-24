@@ -2253,6 +2253,13 @@ func (s *Store) ListAccessForServer(serverID uint) ([]models.ServerAccess, error
 	return as, nil
 }
 
+// ListAccessForUser returns the grants an account holds on others' servers.
+func (s *Store) ListAccessForUser(userID uint) ([]models.ServerAccess, error) {
+	var as []models.ServerAccess
+	err := s.db.Where("user_id = ?", userID).Order("id asc").Find(&as).Error
+	return as, err
+}
+
 // ServerMemberEmails returns the addresses of a server's owner and subusers,
 // lowercased, leaving out accounts without one. An account's address is one
 // its owner confirmed or an administrator set: one given to oneself waits in

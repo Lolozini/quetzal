@@ -343,7 +343,18 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var owned int64
-	err := s.Store.AsCaller(callerOf(r), []uint{target.ID}, func(tx *store.Store, caller *models.User) error {
+	granted, err := s.Store.ListAccessForUser(target.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	known := map[uint]string{}
+	for i := range granted {
+		if k := s.passwordsKnown(granted[i].ServerID, target.ID, nil); k != "" {
+			known[granted[i].ServerID] = k
+		}
+	}
+	err = s.Store.AsCaller(callerOf(r), []uint{target.ID}, func(tx *store.Store, caller *models.User) error {
 		now, err := tx.GetUser(target.ID)
 		if err != nil {
 			return err
@@ -394,6 +405,9 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		detail = fmt.Sprintf("%s (%d server(s) reassigned to %s)", target.Username, owned, me.Username)
 	}
 	s.audit(r, 0, "user.delete", detail)
+	for id, k := range known {
+		s.audit(r, id, "access.revoke", target.Username+k)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -731,11 +745,12 @@ func (s *Server) handleGrantAccess(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	known := s.passwordsKnown(srv.ID, target.ID, perms)
 	if err := s.Store.GrantAccess(srv.ID, target.ID, perms); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.audit(r, srv.ID, "access.grant", target.Username+": "+strings.Join(perms, ","))
+	s.audit(r, srv.ID, "access.grant", target.Username+": "+strings.Join(perms, ",")+known)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -749,12 +764,28 @@ func (s *Server) handleRevokeAccess(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "invalid_id", "invalid user id")
 		return
 	}
+	known := s.passwordsKnown(srv.ID, uid, nil)
 	if err := s.Store.RevokeAccess(srv.ID, uid); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.audit(r, srv.ID, "access.revoke", strconv.FormatUint(uint64(uid), 10))
+	s.audit(r, srv.ID, "access.revoke", strconv.FormatUint(uint64(uid), 10)+known)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// passwordsKnown is what the server's activity adds when an account that could
+// read the passwords of its databases no longer may, keeping only the
+// permissions keep: they go on working for whoever noted them. Changing them is
+// left to the owner, as the game has to be given the new ones.
+func (s *Server) passwordsKnown(serverID, userID uint, keep []string) string {
+	a, err := s.Store.GetServerAccess(serverID, userID)
+	if err != nil || !a.Has(models.PermDatabases) || slices.Contains(keep, models.PermDatabases) {
+		return ""
+	}
+	if ds, err := s.Store.ListServerDatabases(serverID); err != nil || len(ds) == 0 {
+		return ""
+	}
+	return "; could read the passwords of the server's databases: rotate them"
 }
 
 // ---- audit ----

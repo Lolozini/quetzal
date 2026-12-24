@@ -721,6 +721,7 @@ export const fr: Record<string, string> = {
   "existing account": "compte existant",
   "Grant access": "Accorder l'accès",
   "Granting…": "Attribution…",
+  "They could read the passwords of the server's databases, which stay valid: change them from the Databases tab.": "Cette personne pouvait lire les mots de passe des bases de données du serveur, qui restent valables : changez-les depuis l’onglet Bases de données.",
   "Revoke {name}'s access?": "Révoquer l'accès de {name} ?",
 
   // ---- Account (2FA / Email / SSH keys / API keys) ----

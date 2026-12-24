@@ -600,7 +600,9 @@ is not a way around them. Switching a schedule off needs nothing more than
 `schedules`, so anyone who can manage them can stop one misbehaving. Note that a
 schedule keeps the permissions it was written with: revoking someone's console
 access does not disable the schedules they already made, so review a server's
-schedules when you take a permission away.
+schedules when you take a permission away. The same goes for `databases`: whoever
+held it could read the databases' passwords, which stay valid. The server's
+activity says so; rotate them from the Databases tab.
 
 **An API key carries what its owner can do, short of taking the account.** There
 is no per-key scope today, so a key minted by an admin is an admin key. What decides

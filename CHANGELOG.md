@@ -202,6 +202,9 @@ releases may include breaking changes).
 - A server's activity shows the address of someone invited to it as
   `c…@example.com`, entries made before the upgrade included. The invitations
   themselves show it whole, to the server's owner and to administrators.
+- When an account loses `databases` on a server, its access withdrawn or the
+  account deleted, the server's activity and the panel say that it could read
+  the databases' passwords, which stay valid until they are rotated.
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)
