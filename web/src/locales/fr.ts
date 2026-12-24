@@ -1125,7 +1125,7 @@ export const fr: Record<string, string> = {
   "At most {max} files at once.": "Au plus {max} fichiers à la fois.",
   "file management is unavailable": "Les fichiers sont indisponibles",
   "Wakes an hour per address must be between 0 (no limit) and {max}.": "Les réveils par heure et par adresse doivent être compris entre 0 (aucune limite) et {max}.",
-  "this address has woken the server as often as it may in an hour": "cette adresse a réveillé le serveur autant de fois qu'elle le peut en une heure",
+  "this address has woken the server as often as it may in an hour": "Cette adresse a réveillé le serveur autant de fois qu’elle le peut en une heure.",
   "The limit per address must be between 0 (the default) and {max}.": "La limite par adresse doit être comprise entre 0 (la valeur par défaut) et {max}.",
   "ifExists must be \"replace\" or \"copy\"": "ifExists doit valoir « replace » ou « copy ».",
   "image is empty": "L’image est obligatoire.",
@@ -1141,11 +1141,11 @@ export const fr: Record<string, string> = {
   "Memory limit {memory} is too small. Include a unit such as 4Gi or 512Mi.": "La limite mémoire {memory} est trop petite. Ajoutez une unité, par exemple 4Gi ou 512Mi.",
   "This route does not take {method}.": "Cette route n’accepte pas {method}.",
   "Name must be at most {max} characters.": "Le nom ne doit pas dépasser {max} caractères.",
-  "a node port is chosen in the panel's range, {min} to {max}": "un port de nœud se choisit dans la plage du panneau, de {min} à {max}",
-  "this node port is already given to a server": "ce port de nœud est déjà attribué à un serveur",
-  "this server has no port {port} to give a node port": "ce serveur n'a pas de port {port} auquel donner un port de nœud",
-  "only an administrator can choose a node port": "seul un administrateur peut choisir un port de nœud",
-  "this server is not published on node ports": "ce serveur n'est pas publié sur des ports de nœud",
+  "a node port is chosen in the panel's range, {min} to {max}": "Un port de nœud se choisit dans la plage du panneau, de {min} à {max}.",
+  "this node port is already given to a server": "Ce port de nœud est déjà attribué à un serveur.",
+  "this server has no port {port} to give a node port": "Ce serveur n’a pas de port {port} auquel donner un port de nœud.",
+  "only an administrator can choose a node port": "Seul un administrateur peut choisir un port de nœud.",
+  "this server is not published on node ports": "Ce serveur n’est pas publié sur des ports de nœud.",
   "The node port for {port} must be a number of the panel's range.": "Le port de nœud de {port} doit être un numéro de la plage du panneau.",
   "Node port for {port}": "Port de nœud de {port}",
   "In the panel's range, and free. Players have to use the new address from then on. A port another server has just left is free once that server's change is applied.":
@@ -1388,7 +1388,7 @@ export const fr: Record<string, string> = {
   "the node {node}, which holds its data, is not responding":
     "le nœud {node}, qui porte ses données, ne répond pas",
   "no node port is left for this server's {object}; an administrator can widen the panel's range, or free some":
-    "plus aucun node port pour ce serveur ({object}) ; un administrateur peut élargir la plage du panel ou en libérer",
+    "plus aucun port de nœud pour ce serveur ({object}) ; un administrateur peut élargir la plage du panneau ou en libérer",
   "this server's {object} could not be put in place; the controller retries and logs why":
     "une ressource de ce serveur n’a pas pu être mise en place ({object}) ; le contrôleur réessaie et en écrit la raison dans ses logs",
   "Kubernetes refused this server's {object}":
@@ -1404,7 +1404,7 @@ export const fr: Record<string, string> = {
   "the cluster refuses to create its pod":
     "le cluster refuse de créer son pod",
   "port {port} is published on node port {nodePort}: the cluster had already given node port {taken} to another Service":
-    "le port {port} est publié sur le node port {nodePort} : le cluster avait déjà donné le node port {taken} à un autre Service",
+    "le port {port} est publié sur le port de nœud {nodePort} : le cluster avait déjà donné le port de nœud {taken} à un autre Service",
   "the repository password does not open this server's backups: they were made with another one":
     "le mot de passe du dépôt n’ouvre pas les sauvegardes de ce serveur : elles ont été faites avec un autre",
   "restarting: the game is stopped first, and starts again once it is down":
@@ -1444,7 +1444,7 @@ export const fr: Record<string, string> = {
   "SFTP is enabled but no system image is configured (set QUETZAL_IMAGE); SFTP will not start":
     "SFTP est activé mais aucune image système n’est configurée (définissez QUETZAL_IMAGE) ; SFTP ne démarrera pas",
   "SFTP is published on node port {nodePort}: the cluster had already given node port {taken} to another Service":
-    "SFTP est publié sur le node port {nodePort} : le cluster avait déjà donné le node port {taken} à un autre Service",
+    "SFTP est publié sur le port de nœud {nodePort} : le cluster avait déjà donné le port de nœud {taken} à un autre Service",
   "back to the template's":
     "retour à celle du modèle",
   "waiting for {lines} in the console, for up to {minutes} min":
