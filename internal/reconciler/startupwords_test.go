@@ -19,6 +19,8 @@ func TestSplitVariables(t *testing.T) {
 		`./game "{{A}}" && ./next "{{B}}" {{C}}`:               "C",
 		`export LIB=./lib:$LIB; ./game -name "{{A}}" -x {{B}}`: "B LIB",
 		`X="{{A}}"; ./game $X "{{B}}"`:                         "A X",
+		`X=a"{{A}}"; ./game $X`:                                "A X",
+		`X="a""{{A}}"; ./game $X`:                              "A X",
 		`for x in "{{A}}"; do game $x; done`:                   "A x",
 		`set -- "{{A}}"; game $1`:                              "A",
 		`node -e "{{A}}"`:                                      "A",

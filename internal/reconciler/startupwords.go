@@ -15,7 +15,7 @@ var (
 	notPlainRe = regexp.MustCompile("(?i)\\b(eval|for|while|read|set|declare|local|let|xargs)\\b|\\s-e\\s|(^|\\s)\\.\\s|\\bsource\\b|\\btrap\\b|\\benv\\b|sh\\b|\\s-[a-z]*c\\b|[`'\\\\#]|\\$[('\"]|\\$\\{[^}]*[^}A-Za-z0-9_]|\\(\\(|\\[|<<")
 	// assignRe is the start of a word that sets a shell variable, up to where the
 	// text it is matched against ends: what goes in comes out again unquoted.
-	assignRe = regexp.MustCompile(`(^|[\s;&|(])[A-Za-z_][A-Za-z0-9_]*\+?=("[^"]*|[^\s;&|"]*)$`)
+	assignRe = regexp.MustCompile(`(^|[\s;&|(])[A-Za-z_][A-Za-z0-9_]*\+?=("[^"]*"|[^\s;&|"])*("[^"]*)?$`)
 )
 
 // SplitVariables returns the variables a server's startup command does not hold
