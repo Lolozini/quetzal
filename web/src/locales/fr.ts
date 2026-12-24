@@ -238,10 +238,10 @@ export const fr: Record<string, string> = {
     "les clusters enregistrés ; en ajouter un ou remplacer son kubeconfig est réservé aux superadmins",
   "Only a superadmin can register a cluster.": "Seul un superadmin peut enregistrer un cluster.",
   "database hosts; the image of a managed one is for superadmins to choose": "les hôtes de bases de données ; l’image d’un hôte géré est choisie par les superadmins",
-  "the panel-wide notification channels": "les canaux de notification du panel",
+  "the panel-wide notification channels": "les canaux de notification du panneau",
   "how many backups are kept and the network settings; the backup target and the email settings read-only, as changing them is for superadmins":
     "le nombre de sauvegardes conservées et les réglages réseau ; la cible des sauvegardes et les réglages e-mail en lecture seule, leur modification étant réservée aux superadmins",
-  "the panel-wide activity log": "le journal d’activité du panel",
+  "the panel-wide activity log": "le journal d’activité du panneau",
   none: "aucune",
   Edit: "Modifier",
   "No roles yet.": "Aucun rôle pour l'instant.",
@@ -260,7 +260,7 @@ export const fr: Record<string, string> = {
   "Detected node address:": "Adresse du nœud détectée :",
   "your DNS record should point here.": "votre enregistrement DNS doit pointer ici.",
   Hostname: "Nom d'hôte",
-  "(panel default)": "(défaut du panel)",
+  "(panel default)": "(défaut du panneau)",
   "Endpoint hostname": "Nom d'hôte des endpoints",
   "Hostname published to players for servers on this cluster. Each cluster fronts its own nodes, so set it per cluster; leave it blank to use the panel-wide hostname from Network settings.":
     "Nom d'hôte publié aux joueurs pour les serveurs de ce cluster. Chaque cluster a ses propres nœuds : réglez-le par cluster ; laissez vide pour utiliser le nom d'hôte global des réglages Réseau.",
@@ -300,7 +300,7 @@ export const fr: Record<string, string> = {
     "Le port 465 attend en général du TLS dès le premier octet : choisissez TLS implicite.",
   "Port {port} usually greets in plain text and offers STARTTLS: choose STARTTLS.":
     "Le port {port} répond en général en clair et propose STARTTLS : choisissez STARTTLS.",
-  "Panel public URL (for reset links)": "URL publique du panel (pour les liens de réinitialisation)",
+  "Panel public URL (for reset links)": "URL publique du panneau (pour les liens de réinitialisation)",
   "The template's own (not shown)": "Celle du modèle (non affichée)",
   "•••••• (leave blank to keep)": "•••••• (laisser vide pour garder)",
   Saved: "Enregistré",
@@ -378,7 +378,7 @@ export const fr: Record<string, string> = {
     "Le jeu voit tous les joueurs avec l'adresse du proxy : ses bannissements par IP et ses limites par adresse, comme le connection-throttle de Paper, s'appliquent à tous les joueurs à la fois. Transmettez l'adresse du joueur si le jeu sait la lire.",
   "address not approved": "adresse non approuvée",
   "The panel and the servers reach this host at a private or in-cluster address only once a superadmin approves it.":
-    "Le panel et les serveurs n'atteignent cet hôte à une adresse privée ou interne au cluster qu'une fois qu'un superadmin l'a approuvée.",
+    "Le panneau et les serveurs n'atteignent cet hôte à une adresse privée ou interne au cluster qu'une fois qu'un superadmin l'a approuvée.",
   "servers reach it at": "les serveurs l'atteignent à",
   "Approve address": "Approuver l'adresse",
   'Let the panel, and the servers given a database there, reach {address}, even at a private or in-cluster address? Database host: "{name}"':
@@ -460,7 +460,7 @@ export const fr: Record<string, string> = {
 
   // Notifications
   Notifications: "Notifications",
-  "Global channels receive every event (panel and all servers).": "Les canaux globaux reçoivent tous les événements (panel et tous les serveurs).",
+  "Global channels receive every event (panel and all servers).": "Les canaux globaux reçoivent tous les événements (panneau et tous les serveurs).",
   "Channels here receive only this server's events.": "Les canaux ici ne reçoivent que les événements de ce serveur.",
   "No channels yet.": "Aucun canal pour l'instant.",
   Events: "Événements",
@@ -1113,8 +1113,8 @@ export const fr: Record<string, string> = {
   "Invalid exposure type: {type}.": "Type d’exposition invalide : {type}.",
   "cannot publish a server that declares no ports": "Un serveur sans port ne peut pas être publié.",
   "stopped: you no longer have access to this server's files, or the server was suspended, restored or moved meanwhile": "Interrompu : vous n’avez plus accès aux fichiers de ce serveur, ou il a été suspendu, restauré ou déplacé entre-temps.",
-  "stopped: the panel's database has not answered for a while, so your access to this server's files could not be checked; try again later": "Interrompu : la base de données du panel ne répond plus depuis un moment, votre accès aux fichiers de ce serveur n’a donc pas pu être vérifié. Réessayez plus tard.",
-  "the panel's database is not answering; try again in a moment": "La base de données du panel ne répond pas. Réessayez dans un instant.",
+  "stopped: the panel's database has not answered for a while, so your access to this server's files could not be checked; try again later": "Interrompu : la base de données du panneau ne répond plus depuis un moment, votre accès aux fichiers de ce serveur n’a donc pas pu être vérifié. Réessayez plus tard.",
+  "the panel's database is not answering; try again in a moment": "La base de données du panneau ne répond pas. Réessayez dans un instant.",
   "you already have {max} file operations under way; wait for one to end": "Vous avez déjà {max} opérations sur des fichiers en cours ; attendez que l’une se termine.",
   "too many copies, archives or extractions under way on this server: at most {max} for an account and {total} in all; wait for one to end": "Trop de copies, d’archives ou d’extractions en cours sur ce serveur : {max} au plus par compte et {total} en tout ; attendez que l’une se termine.",
   "you already have {max} consoles open; close some, then reload this page": "Vous avez déjà {max} consoles ouvertes ; fermez-en, puis rechargez cette page.",
