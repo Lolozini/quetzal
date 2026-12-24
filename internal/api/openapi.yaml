@@ -171,7 +171,8 @@ paths:
       tags: [Users]
       summary: Change your own password
       description: >-
-        Requires the current password. Revokes other sessions, outstanding reset
+        Requires the current password, and `code` (a current code or an unused
+        recovery code) when the account has two-factor on. Revokes other sessions, outstanding reset
         links and pending email confirmations atomically. Verification attempts
         share a per-account budget across sessions and API keys.
       requestBody:
@@ -184,6 +185,7 @@ paths:
               properties:
                 oldPassword: { type: string, format: password }
                 newPassword: { type: string, format: password }
+                code: { type: string }
       responses:
         "204": { description: Password changed }
         "400": { $ref: "#/components/responses/BadRequest" }
@@ -461,6 +463,7 @@ paths:
       tags: [Servers]
       summary: Set who must hold a second factor, and whether invitations create accounts (superadmin)
       description: >
+        Needs a signed-in session: an API key gets 403.
         Changes the fields it names and leaves the others. Accounts the policy
         covers keep their session but reach only `/api/me`, the enrolment
         endpoints and logout until they have a second factor, and their API
@@ -579,7 +582,10 @@ paths:
     put:
       tags: [Email]
       summary: Update system SMTP settings + public URL (admin)
-      description: An empty host clears the SMTP config; a blank password keeps the stored one.
+      description: >-
+        Needs a signed-in session: an API key gets 403. An empty host clears the
+        SMTP config; a blank password keeps the stored one while host, port, tls
+        and username stay the same, and is refused otherwise.
       requestBody:
         required: true
         content:
@@ -2441,6 +2447,7 @@ paths:
     post:
       tags: [AdminRoles]
       summary: Create an admin role (superadmin)
+      description: Needs a signed-in session; an API key gets 403.
       requestBody:
         required: true
         content:
@@ -2463,6 +2470,7 @@ paths:
     put:
       tags: [AdminRoles]
       summary: Update an admin role (superadmin)
+      description: Needs a signed-in session; an API key gets 403.
       requestBody:
         required: true
         content:
@@ -2497,6 +2505,7 @@ paths:
     post:
       tags: [APIKeys]
       summary: Create an API key (token shown once)
+      description: From a signed-in session. An account holds 50 at most (409 `api_key_limit`).
       requestBody:
         required: true
         content:
@@ -2504,7 +2513,7 @@ paths:
             schema:
               type: object
               required: [name]
-              properties: { name: { type: string } }
+              properties: { name: { type: string, maxLength: 190 } }
       responses:
         "201":
           description: Created
@@ -2804,6 +2813,7 @@ components:
         - already_configured
         - already_owner
         - annotations_admin_only
+        - api_key_limit
         - archive_format_unsupported
         - authentication_required
         - backup_credentials_required
@@ -2845,6 +2855,7 @@ components:
         - cluster_unknown_target
         - cluster_unreachable
         - confirmation_invalid
+        - confirmation_not_sent
         - conflict
         - consoles_too_many
         - copy_source_required
@@ -3009,6 +3020,7 @@ components:
         - session_required_admin
         - setup_code_invalid
         - sftp_unreadable
+        - smtp_password_required
         - ssh_key_invalid
         - ssh_key_limit
         - ssh_key_taken
@@ -3054,6 +3066,7 @@ components:
         - transfer_target_ambiguous
         - transfer_target_required
         - two_factor_already_enabled
+        - two_factor_changed
         - two_factor_code_invalid
         - two_factor_enrollment_required
         - two_factor_locked

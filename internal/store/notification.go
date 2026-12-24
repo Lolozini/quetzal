@@ -234,6 +234,7 @@ func (s *Store) DeleteChannel(id uint) error {
 // server's owner, which the dispatcher counts it against: looked up when it is
 // sent, it would be gone for a server deleted in the meantime.
 func (s *Store) AddEvent(e *models.Event) error {
+	e.Message = logText(e.Message)
 	if e.ServerID != 0 && e.OwnerID == 0 {
 		if owner, err := s.ServerOwner(e.ServerID); err == nil {
 			e.OwnerID = owner

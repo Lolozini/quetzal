@@ -490,9 +490,12 @@ func send(ctx context.Context, cfg map[string]string, to []string, m Mail, trust
 	}
 	for _, rcpt := range to {
 		if err := client.Rcpt(rcpt); err != nil {
-			rerr := &RecipientError{Addr: rcpt, Err: err}
 			var te *textproto.Error
-			if errors.As(err, &te) && te.Code >= 500 {
+			if !errors.As(err, &te) {
+				return err // no answer about the address: the connection's failure
+			}
+			rerr := &RecipientError{Addr: rcpt, Err: err}
+			if te.Code >= 500 {
 				return permanent(rerr)
 			}
 			return rerr

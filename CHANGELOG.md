@@ -96,6 +96,8 @@ releases may include breaking changes).
   between quotes loses the quotes of that kind that its value holds.
 - An SFTP path is recorded in the activity and the audit log with at most 256
   characters of each side, its two ends kept.
+- Changing one's own password takes the two-factor code as well, when the
+  account has two-factor on: `code` in `POST /api/me/password`.
 
 ### Fixed
 
@@ -211,6 +213,15 @@ releases may include breaking changes).
 - Removing the last port of a server removes its Service.
 - In the activity, the two paths of an SFTP rename can be told apart whatever
   the names hold.
+- A permission named several times in an invitation or a grant counts once, and
+  permissions are kept in one order.
+- Behind a proxy in front of the Ingress, the sign-in limits can count each
+  client apart: `trustedHops` in the chart (`QUETZAL_TRUSTED_HOPS`) says how many
+  proxies add to `X-Forwarded-For`. It is 1 unless set, as before.
+- On PostgreSQL, sign-in attempts that are the first for their account or
+  address and arrive together are all counted.
+- An account made from an invitation, or two made at once, can no longer take a
+  name that differs from another account's by case only.
 
 ### Security
 
@@ -283,6 +294,59 @@ releases may include breaking changes).
 - A node port the cluster refuses because another of the panel's servers has not
   let go of it yet goes back to the pool. One held by a Service outside Quetzal
   is set aside, and so stay those set aside before the upgrade.
+- The email settings and the security settings are changed from a signed-in
+  session: an API key gets 403 (`session_required_admin`), as for the rest of
+  what decides who owns an account.
+- The stored password of the mail server is kept for the server it was given
+  for: with another host, port, TLS mode or username, it is to be typed in again
+  (`smtp_password_required`).
+- What an administrator changes of an account (its password, address, quotas,
+  standing, role or second factor), creates or deletes is decided on both
+  accounts as they are at the moment it is written, and only while the
+  administrator's session or key lasts. A field that a request leaves out keeps
+  the value it has then.
+- An account given its first administrator standing, a role or superadmin, starts
+  afresh: its sessions, reset links, API keys and SSH keys end, and an address
+  nobody confirmed is removed. Its owner signs in again with their password and
+  sets their address from their account page.
+- An administrator's reset of a password ends the account's API keys and SSH
+  keys, as a reset by mail does. When an administrator changes an account's
+  address, the one it had gets a mail about it.
+- An API key is made only while the session that asks for it lasts, as an SSH
+  key is. An account holds at most 50 (`api_key_limit`); those already there
+  stay and work. The name of an API key or an SSH key is one line of 190
+  characters at most.
+- Admin roles are created, changed and deleted, and accounts with administrator
+  standing deleted, from a signed-in session: an API key gets 403.
+- An entry of the audit log and an event keep at most 4000 characters of what
+  they say, its start and its end. One about a file whose name is not UTF-8 is no longer lost on
+  PostgreSQL, and one that cannot be recorded is said in the apiserver's log. An
+  account's address is at most 190 characters.
+- A request has two minutes to arrive, and a file being sent may stop for as
+  long; past that the connection is closed. One left idle between two requests is
+  closed after two minutes.
+- A server's activity shows the address of someone invited to it as
+  `c…@example.com`, entries made before the upgrade included. The invitations
+  themselves show it whole, to the server's owner and to administrators.
+- When an account loses `databases` on a server, its access withdrawn or the
+  account deleted, the server's activity and the panel say that it could read
+  the databases' passwords, which stay valid until they are rotated.
+- Access to a server is given, and someone invited to it, only if the caller
+  still owns or administers it when that is written, and it is not suspended.
+- Two-factor comes on with the secret its code was checked against, under the
+  password that was checked: a setup started again, or a password changed, while
+  it is being confirmed gets 409 (`two_factor_changed`). Starting a setup never
+  takes two-factor off.
+- The mails of a password reset are counted by account, three an hour whichever
+  way it is named; a name that is no account's uses none of them up.
+- A server's notification channel on the panel's mail server no longer writes to
+  an address that an account gave itself while the panel could send mail but had
+  no public URL to confirm it by. The account confirms it once there is one.
+  Addresses set before the upgrade, or by an administrator, are not concerned.
+- A confirmation mail that could not be sent is said without the exchange with
+  the mail server, which is in the apiserver's log (`confirmation_not_sent`).
+- The apiserver's log shows a request's path as it was sent, escaped: one request
+  is one line.
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)

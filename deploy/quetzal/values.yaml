@@ -128,6 +128,13 @@ secureCookies: false
 # Only safe behind a proxy that appends the real client IP (the rightmost hop).
 trustProxy: false
 
+# How many proxies a request goes through before the panel, when X-Forwarded-For
+# is trusted: 1 is the ingress alone. With a proxy or load balancer in front of
+# the ingress that adds to X-Forwarded-For too, set 2: with 1, everyone would
+# count as that proxy's address, and share one limit of sign-in attempts. Never
+# more than there are: the address would be the client's to choose.
+trustedHops: 1
+
 # Controller HA leader election (recommended; harmless with a single replica).
 leaderElection: true
 resync: "15s"

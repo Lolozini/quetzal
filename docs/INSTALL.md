@@ -152,7 +152,9 @@ issue it by giving the Ingress a `cert-manager.io/cluster-issuer` annotation
 through `ingress.annotations`. With `ingress.tls` on, the session cookies are
 marked Secure. When TLS ends at a load balancer or proxy in front of the
 cluster instead, leave `ingress.tls` off and set `secureCookies=true`. Without
-either, the panel and its sign-ins travel in clear text.
+either, the panel and its sign-ins travel in clear text. With such a proxy, if it
+adds to `X-Forwarded-For`, set `trustedHops=2` as well: the sign-in limits would
+otherwise count everyone as its address.
 
 See the [chart's README](../deploy/quetzal/README.md) and
 [values.yaml](../deploy/quetzal/values.yaml) for every option.
@@ -569,6 +571,11 @@ public URL, which the `settings` permission can read but not write -- whoever
 picks the mail relay reads every password reset link the panel sends, which
 would otherwise be a way to take the superadmin's account.
 
+An ordinary account given a role, or made superadmin, starts afresh: its sessions
+and keys end, and an address nobody confirmed is removed. Its password stays, and
+its second factor. Whoever holds the `users` permission may have set that password,
+so have the account's owner change it, or reset it yourself, once it has its role.
+
 **Nor does a delegated role reach every tenant's data by a side road.** What
 decides where that data goes, or which code handles it, is the superadmin's:
 
@@ -620,13 +627,16 @@ is not a way around them. Switching a schedule off needs nothing more than
 `schedules`, so anyone who can manage them can stop one misbehaving. Note that a
 schedule keeps the permissions it was written with: revoking someone's console
 access does not disable the schedules they already made, so review a server's
-schedules when you take a permission away.
+schedules when you take a permission away. The same goes for `databases`: whoever
+held it could read the databases' passwords, which stay valid. The server's
+activity says so; rotate them from the Databases tab.
 
 **An API key carries what its owner can do, short of taking the account.** There
 is no per-key scope today, so a key minted by an admin is an admin key. What decides
 who owns the account needs a signed-in session: a key cannot change the account's
 address, change its password, set up or switch off two-factor, or make and delete API
-keys and SFTP keys (403). A session changing the address is asked for the
+keys and SFTP keys (403). Nor can a superadmin's key change what decides it for
+every account: admin standing and roles, the email settings and the security settings. A session changing the address is asked for the
 password, and the two-factor code if the account has one, and the old address is
 mailed a notice. A password reset, the way an account is taken back, also deletes the
 account's API keys and SFTP keys. Treat a key as the account's other credential

@@ -82,7 +82,7 @@ type Server struct {
 	// Rate limiters (per-process). LoginLimiter is keyed by username and counts
 	// the browsers that never signed in to the account, DeviceLimiter by device
 	// cookie and counts those that did (see device.go), AuthIPLimiter by client
-	// address, InternalLimiter by server (see callbackServer), ForgotLimiter by reset identifier,
+	// address, InternalLimiter by server (see callbackServer), ForgotLimiter by the account to reset,
 	// InviteLimiter by the account sending invitations.
 	// Replaceable in tests.
 	LoginLimiter  *ratelimit.Limiter
@@ -139,6 +139,9 @@ type Server struct {
 	// TrustProxy honors X-Forwarded-For when deriving the client IP (set when
 	// served behind a reverse proxy such as Traefik).
 	TrustProxy bool
+	// TrustedHops is how many proxies a request goes through on its way here,
+	// each trusted to add the address it was reached from (0 = one).
+	TrustedHops int
 
 	upgrader websocket.Upgrader
 	// processKey signs device cookies when there is no secret key (deviceKey).
@@ -248,16 +251,22 @@ func (s *Server) GCRateLimiters() {
 // last, so any client-supplied X-Forwarded-For sits to the left and is ignored.
 // A proxy may instead add its own X-Forwarded-For header line (HAProxy's
 // "option forwardfor"), so the rightmost entry is read from the LAST line: the
-// first line may be entirely the client's. This assumes a single trusted proxy
-// hop.
+// first line may be entirely the client's.
+//
+// Behind several trusted proxies (TrustedHops), each adds the address it was
+// reached from, and the client's is as many entries from the right. A request
+// with fewer entries than that did not come through all of them: its leftmost
+// one is the closest to the client there is.
 func (s *Server) clientIP(r *http.Request) string {
 	if s.TrustProxy {
-		if vals := r.Header.Values("X-Forwarded-For"); len(vals) > 0 && vals[len(vals)-1] != "" {
-			xff := vals[len(vals)-1]
-			if i := strings.LastIndexByte(xff, ','); i >= 0 {
-				return strings.TrimSpace(xff[i+1:])
+		var hops []string
+		for _, a := range strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",") {
+			if a = strings.TrimSpace(a); a != "" {
+				hops = append(hops, a)
 			}
-			return strings.TrimSpace(xff)
+		}
+		if len(hops) > 0 {
+			return hops[max(0, len(hops)-max(1, s.TrustedHops))]
 		}
 	}
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
@@ -652,17 +661,21 @@ func viaAPIKey(r *http.Request) bool {
 }
 
 // adminStandingNeedsSession refuses an API key what would hand an account
-// administrator standing, or the credentials of an account that has it. A
+// administrator standing, or the credentials of an account that has it: the
+// panel's mail relay and public address, which reset links go through, and its
+// two-factor policy included. A
 // key, leaked, could otherwise make a superadmin of its own or take one over,
 // a login that outlives the key's revocation; managing ordinary accounts by
 // key, as scripts do, is unchanged.
 func adminStandingNeedsSession(w http.ResponseWriter, r *http.Request) bool {
 	if viaAPIKey(r) {
-		writeCode(w, http.StatusForbidden, "session_required_admin", "this needs a signed-in session: an API key cannot give an account administrator standing, or change the credentials of one that has it")
+		writeRefusal(w, errSessionRequiredAdmin)
 		return false
 	}
 	return true
 }
+
+var errSessionRequiredAdmin = &httpErr{http.StatusForbidden, apierr.New("session_required_admin", "this needs a signed-in session: an API key cannot change who administers the panel, their credentials, or the panel's mail and sign-in settings")}
 
 func userFrom(ctx context.Context) *models.User {
 	u, _ := ctx.Value(userCtxKey).(*models.User)
@@ -845,6 +858,8 @@ func logRequests(next http.Handler) http.Handler {
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		start := time.Now()
 		next.ServeHTTP(sw, r)
-		log.Printf("%s %s %d %s", r.Method, r.URL.Path, sw.status, time.Since(start).Round(time.Millisecond))
+		// Escaped, as it was sent: decoded, a path may hold a line break, and
+		// write a line of its own.
+		log.Printf("%s %s %d %s", r.Method, r.URL.EscapedPath(), sw.status, time.Since(start).Round(time.Millisecond))
 	})
 }

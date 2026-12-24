@@ -15,6 +15,7 @@ import (
 	"github.com/lolozini/quetzal/internal/auth"
 	"github.com/lolozini/quetzal/internal/mailtmpl"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/notify"
 	"github.com/lolozini/quetzal/internal/store"
 )
 
@@ -70,6 +71,13 @@ func validQuotas(servers int, memMB, cpuMilli, storageMB int64) bool {
 // quotasInvalid is the answer to quota values that mean nothing.
 const quotasInvalid = "a quota is -1 (unlimited), 0 (none) or a bound"
 
+// errAdminRequired is requireAdminPerm's refusal, for a check made again under
+// store.AsCaller.
+var errAdminRequired = &httpErr{http.StatusForbidden, apierr.New("admin_required", "admin privileges required")}
+
+// hasStanding reports whether an account is a superadmin or holds an admin role.
+func hasStanding(u *models.User) bool { return u.IsAdmin || u.AdminRoleID != nil }
+
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdminPerm(w, r, models.AdminPermUsers) {
 		return
@@ -79,13 +87,22 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
-	// Only a superadmin can mint other superadmins; a scoped users-admin can't
-	// escalate by creating an admin account.
 	if req.IsAdmin && !adminStandingNeedsSession(w, r) {
 		return
 	}
-	if req.IsAdmin && !userFrom(r.Context()).IsAdmin {
-		writeCode(w, http.StatusForbidden, "admin_create_superadmin_only", "only a superadmin can create admin accounts")
+	// Only a superadmin can mint other superadmins; a scoped users-admin can't
+	// escalate by creating an admin account. Asked again as the account is made.
+	allowed := func(caller *models.User) error {
+		if !caller.HasAdminPerm(models.AdminPermUsers) {
+			return errAdminRequired
+		}
+		if req.IsAdmin && !caller.IsAdmin {
+			return &httpErr{http.StatusForbidden, apierr.New("admin_create_superadmin_only", "only a superadmin can create admin accounts")}
+		}
+		return nil
+	}
+	if err := allowed(userFrom(r.Context())); err != nil {
+		writeRefusal(w, err)
 		return
 	}
 	req.Username = strings.TrimSpace(req.Username)
@@ -139,12 +156,17 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		Username: req.Username, PasswordHash: hash, Email: email, IsAdmin: req.IsAdmin,
 		MaxServers: maxServers, MaxMemoryMB: maxMem, MaxCPUMilli: maxCPU, MaxStorageMB: maxStorage,
 	}
-	if err := s.Store.CreateUser(u); err != nil {
+	if err := s.Store.AsCaller(callerOf(r), nil, func(tx *store.Store, caller *models.User) error {
+		if err := allowed(caller); err != nil {
+			return err
+		}
+		return tx.CreateUser(u)
+	}); err != nil {
 		if errors.Is(err, store.ErrDuplicate) {
 			writeCode(w, http.StatusConflict, "username_taken", "username already taken")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeRefusal(w, err)
 		return
 	}
 	s.audit(r, 0, "user.create", u.Username)
@@ -178,53 +200,65 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
-	isAdmin := target.IsAdmin
-	if req.IsAdmin != nil {
-		isAdmin = *req.IsAdmin
-	}
-	maxServers, maxMem, maxCPU, maxStorage := target.MaxServers, target.MaxMemoryMB, target.MaxCPUMilli, target.MaxStorageMB
-	if req.MaxServers != nil {
-		maxServers = *req.MaxServers
-	}
-	if req.MaxMemoryMB != nil {
-		maxMem = *req.MaxMemoryMB
-	}
-	if req.MaxCPUMilli != nil {
-		maxCPU = *req.MaxCPUMilli
-	}
-	if req.MaxStorageMB != nil {
-		maxStorage = *req.MaxStorageMB
+	// What the request asks for, on the account as it is: a field left out keeps
+	// the value it has when the change is written.
+	wants := func(target *models.User) (isAdmin bool, servers int, mem, cpu, storage int64) {
+		isAdmin, servers, mem, cpu, storage = target.IsAdmin, target.MaxServers, target.MaxMemoryMB, target.MaxCPUMilli, target.MaxStorageMB
+		if req.IsAdmin != nil {
+			isAdmin = *req.IsAdmin
+		}
+		if req.MaxServers != nil {
+			servers = *req.MaxServers
+		}
+		if req.MaxMemoryMB != nil {
+			mem = *req.MaxMemoryMB
+		}
+		if req.MaxCPUMilli != nil {
+			cpu = *req.MaxCPUMilli
+		}
+		if req.MaxStorageMB != nil {
+			storage = *req.MaxStorageMB
+		}
+		return
 	}
 	// Admin accounts are superadmin territory: a scoped users-admin may manage
 	// regular users but must not touch any account with admin standing (a
 	// superadmin OR a scoped admin) — otherwise resetting that account's
 	// password would let them log in as it and escalate. They also can't grant
-	// admin status.
-	if caller := userFrom(r.Context()); !caller.IsAdmin {
-		if target.IsAdmin || target.AdminRoleID != nil {
-			writeCode(w, http.StatusForbidden, "admin_account_superadmin_only", "only a superadmin can modify an admin account")
-			return
+	// admin status. Asked now, and again as the change is written: either account
+	// may have changed standing in between.
+	allowed := func(caller, target *models.User) error {
+		isAdmin, _, _, _, _ := wants(target)
+		if !caller.HasAdminPerm(models.AdminPermUsers) {
+			return errAdminRequired
 		}
-		if isAdmin {
-			writeCode(w, http.StatusForbidden, "admin_grant_superadmin_only", "only a superadmin can grant admin status")
-			return
+		if !caller.IsAdmin {
+			if hasStanding(target) {
+				return &httpErr{http.StatusForbidden, apierr.New("admin_account_superadmin_only", "only a superadmin can modify an admin account")}
+			}
+			if isAdmin {
+				return &httpErr{http.StatusForbidden, apierr.New("admin_grant_superadmin_only", "only a superadmin can grant admin status")}
+			}
 		}
+		// One's own password and address change at /api/me, which take a session
+		// and the current password (and the code, with two-factor on). Here an
+		// API key could: a superadmin's key, leaked, took its own account over.
+		if (req.Password != nil || req.Email != nil) && target.ID == caller.ID {
+			return &httpErr{http.StatusForbidden, apierr.New("own_account_page", "change your own password and email address from your account page")}
+		}
+		if (isAdmin != target.IsAdmin || (hasStanding(target) && (req.Password != nil || req.Email != nil))) && viaAPIKey(r) {
+			return errSessionRequiredAdmin
+		}
+		return nil
 	}
-	if !validQuotas(maxServers, maxMem, maxCPU, maxStorage) {
-		writeCode(w, http.StatusBadRequest, "quota_invalid", quotasInvalid)
+	if err := allowed(userFrom(r.Context()), target); err != nil {
+		writeRefusal(w, err)
 		return
 	}
 	// Everything is checked before anything is written, so a request refused for
 	// one field does not leave the others half-applied.
-	// One's own password and address change at /api/me, which take a session
-	// and the current password (and the code, with two-factor on). Here an
-	// API key could: a superadmin's key, leaked, took its own account over.
-	if (req.Password != nil || req.Email != nil) && target.ID == userFrom(r.Context()).ID {
-		writeCode(w, http.StatusForbidden, "own_account_page", "change your own password and email address from your account page")
-		return
-	}
-	hasStanding := target.IsAdmin || target.AdminRoleID != nil
-	if (isAdmin != target.IsAdmin || (hasStanding && (req.Password != nil || req.Email != nil))) && !adminStandingNeedsSession(w, r) {
+	if _, servers, mem, cpu, storage := wants(target); !validQuotas(servers, mem, cpu, storage) {
+		writeCode(w, http.StatusBadRequest, "quota_invalid", quotasInvalid)
 		return
 	}
 	var hash, email string
@@ -249,31 +283,51 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Don't allow demoting the last admin.
-	if target.IsAdmin && !isAdmin {
-		if n, _ := s.Store.CountAdmins(); n <= 1 {
-			writeCode(w, http.StatusConflict, "last_admin_demote", "cannot demote the last admin")
+	demoted := false
+	if err := s.Store.AsCaller(callerOf(r), []uint{target.ID}, func(tx *store.Store, caller *models.User) error {
+		now, err := tx.GetUser(target.ID)
+		if err != nil {
+			return err
+		}
+		if err := allowed(caller, now); err != nil {
+			return err
+		}
+		isAdmin, servers, mem, cpu, storage := wants(now)
+		// Don't allow demoting the last admin.
+		if now.IsAdmin && !isAdmin {
+			if n, err := tx.CountAdmins(); err != nil {
+				return err
+			} else if n <= 1 {
+				return &httpErr{http.StatusConflict, apierr.New("last_admin_demote", "cannot demote the last admin")}
+			}
+		}
+		demoted = now.IsAdmin && !isAdmin
+		if err := tx.UpdateUserAdminFields(target.ID, isAdmin, servers, mem, cpu, storage); err != nil {
+			return err
+		}
+		if req.Password != nil {
+			if err := tx.ResetUserPassword(target.ID, hash, target.PasswordHash); err != nil {
+				return err
+			}
+		}
+		if req.Email != nil {
+			return tx.UpdateUserEmail(target.ID, email)
+		}
+		return nil
+	}); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeCode(w, http.StatusNotFound, "user_not_found", "user not found")
 			return
 		}
-	}
-	if err := s.Store.UpdateUserAdminFields(target.ID, isAdmin, maxServers, maxMem, maxCPU, maxStorage); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeRefusal(w, err)
 		return
 	}
-	if target.IsAdmin && !isAdmin {
+	if demoted {
 		s.closeLinksOf(r, target.ID)
 	}
-	if req.Password != nil {
-		if err := s.Store.UpdateUserPassword(target.ID, hash, target.PasswordHash, sessionHash(r)); err != nil {
-			writeCredentialError(w, err)
-			return
-		}
-	}
 	if req.Email != nil {
-		if err := s.Store.UpdateUserEmail(target.ID, email); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
+		// The account's owner did not ask for it: the address they had says so.
+		s.noticeToPreviousAddress(r, target, target.Email, email, mailtmpl.EmailChangedNotice)
 	}
 	s.audit(r, 0, "user.update", target.Username)
 	updated, _ := s.Store.GetUser(target.ID)
@@ -293,33 +347,17 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusConflict, "own_account_undeletable", "cannot delete your own account")
 		return
 	}
-	// A scoped users-admin can't delete admin accounts of any kind (privilege
-	// boundary): superadmins or scoped admins.
-	if (target.IsAdmin || target.AdminRoleID != nil) && (me == nil || !me.IsAdmin) {
-		writeCode(w, http.StatusForbidden, "admin_delete_superadmin_only", "only a superadmin can delete an admin account")
-		return
-	}
-	if target.IsAdmin {
-		if n, _ := s.Store.CountAdmins(); n <= 1 {
-			writeCode(w, http.StatusConflict, "last_admin_delete", "cannot delete the last admin")
-			return
-		}
-	}
-	// Servers outlive their owner, so the account's are handed to the admin doing
-	// the deleting. That only works when they already administer every server:
-	// otherwise deleting a user would be a way for a scoped users-admin to
-	// inherit servers — console, files and all — they had no rights on.
-	owned, err := s.Store.CountServersOwnedBy(target.ID)
+	var owned int64
+	granted, err := s.Store.ListAccessForUser(target.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if owned > 0 && !me.HasAdminPerm(models.AdminPermServers) {
-		writeErr(w, http.StatusConflict, apierr.Newf("user_owns_servers",
-			apierr.Params{"username": target.Username, "servers": owned, "permission": models.AdminPermServers},
-			"%s owns %d server(s); deleting the account would hand them over, which needs the %q admin permission",
-			target.Username, owned, models.AdminPermServers))
-		return
+	known := map[uint]string{}
+	for i := range granted {
+		if k := s.passwordsKnown(granted[i].ServerID, target.ID, nil); k != "" {
+			known[granted[i].ServerID] = k
+		}
 	}
 	// What it could change until now, its own servers included.
 	could, err := s.Store.SearchAccessibleServers(target.ID, "")
@@ -327,8 +365,50 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := s.Store.DeleteUser(target.ID, me.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	err = s.Store.AsCaller(callerOf(r), []uint{target.ID}, func(tx *store.Store, caller *models.User) error {
+		now, err := tx.GetUser(target.ID)
+		if err != nil {
+			return err
+		}
+		if !caller.HasAdminPerm(models.AdminPermUsers) {
+			return errAdminRequired
+		}
+		// A scoped users-admin can't delete admin accounts of any kind (privilege
+		// boundary): superadmins or scoped admins.
+		if hasStanding(now) && !caller.IsAdmin {
+			return &httpErr{http.StatusForbidden, apierr.New("admin_delete_superadmin_only", "only a superadmin can delete an admin account")}
+		}
+		if hasStanding(now) && viaAPIKey(r) {
+			return errSessionRequiredAdmin
+		}
+		if now.IsAdmin {
+			if n, err := tx.CountAdmins(); err != nil {
+				return err
+			} else if n <= 1 {
+				return &httpErr{http.StatusConflict, apierr.New("last_admin_delete", "cannot delete the last admin")}
+			}
+		}
+		// Servers outlive their owner, so the account's are handed to the admin doing
+		// the deleting. That only works when they already administer every server:
+		// otherwise deleting a user would be a way for a scoped users-admin to
+		// inherit servers — console, files and all — they had no rights on.
+		if owned, err = tx.CountServersOwnedBy(target.ID); err != nil {
+			return err
+		}
+		if owned > 0 && !caller.HasAdminPerm(models.AdminPermServers) {
+			return &httpErr{http.StatusConflict, apierr.Newf("user_owns_servers",
+				apierr.Params{"username": target.Username, "servers": owned, "permission": models.AdminPermServers},
+				"%s owns %d server(s); deleting the account would hand them over, which needs the %q admin permission",
+				target.Username, owned, models.AdminPermServers)}
+		}
+		return tx.DeleteUser(target.ID, caller.ID)
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		writeCode(w, http.StatusNotFound, "user_not_found", "user not found")
+		return
+	}
+	if err != nil {
+		writeRefusal(w, err)
 		return
 	}
 	detail := target.Username
@@ -336,6 +416,9 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		detail = fmt.Sprintf("%s (%d server(s) reassigned to %s)", target.Username, owned, me.Username)
 	}
 	s.audit(r, 0, "user.delete", detail)
+	for id, k := range known {
+		s.audit(r, id, "access.revoke", target.Username+k)
+	}
 	for i := range could {
 		if could[i].OwnerID != target.ID { // those have a new owner, an administrator
 			s.closeLinks(r, &could[i])
@@ -344,31 +427,25 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleChangePassword lets the current user change their own password.
+// handleChangePassword lets the current user change their own password, with the
+// current one and, when the account has two-factor, a code.
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r.Context())
-	if !s.allowSensitiveAuth(w, u) {
-		return
-	}
 	var req struct {
 		OldPassword string `json:"oldPassword"`
 		NewPassword string `json:"newPassword"`
+		Code        string `json:"code"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
-	ok, err := auth.VerifyPassword(u.PasswordHash, req.OldPassword)
-	if err != nil {
-		writeCredentialError(w, err)
-		return
-	}
-	if !ok {
-		writeCode(w, http.StatusUnauthorized, "current_password_incorrect", "current password is incorrect")
-		return
-	}
+	// First, for a refusal not to spend the code.
 	if len(req.NewPassword) < 8 {
 		writeCode(w, http.StatusBadRequest, "password_too_short", "new password must be >=8 chars")
+		return
+	}
+	if !s.reauthenticate(w, u, req.OldPassword, req.Code) {
 		return
 	}
 	hash, err := auth.HashPassword(req.NewPassword)
@@ -413,10 +490,10 @@ func (s *Server) reauthenticate(w http.ResponseWriter, u *models.User, password,
 }
 
 // noticeToPreviousAddress tells the address an account had that it is being
-// changed, so its owner can act if it was not them. The new address gets its own
+// changed, or was by an administrator, so its owner can act if it was not them. The new address gets its own
 // mail to confirm; the old one would otherwise never hear of it. Best effort: it
 // needs mail set up, and its failure does not undo the change.
-func (s *Server) noticeToPreviousAddress(r *http.Request, u *models.User, previous, next string) {
+func (s *Server) noticeToPreviousAddress(r *http.Request, u *models.User, previous, next string, notice func(lang, username, next, publicURL string) (notify.Mail, error)) {
 	if previous == "" || strings.EqualFold(previous, next) {
 		return
 	}
@@ -424,7 +501,7 @@ func (s *Server) noticeToPreviousAddress(r *http.Request, u *models.User, previo
 	if cfg == nil || s.Mailer == nil {
 		return
 	}
-	m, err := mailtmpl.EmailChangeNotice(u.Lang, u.Username, next, s.publicURL())
+	m, err := notice(u.Lang, u.Username, next, s.publicURL())
 	if err != nil {
 		log.Printf("email change notice for %s: %v", u.Username, err)
 		return
@@ -500,7 +577,7 @@ func (s *Server) handleSetMyEmail(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.audit(r, 0, "user.email", "cleared")
-		s.noticeToPreviousAddress(r, u, previous, "")
+		s.noticeToPreviousAddress(r, u, previous, "", mailtmpl.EmailChangeNotice)
 	default:
 		// Whether another account has the address is not this account's to
 		// know: answering it told anyone signed in whether a person or company
@@ -522,15 +599,20 @@ func (s *Server) handleSetMyEmail(w http.ResponseWriter, r *http.Request) {
 			// The address password resets go to: changing it and then asking
 			// for a reset is how a stolen session becomes a stolen account.
 			s.audit(r, 0, "user.email", "confirmation sent to "+email)
-			s.noticeToPreviousAddress(r, u, previous, email)
+			s.noticeToPreviousAddress(r, u, previous, email, mailtmpl.EmailChangeNotice)
 			break
 		}
-		if err := s.Store.UpdateUserEmail(u.ID, email); err != nil {
+		// Whoever may set anyone's address is taken at their word for their own.
+		set := s.Store.ClaimUserEmail
+		if u.HasAdminPerm(models.AdminPermUsers) {
+			set = s.Store.UpdateUserEmail
+		}
+		if err := set(u.ID, email); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		s.audit(r, 0, "user.email", email)
-		s.noticeToPreviousAddress(r, u, previous, email)
+		s.noticeToPreviousAddress(r, u, previous, email, mailtmpl.EmailChangeNotice)
 	}
 	updated, _ := s.Store.GetUser(u.ID)
 	writeJSON(w, http.StatusOK, updated)
@@ -552,12 +634,16 @@ func (s *Server) emailFree(w http.ResponseWriter, email string, except uint) boo
 	return true
 }
 
+// maxEmailLength is the longest address an account has: what its column holds.
+const maxEmailLength = 190
+
 // looksLikeEmail is a light sanity check (not full RFC validation): one '@' with
-// non-empty local and domain parts and no whitespace.
+// non-empty local and domain parts, no whitespace, and at most maxEmailLength
+// characters.
 func looksLikeEmail(s string) bool {
 	s = strings.TrimSpace(s)
 	at := strings.IndexByte(s, '@')
-	return at > 0 && at < len(s)-1 && !strings.ContainsAny(s, " \t\r\n")
+	return len(s) <= maxEmailLength && at > 0 && at < len(s)-1 && !strings.ContainsAny(s, " \t\r\n")
 }
 
 func (s *Server) lookupUser(w http.ResponseWriter, r *http.Request) (*models.User, bool) {
@@ -603,6 +689,32 @@ func (s *Server) requireOwnerOrAdmin(w http.ResponseWriter, r *http.Request) (*m
 	return nil, false
 }
 
+// sharing runs change, which gives someone access to a server, while the caller
+// may still do so: they own the server or administer it, and it is not suspended.
+// The server is held meanwhile, so that it does not change hands.
+func (s *Server) sharing(r *http.Request, serverID uint, change func(tx *store.Store, srv *models.Server) error) error {
+	return s.Store.AsCaller(callerOf(r), nil, func(tx *store.Store, caller *models.User) error {
+		srv, err := tx.HoldServer(serverID)
+		if errors.Is(err, store.ErrNotFound) {
+			return errServerNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if admin := caller.HasAdminPerm(models.AdminPermServers); !admin {
+			if srv.OwnerID != caller.ID {
+				return errServerNotFound
+			}
+			if srv.Suspended() {
+				return &httpErr{http.StatusConflict, apierr.New("server_suspended", "server is suspended by an administrator")}
+			}
+		}
+		return change(tx, srv)
+	})
+}
+
+var errServerNotFound = &httpErr{http.StatusNotFound, apierr.New("server_not_found", "server not found")}
+
 func (s *Server) handleListAccess(w http.ResponseWriter, r *http.Request) {
 	srv, ok := s.requireOwnerOrAdmin(w, r)
 	if !ok {
@@ -619,6 +731,35 @@ func (s *Server) handleListAccess(w http.ResponseWriter, r *http.Request) {
 type grantAccessRequest struct {
 	Username    string   `json:"username"`
 	Permissions []string `json:"permissions"`
+}
+
+// cleanPermissions checks the permissions asked for on a server, and returns
+// each once, in the order of models.AllPermissions.
+func cleanPermissions(in []string) ([]string, error) {
+	if len(in) == 0 {
+		return nil, apierr.New("permission_required", "at least one permission is required")
+	}
+	for _, p := range in {
+		if !models.ValidPermission(p) {
+			p = cutText(p, 40)
+			return nil, apierr.Newf("permission_invalid", apierr.Params{"permission": p}, "invalid permission: %s", p)
+		}
+	}
+	var out []string
+	for _, p := range models.AllPermissions {
+		if slices.Contains(in, p) {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// cutText is s, or its first max bytes when it is longer, on a character's end.
+func cutText(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return strings.ToValidUTF8(s[:max], "") + "…"
 }
 
 func (s *Server) handleGrantAccess(w http.ResponseWriter, r *http.Request) {
@@ -640,23 +781,24 @@ func (s *Server) handleGrantAccess(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "user_already_owner", "user already owns this server")
 		return
 	}
-	if len(req.Permissions) == 0 {
-		writeCode(w, http.StatusBadRequest, "permission_required", "at least one permission is required")
+	perms, err := cleanPermissions(req.Permissions)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	for _, p := range req.Permissions {
-		if !models.ValidPermission(p) {
-			writeErr(w, http.StatusBadRequest, apierr.Newf("permission_invalid", apierr.Params{"permission": p}, "invalid permission: %s", p))
-			return
-		}
-	}
+	known := s.passwordsKnown(srv.ID, target.ID, perms)
 	before, _ := s.Store.GetServerAccess(srv.ID, target.ID)
-	if err := s.Store.GrantAccess(srv.ID, target.ID, req.Permissions); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.sharing(r, srv.ID, func(tx *store.Store, now *models.Server) error {
+		if target.ID == now.OwnerID {
+			return &httpErr{http.StatusBadRequest, apierr.New("user_already_owner", "user already owns this server")}
+		}
+		return tx.GrantAccess(now.ID, target.ID, perms)
+	}); err != nil {
+		writeRefusal(w, err)
 		return
 	}
-	s.audit(r, srv.ID, "access.grant", target.Username+": "+strings.Join(req.Permissions, ","))
-	if before != nil && before.Has(models.PermSettings) && !slices.Contains(req.Permissions, models.PermSettings) {
+	s.audit(r, srv.ID, "access.grant", target.Username+": "+strings.Join(perms, ",")+known)
+	if before != nil && before.Has(models.PermSettings) && !slices.Contains(perms, models.PermSettings) {
 		s.closeLinks(r, srv)
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -672,13 +814,29 @@ func (s *Server) handleRevokeAccess(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "invalid_id", "invalid user id")
 		return
 	}
+	known := s.passwordsKnown(srv.ID, uid, nil)
 	if err := s.Store.RevokeAccess(srv.ID, uid); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.audit(r, srv.ID, "access.revoke", strconv.FormatUint(uint64(uid), 10))
+	s.audit(r, srv.ID, "access.revoke", strconv.FormatUint(uint64(uid), 10)+known)
 	s.closeLinks(r, srv)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// passwordsKnown is what the server's activity adds when an account that could
+// read the passwords of its databases no longer may, keeping only the
+// permissions keep: they go on working for whoever noted them. Changing them is
+// left to the owner, as the game has to be given the new ones.
+func (s *Server) passwordsKnown(serverID, userID uint, keep []string) string {
+	a, err := s.Store.GetServerAccess(serverID, userID)
+	if err != nil || !a.Has(models.PermDatabases) || slices.Contains(keep, models.PermDatabases) {
+		return ""
+	}
+	if ds, err := s.Store.ListServerDatabases(serverID); err != nil || len(ds) == 0 {
+		return ""
+	}
+	return "; could read the passwords of the server's databases: rotate them"
 }
 
 // ---- audit ----
@@ -693,6 +851,9 @@ func (s *Server) handleServerAudit(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	for i := range es {
+		es[i].Detail = maskInvited(es[i].Action, es[i].Detail)
 	}
 	total, _ := s.Store.CountAudit(srv.ID)
 	writeCount(w, total)

@@ -1,10 +1,13 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
+	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/store"
 	"github.com/lolozini/quetzal/internal/totp"
 )
 
@@ -47,6 +50,10 @@ func (s *Server) handle2FASetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Store.SetUserTOTPSecret(u.ID, secret); err != nil {
+		if errors.Is(err, store.ErrTOTPChanged) {
+			writeCode(w, http.StatusConflict, "two_factor_already_enabled", "two-factor authentication is already enabled")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "could not store secret")
 		return
 	}
@@ -101,7 +108,11 @@ func (s *Server) handle2FAEnable(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not generate recovery codes")
 		return
 	}
-	if err := s.Store.EnableUserTOTP(u.ID, hashes); err != nil {
+	if err := s.Store.ConfirmUserTOTP(u, hashes); err != nil {
+		if errors.Is(err, store.ErrTOTPChanged) {
+			writeCode(w, http.StatusConflict, "two_factor_changed", "the two-factor setup was started again meanwhile: start over, with the new code to scan")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "could not enable two-factor")
 		return
 	}
@@ -160,24 +171,35 @@ func (s *Server) handleAdminDisable2FA(w http.ResponseWriter, r *http.Request) {
 	// manages regular users and must not reach an account with admin standing.
 	// Stripping its second factor leaves that account defended by a password
 	// alone, and the owner only finds out at their next login.
-	caller := userFrom(r.Context())
-	if !caller.IsAdmin && (target.IsAdmin || target.AdminRoleID != nil) {
-		writeCode(w, http.StatusForbidden, "admin_account_superadmin_only", "only a superadmin can modify an admin account")
+	err = s.Store.AsCaller(callerOf(r), []uint{target.ID}, func(tx *store.Store, caller *models.User) error {
+		now, err := tx.GetUser(target.ID)
+		if err != nil {
+			return err
+		}
+		if !caller.HasAdminPerm(models.AdminPermUsers) {
+			return errAdminRequired
+		}
+		if !caller.IsAdmin && hasStanding(now) {
+			return &httpErr{http.StatusForbidden, apierr.New("admin_account_superadmin_only", "only a superadmin can modify an admin account")}
+		}
+		// One's own second factor is switched off at /api/me/2fa/disable, which
+		// takes a session and a code. Here an API key could do it: a superadmin's
+		// key, leaked, stripped its own account's second factor, and with the
+		// password reset beside it gave a login that outlives the key.
+		if now.ID == caller.ID {
+			return &httpErr{http.StatusForbidden, apierr.New("two_factor_own_account", "switch off your own two-factor authentication from your account page")}
+		}
+		if hasStanding(now) && viaAPIKey(r) {
+			return errSessionRequiredAdmin
+		}
+		return tx.DisableUserTOTP(now.ID)
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		writeCode(w, http.StatusNotFound, "user_not_found", "user not found")
 		return
 	}
-	// One's own second factor is switched off at /api/me/2fa/disable, which
-	// takes a session and a code. Here an API key could do it: a superadmin's
-	// key, leaked, stripped its own account's second factor, and with the
-	// password reset beside it gave a login that outlives the key.
-	if target.ID == caller.ID {
-		writeCode(w, http.StatusForbidden, "two_factor_own_account", "switch off your own two-factor authentication from your account page")
-		return
-	}
-	if (target.IsAdmin || target.AdminRoleID != nil) && !adminStandingNeedsSession(w, r) {
-		return
-	}
-	if err := s.Store.DisableUserTOTP(target.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "could not reset two-factor")
+	if err != nil {
+		writeRefusal(w, err)
 		return
 	}
 	s.audit(r, 0, "2fa.admin-reset", target.Username)

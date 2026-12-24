@@ -2,25 +2,51 @@ package store
 
 import (
 	"encoding/json"
+	"errors"
+
+	"gorm.io/gorm"
 
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/totp"
 )
 
 // SetUserTOTPSecret stores a pending (not-yet-confirmed) TOTP secret, encrypted.
-// Enrollment is confirmed separately via EnableUserTOTP.
+// Enrollment is confirmed separately via ConfirmUserTOTP. ErrTOTPChanged when
+// two-factor is on: only switching it off replaces the secret it works with.
 func (s *Store) SetUserTOTPSecret(id uint, secret string) error {
 	enc, err := s.sealValue(secret)
 	if err != nil {
 		return err
 	}
-	return s.db.Model(&models.User{}).Where("id = ?", id).
-		Updates(map[string]any{"totp_secret_enc": enc, "totp_enabled": false}).Error
+	res := s.db.Model(&models.User{}).Where("id = ? AND totp_enabled = ?", id, false).
+		Update("totp_secret_enc", enc)
+	return oneTOTP(res)
+}
+
+// ErrTOTPChanged is a two-factor enrolment that another request changed since it
+// was read.
+var ErrTOTPChanged = errors.New("the two-factor enrolment changed meanwhile")
+
+func oneTOTP(res *gorm.DB) error {
+	if res.Error == nil && res.RowsAffected != 1 {
+		return ErrTOTPChanged
+	}
+	return res.Error
 }
 
 // UserTOTPSecret returns the decrypted TOTP secret for a user.
 func (s *Store) UserTOTPSecret(u *models.User) (string, error) {
 	return s.openValue(u.TOTPSecretEnc)
+}
+
+// ConfirmUserTOTP is EnableUserTOTP for an enrolment proved by a code and the
+// password: it takes effect on the secret and under the password that proved it,
+// those of u, and on no other set since (ErrTOTPChanged).
+func (s *Store) ConfirmUserTOTP(u *models.User, recoveryHashes []string) error {
+	return oneTOTP(s.db.Model(&models.User{}).
+		Where("id = ? AND totp_enabled = ? AND totp_secret_enc = ? AND password_hash = ?", u.ID, false, u.TOTPSecretEnc, u.PasswordHash).
+		Select("totp_enabled", "recovery_codes").
+		Updates(models.User{TOTPEnabled: true, RecoveryCodes: recoveryHashes}))
 }
 
 // EnableUserTOTP confirms enrollment: marks 2FA active and stores the recovery

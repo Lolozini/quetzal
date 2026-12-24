@@ -51,6 +51,10 @@ func (s *Server) handleAddSSHKey(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = "key"
 	}
+	if name, err = cleanServerName(name); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	key := &models.SSHKey{
 		UserID:      u.ID,
 		Name:        name,

@@ -181,3 +181,43 @@ func TestARefusedRecipientIsTheAddresss(t *testing.T) {
 		t.Errorf("a 5xx refusal is retried: %v", err)
 	}
 }
+
+// A connection lost while an address is given to the relay says nothing of the
+// address.
+func TestAConnectionLostIsNotARefusedRecipient(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	given := make(chan bool, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		r := bufio.NewReader(c)
+		_, _ = c.Write([]byte("220 fake ESMTP\r\n"))
+		for {
+			l, err := r.ReadString('\n')
+			if rcpt := strings.HasPrefix(l, "RCPT"); err != nil || rcpt {
+				given <- rcpt
+				return
+			}
+			_, _ = c.Write([]byte("250 ok\r\n"))
+		}
+	}()
+	host, port, _ := net.SplitHostPort(ln.Addr().String())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err = SendMail(ctx, map[string]string{"host": host, "port": port, "from": "panel@example.test", "tls": "none"},
+		[]string{"someone@example.test"}, "Invitation", "hello")
+	if !<-given {
+		t.Fatalf("the relay was never given the address: %v", err)
+	}
+	var rcpt *RecipientError
+	if err == nil || errors.As(err, &rcpt) {
+		t.Errorf("err = %v, want a failure that does not blame the address", err)
+	}
+}

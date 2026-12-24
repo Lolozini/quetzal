@@ -131,6 +131,9 @@ what its holders set: the clusters (the audit log's `cluster.create` and
   admission rule. The panel works without it.
 - A template imported long ago keeps its default password, Valheim's included:
   change it in the template, and on the servers made from it.
+  The same goes for API keys: 50 at most.
+- A request has two minutes to arrive, and a file being uploaded may stop for as
+  long.
 
 A script that starts a suspended server through the API gets a 409, as it did,
 and so does one whose request the suspension overtakes. `qctl set-state` still
@@ -164,6 +167,24 @@ normal use. What was saved before stays, with this difference:
   32 KiB is refused by a rule that has a regular expression.
 - A variable that an egg writes between quotes in a file patched with the `file`
   parser loses the quotes of that kind in its value, at the server's next start.
+
+## Accounts and API keys after 0.21.5
+
+- **An API key no longer changes who administers the panel, nor its mail.** A
+  superadmin's key gets 403 (`session_required_admin`) for the email settings, the
+  security settings, creating, changing or deleting an admin role, and deleting an
+  account that has administrator standing. A script that did takes a signed-in
+  session. Ordinary accounts are managed by key as before.
+- **The mail server's password is to be typed again** when its host, port, TLS
+  mode or username changes.
+- **Giving an account its first administrator standing signs it out** and deletes
+  its API keys, its SSH keys, and its address if nobody confirmed it. Tell its
+  owner, who sets the address again from the account page.
+- **An administrator's password reset deletes the account's API keys and SSH
+  keys**, as a reset by mail already did.
+- `POST /api/me/password` takes `code` when the account has two-factor on.
+- With a proxy in front of the Ingress that adds to `X-Forwarded-For`, set
+  `trustedHops=2` in the chart.
 
 ## Upgrade with Helm
 
@@ -295,6 +316,7 @@ the changelog entry it points to has the reasons and the exceptions.
 | after 0.21.5 | Delegated admin roles lose what gave them every tenant's data; superadmins keep all of it. See [Delegated admin roles after 0.21.5](#delegated-admin-roles-after-0215). Variables and SSH keys are bounded: see [New limits after 0.21.5](#new-limits-after-0215). |
 | Unreleased | SFTP: at most 11 connections and 11 sessions for an account on a server, 16 in all; the data-manager pod of the servers with SFTP on restarts once, not the game. API: an account has at most 32 file operations under way and 3 copies, archives or extractions on a server (429 beyond), and 20 consoles; `HEAD` on a file's content or archive answers 405; a file operation answers 409 `file_access_changed` when its account loses the files while it runs. |
 | after 0.21.5 | Delegated admin roles lose what gave them every tenant's data; superadmins keep all of it. See [Delegated admin roles after 0.21.5](#delegated-admin-roles-after-0215). Variables and SSH keys are bounded: see [New limits after 0.21.5](#new-limits-after-0215), then [Other changes after 0.21.5](#other-changes-after-0215). |
+| after 0.21.5 | Delegated admin roles lose what gave them every tenant's data; superadmins keep all of it. See [Delegated admin roles after 0.21.5](#delegated-admin-roles-after-0215). Variables and SSH keys are bounded: see [New limits after 0.21.5](#new-limits-after-0215). API keys lose the email settings, the security settings and admin roles: see [Accounts and API keys after 0.21.5](#accounts-and-api-keys-after-0215). |
 
 The per-address limit of 0.19.0 turned players behind a proxy or a NAT away: go to 0.20.0
 rather than stopping at 0.19.0 if you run servers in proxy mode.

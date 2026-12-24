@@ -51,7 +51,8 @@ const slugSuffixLen = 4
 // display name and capped to leave room for the "-<suffix>". Falls back to
 // "server" when the name yields no slug characters (the name is a free label,
 // so it may be all emoji/non-latin).
-// maxServerNameLen bounds a server's display name, like other names here.
+// maxServerNameLen bounds a server's display name, like other names here (an API
+// key's, an SSH key's).
 const maxServerNameLen = 190
 
 // cleanServerName trims a server's display name and checks it: present, on one

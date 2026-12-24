@@ -991,8 +991,8 @@ export const api = {
   deleteUser: (uid: number) => req<void>("DELETE", `/api/users/${uid}`),
   setUserAdminRole: (uid: number, roleId: number | null) =>
     req<User>("PUT", `/api/users/${uid}/admin-role`, { roleId }),
-  changePassword: (oldPassword: string, newPassword: string) =>
-    req<void>("POST", "/api/me/password", { oldPassword, newPassword }),
+  changePassword: (oldPassword: string, newPassword: string, code?: string) =>
+    req<void>("POST", "/api/me/password", { oldPassword, newPassword, code }),
 
   // Admin roles (scoped admin permission bundles; superadmin only).
   adminPermissions: () => req<AdminPermInfo[]>("GET", "/api/admin-permissions"),

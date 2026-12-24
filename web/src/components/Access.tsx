@@ -28,6 +28,11 @@ export function permissionHelp(t: ReturnType<typeof useT>["t"], p: (typeof ALL_P
   }
 }
 
+// What losing "databases" does not undo.
+function passwordsKnown(t: ReturnType<typeof useT>["t"]): string {
+  return t("They could read the passwords of the server's databases, which stay valid: change them from the Databases tab.");
+}
+
 export function Access({ id }: { id: number }) {
   const fieldId = useId();
   const { t } = useT();
@@ -70,7 +75,9 @@ export function Access({ id }: { id: number }) {
         await api.invite(id, target, perms);
         setMsg(t("Invitation sent to {email}. The link is good for 7 days.", { email: target }));
       } else {
+        const had = list.find((a) => a.username?.toLowerCase() === target.toLowerCase())?.permissions ?? [];
         await api.grantAccess(id, target, perms);
+        if (had.includes("databases") && !perms.includes("databases")) setMsg(passwordsKnown(t));
       }
       setWho("");
       setPerms(["view"]);
@@ -83,7 +90,9 @@ export function Access({ id }: { id: number }) {
   }
 
   async function revoke(a: ServerAccess) {
-    if (!window.confirm(t("Revoke {name}'s access?", { name: a.username ?? "" }))) return;
+    const question = t("Revoke {name}'s access?", { name: a.username ?? "" });
+    const warning = a.permissions.includes("databases") ? `\n\n${passwordsKnown(t)}` : "";
+    if (!window.confirm(question + warning)) return;
     await api.revokeAccess(id, a.userId).catch((e) => setError(errorMessage(e, t)));
     await load();
   }

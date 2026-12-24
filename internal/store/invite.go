@@ -96,10 +96,11 @@ func (s *Store) AcceptServerInvite(inv *models.ServerInvite, userID uint) error 
 }
 
 // RegisterFromInvite creates an account and accepts an invitation with it, in
-// one transaction: an invitation already used leaves no account behind.
+// one transaction: an invitation already used leaves no account behind. A name
+// that is taken is ErrDuplicate, as for CreateUser.
 func (s *Store) RegisterFromInvite(inv *models.ServerInvite, u *models.User) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(u).Error; err != nil {
+		if err := createUser(tx, u); err != nil {
 			return err
 		}
 		return acceptInvite(tx, inv, u.ID)

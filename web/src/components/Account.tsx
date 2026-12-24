@@ -7,7 +7,7 @@ export function Account({ user, onUserRefresh }: { user: User; onUserRefresh: ()
   const { t } = useT();
   return (
     <>
-      <ChangePassword />
+      <ChangePassword twoFactor={!!user.twoFactorEnabled} />
       <EmailCard initial={user.email || ""} />
       <TwoFactor initialEnabled={!!user.twoFactorEnabled} username={user.username} onChanged={onUserRefresh} />
       <SSHKeys />
@@ -323,11 +323,12 @@ function EmailCard({ initial }: { initial: string }) {
   );
 }
 
-function ChangePassword() {
+function ChangePassword({ twoFactor }: { twoFactor: boolean }) {
   const fieldId = useId();
   const { t } = useT();
   const [oldPassword, setOld] = useState("");
   const [newPassword, setNew] = useState("");
+  const [code, setCode] = useState("");
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
 
@@ -336,9 +337,10 @@ function ChangePassword() {
     setMsg("");
     setError("");
     try {
-      await api.changePassword(oldPassword, newPassword);
+      await api.changePassword(oldPassword, newPassword, twoFactor ? code : undefined);
       setOld("");
       setNew("");
+      setCode("");
       setMsg(t("Password changed."));
     } catch (err) {
       setError(errorMessage(err, t));
@@ -354,6 +356,19 @@ function ChangePassword() {
         <label htmlFor={`${fieldId}-new-password`}>{t("New password")}</label>
         <input id={`${fieldId}-new-password`} type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNew(e.target.value)} required minLength={8} aria-describedby={`${fieldId}-password-help`} />
         <p id={`${fieldId}-password-help`} className="muted">{t("Password must be at least 8 characters.")}</p>
+        {twoFactor && (
+          <>
+            <label htmlFor={`${fieldId}-password-code`}>{t("Authentication code")}</label>
+            <input id={`${fieldId}-password-code`}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              placeholder={t("6-digit code or recovery code")}
+              required
+            />
+          </>
+        )}
         {msg && <div className="notice">{msg}</div>}
         {error && <div className="error" role="alert">{error}</div>}
         <button className="primary" style={{ marginTop: 12 }} disabled={!oldPassword || !newPassword}>{t("Update password")}</button>

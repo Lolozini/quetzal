@@ -57,9 +57,19 @@ func (s *Store) EmailTaken(email string, except uint) (bool, error) {
 }
 
 // UpdateUserEmail sets a user's email (empty clears it), unconfirmed: what an
-// administrator writes, or an account with no mail to confirm it by. Any
-// address waiting for confirmation is dropped, and its links with it.
+// administrator writes. Any address waiting for confirmation is dropped, and its
+// links with it.
 func (s *Store) UpdateUserEmail(id uint, email string) error {
+	return s.setUserEmail(id, email, false)
+}
+
+// ClaimUserEmail is UpdateUserEmail for an address an account gives itself with
+// no mail to confirm it by (models.User.EmailClaimed).
+func (s *Store) ClaimUserEmail(id uint, email string) error {
+	return s.setUserEmail(id, email, true)
+}
+
+func (s *Store) setUserEmail(id uint, email string, claimed bool) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		u, err := lockUser(tx, id)
 		if err != nil {
@@ -73,8 +83,8 @@ func (s *Store) UpdateUserEmail(id uint, email string) error {
 		if err := tx.Where("user_id = ?", id).Delete(&models.EmailConfirmation{}).Error; err != nil {
 			return err
 		}
-		return tx.Model(&models.User{ID: id}).Select("email", "email_verified", "pending_email").
-			Updates(models.User{Email: strings.TrimSpace(email)}).Error
+		return tx.Model(&models.User{ID: id}).Select("email", "email_verified", "email_claimed", "pending_email").
+			Updates(models.User{Email: strings.TrimSpace(email), EmailClaimed: claimed}).Error
 	})
 }
 
@@ -161,8 +171,8 @@ func (s *Store) ConfirmEmail(tokenHash string) (*models.User, error) {
 				return err
 			}
 		}
-		u.Email, u.EmailVerified, u.PendingEmail = c.Email, true, ""
-		return tx.Model(u).Select("email", "email_verified", "pending_email").Updates(u).Error
+		u.Email, u.EmailVerified, u.EmailClaimed, u.PendingEmail = c.Email, true, false, ""
+		return tx.Model(u).Select("email", "email_verified", "email_claimed", "pending_email").Updates(u).Error
 	})
 	if err != nil {
 		return nil, err

@@ -2037,16 +2037,27 @@ func (s *Store) CountUsers() (int64, error) {
 // aside, is ErrDuplicate: Lolozini and lolozini are one name to whoever reads
 // it, and login finds an account whatever the case typed.
 func (s *Store) CreateUser(u *models.User) error {
-	return s.db.Transaction(func(tx *gorm.DB) error {
-		var n int64
-		if err := tx.Model(&models.User{}).Where("lower(username) = lower(?)", u.Username).Count(&n).Error; err != nil {
+	return s.db.Transaction(func(tx *gorm.DB) error { return createUser(tx, u) })
+}
+
+// createUser is CreateUser within a transaction. The unique index tells names
+// apart by case, so two accounts made at once would each find the name free: one
+// is made at a time.
+func createUser(tx *gorm.DB, u *models.User) error {
+	if tx.Dialector.Name() == "postgres" { // SQLite has one writer at a time
+		const usernameLock = 0x51554e4d // "QUNM", distinct from the other locks
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", usernameLock).Error; err != nil {
 			return err
 		}
-		if n > 0 {
-			return ErrDuplicate
-		}
-		return tx.Create(u).Error
-	})
+	}
+	var n int64
+	if err := tx.Model(&models.User{}).Where("lower(username) = lower(?)", u.Username).Count(&n).Error; err != nil {
+		return err
+	}
+	if n > 0 {
+		return ErrDuplicate
+	}
+	return tx.Create(u).Error
 }
 
 // ListUsers returns all users (admin view), with admin permissions resolved.
@@ -2079,7 +2090,8 @@ func (s *Store) UpdateUserLang(id uint, lang string) error {
 	return s.db.Model(&models.User{}).Where("id = ?", id).Update("lang", lang).Error
 }
 
-// UpdateUserAdminFields persists admin-editable fields (role + quotas).
+// UpdateUserAdminFields persists admin-editable fields (role + quotas). An
+// account made superadmin that had no standing starts afresh (see startAfresh).
 func (s *Store) UpdateUserAdminFields(id uint, isAdmin bool, maxServers int, maxMemoryMB, maxCPUMilli, maxStorageMB int64) error {
 	fields := map[string]any{
 		"is_admin": isAdmin, "max_servers": maxServers,
@@ -2091,7 +2103,18 @@ func (s *Store) UpdateUserAdminFields(id uint, isAdmin bool, maxServers int, max
 	if isAdmin {
 		fields["admin_role_id"] = nil
 	}
-	return s.db.Model(&models.User{}).Where("id = ?", id).Updates(fields).Error
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		u, err := lockUser(tx, id)
+		if err != nil {
+			return err
+		}
+		if isAdmin && !u.IsAdmin && u.AdminRoleID == nil {
+			if err := startAfresh(tx, u); err != nil {
+				return err
+			}
+		}
+		return tx.Model(&models.User{}).Where("id = ?", id).Updates(fields).Error
+	})
 }
 
 // UpdateUserPassword replaces the verified password and revokes old links and
@@ -2274,10 +2297,18 @@ func (s *Store) ListAccessForServer(serverID uint) ([]models.ServerAccess, error
 	return as, nil
 }
 
+// ListAccessForUser returns the grants an account holds on others' servers.
+func (s *Store) ListAccessForUser(userID uint) ([]models.ServerAccess, error) {
+	var as []models.ServerAccess
+	err := s.db.Where("user_id = ?", userID).Order("id asc").Find(&as).Error
+	return as, err
+}
+
 // ServerMemberEmails returns the addresses of a server's owner and subusers,
-// lowercased, leaving out accounts without one. An account's address is one
-// its owner confirmed or an administrator set: one given to oneself waits in
-// PendingEmail until confirmed. Nil for a server that is gone.
+// lowercased, leaving out accounts without one. Such an address is one its owner
+// confirmed or an administrator set: one given to oneself waits in PendingEmail
+// until confirmed, or is left out when the panel could not ask (EmailClaimed).
+// Nil for a server that is gone.
 func (s *Store) ServerMemberEmails(serverID uint) ([]string, error) {
 	var srv models.Server
 	if err := s.db.Select("id", "owner_id").First(&srv, serverID).Error; err != nil {
@@ -2293,7 +2324,7 @@ func (s *Store) ServerMemberEmails(serverID uint) ([]string, error) {
 	}
 	ids = append(ids, srv.OwnerID)
 	var emails []string
-	if err := s.db.Model(&models.User{}).Where("id IN ? AND email <> ''", ids).
+	if err := s.db.Model(&models.User{}).Where("id IN ? AND email <> '' AND email_claimed IS NOT TRUE", ids).
 		Pluck("email", &emails).Error; err != nil {
 		return nil, err
 	}
@@ -2310,8 +2341,30 @@ func (s *Store) RevokeAccess(serverID, userID uint) error {
 
 // ---- Audit log ----
 
+// maxLogText bounds, in characters, what an audit entry or an event says. Most of
+// it is text of whoever acted (a name, a path), which a request may carry a
+// megabyte of, and the audit log is kept for good unless told otherwise.
+const maxLogText = 4000
+
+// logText is s as the logs keep it: at most maxLogText characters, from both its
+// ends, so that nothing put before what matters hides it, and text to any
+// database. PostgreSQL refuses a NUL byte and what is not UTF-8, which a
+// file's path may hold, and the entry was then lost.
+func logText(s string) string {
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "\uFFFD")
+	if len(s) <= maxLogText {
+		return s
+	}
+	c := []rune(s)
+	if len(c) <= maxLogText {
+		return s
+	}
+	return string(c[:maxLogText/2]) + "…" + string(c[len(c)-maxLogText/2:])
+}
+
 // AddAudit appends an audit entry (best-effort; never blocks the action).
 func (s *Store) AddAudit(e *models.AuditEntry) error {
+	e.Detail = logText(e.Detail)
 	return s.db.Create(e).Error
 }
 
@@ -2452,6 +2505,30 @@ func (s *Store) ServerSlugsByID(ids []uint) (map[uint]string, error) {
 // CreateAPIKey stores an API key (hash only).
 func (s *Store) CreateAPIKey(k *models.APIKey) error {
 	return s.db.Create(k).Error
+}
+
+// MaxAPIKeysPerUser is how many API keys an account holds: far more than one
+// per script its owner runs.
+const MaxAPIKeysPerUser = 50
+
+// ErrTooManyAPIKeys is an account that holds MaxAPIKeysPerUser keys already.
+var ErrTooManyAPIKeys = errors.New("too many API keys on this account")
+
+// CreateAPIKeyFrom is CreateAPIKey for the account's holder: ErrCredentialsChanged
+// once the session they asked from has ended, so that a password reset, which ends
+// the sessions and deletes the keys, leaves none behind it, and ErrTooManyAPIKeys
+// when the account has no room for another.
+func (s *Store) CreateAPIKeyFrom(by Caller, k *models.APIKey) error {
+	return s.AsCaller(by, nil, func(tx *Store, _ *models.User) error {
+		var held int64
+		if err := tx.db.Model(&models.APIKey{}).Where("user_id = ?", by.UserID).Count(&held).Error; err != nil {
+			return err
+		}
+		if held >= MaxAPIKeysPerUser {
+			return ErrTooManyAPIKeys
+		}
+		return tx.CreateAPIKey(k)
+	})
 }
 
 // GetAPIKeyByHash looks up an API key by its token hash.

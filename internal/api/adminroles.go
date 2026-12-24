@@ -15,7 +15,8 @@ import (
 // Admin roles bundle scoped admin permissions for delegation. Managing them and
 // assigning them to users is strictly superadmin territory (requireAdmin): it
 // governs the admin-privilege system itself, so a scoped admin must not be able
-// to widen their own access.
+// to widen their own access. Changing them takes a signed-in session: what a
+// role allows is what every account that holds it may do.
 
 // adminPermInfo describes a single admin permission for the UI catalog.
 type adminPermInfo struct {
@@ -86,7 +87,7 @@ func sanitizeAdminPerms(in []string) ([]string, error) {
 }
 
 func (s *Server) handleCreateAdminRole(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
+	if !s.requireAdmin(w, r) || !adminStandingNeedsSession(w, r) {
 		return
 	}
 	var req adminRoleRequest
@@ -118,7 +119,7 @@ func (s *Server) handleCreateAdminRole(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateAdminRole(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
+	if !s.requireAdmin(w, r) || !adminStandingNeedsSession(w, r) {
 		return
 	}
 	role, ok := s.lookupAdminRole(w, r)
@@ -165,7 +166,7 @@ func (s *Server) handleUpdateAdminRole(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteAdminRole(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
+	if !s.requireAdmin(w, r) || !adminStandingNeedsSession(w, r) {
 		return
 	}
 	role, ok := s.lookupAdminRole(w, r)
@@ -205,21 +206,33 @@ func (s *Server) handleSetUserAdminRole(w http.ResponseWriter, r *http.Request) 
 		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
-	if target.IsAdmin {
-		writeCode(w, http.StatusConflict, "superadmin_has_all_permissions", "superadmins already hold every admin permission")
+	detail := target.Username + ": none"
+	err := s.Store.AsCaller(callerOf(r), []uint{target.ID}, func(tx *store.Store, caller *models.User) error {
+		now, err := tx.GetUser(target.ID)
+		if err != nil {
+			return err
+		}
+		if !caller.IsAdmin {
+			return errAdminRequired
+		}
+		if now.IsAdmin {
+			return &httpErr{http.StatusConflict, apierr.New("superadmin_has_all_permissions", "superadmins already hold every admin permission")}
+		}
+		if req.RoleID != nil {
+			role, err := tx.GetAdminRole(*req.RoleID)
+			if err != nil {
+				return &httpErr{http.StatusBadRequest, apierr.New("role_unknown", "no such role")}
+			}
+			detail = target.Username + ": " + role.Name
+		}
+		return tx.SetUserAdminRole(target.ID, req.RoleID)
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		writeCode(w, http.StatusNotFound, "user_not_found", "user not found")
 		return
 	}
-	detail := target.Username + ": none"
-	if req.RoleID != nil {
-		role, err := s.Store.GetAdminRole(*req.RoleID)
-		if err != nil {
-			writeCode(w, http.StatusBadRequest, "role_unknown", "no such role")
-			return
-		}
-		detail = target.Username + ": " + role.Name
-	}
-	if err := s.Store.SetUserAdminRole(target.ID, req.RoleID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err != nil {
+		writeRefusal(w, err)
 		return
 	}
 	s.audit(r, 0, "user.adminrole", detail)

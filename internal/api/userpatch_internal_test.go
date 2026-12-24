@@ -12,7 +12,7 @@ import (
 
 func patchUser(t *testing.T, s *Server, caller *models.User, id uint, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := asUser(httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(body)), caller)
+	req := signedIn(t, s, caller, http.MethodPatch, body)
 	req.SetPathValue("uid", fmt.Sprint(id))
 	rr := httptest.NewRecorder()
 	s.handleUpdateUser(rr, req)

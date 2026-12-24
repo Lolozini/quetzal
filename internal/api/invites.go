@@ -6,9 +6,11 @@ import (
 	"log"
 	"net/http"
 	"net/mail"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/auth"
@@ -38,10 +40,37 @@ func (s *Server) inviteSignupAllowed() bool {
 func inviteEmail(raw string) (string, bool) {
 	raw = strings.TrimSpace(raw)
 	a, err := mail.ParseAddress(raw)
-	if err != nil || a.Name != "" || a.Address != raw || len(raw) > 190 || !looksLikeEmail(raw) {
+	if err != nil || a.Name != "" || a.Address != raw || !looksLikeEmail(raw) {
 		return "", false
 	}
 	return strings.ToLower(raw), true
+}
+
+// maskAddress is what a server's activity says of an address invited to it: its
+// first letter and its domain. Whoever may see the server reads that activity,
+// while the invitations themselves are for its owner and administrators.
+func maskAddress(address string) string {
+	at := strings.LastIndexByte(address, '@')
+	if at <= 0 {
+		return address
+	}
+	_, first := utf8.DecodeRuneInString(address)
+	if first >= at { // one letter, which would be all of it
+		first = 0
+	}
+	return address[:first] + "…" + address[at:]
+}
+
+// invitedAddress finds the address in what was recorded of an invitation before
+// it was masked there.
+var invitedAddress = regexp.MustCompile(`[^\s@]+@[^\s@:()]+`)
+
+// maskInvited masks the address in the text of an activity about an invitation.
+func maskInvited(action, text string) string {
+	if !strings.HasPrefix(action, "access.") {
+		return text
+	}
+	return invitedAddress.ReplaceAllStringFunc(text, maskAddress)
 }
 
 func (s *Server) handleListInvites(w http.ResponseWriter, r *http.Request) {
@@ -90,15 +119,10 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "email_invalid", "invalid email")
 		return
 	}
-	if len(req.Permissions) == 0 {
-		writeCode(w, http.StatusBadRequest, "permission_required", "at least one permission is required")
+	perms, err := cleanPermissions(req.Permissions)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
-	}
-	for _, p := range req.Permissions {
-		if !models.ValidPermission(p) {
-			writeErr(w, http.StatusBadRequest, apierr.Newf("permission_invalid", apierr.Params{"permission": p}, "invalid permission: %s", p))
-			return
-		}
 	}
 	cfg, _ := s.Store.GetSMTPConfig()
 	base := s.publicURL()
@@ -125,11 +149,13 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	inv := &models.ServerInvite{
-		ServerID: srv.ID, Email: email, Permissions: req.Permissions, InvitedBy: u.ID,
+		ServerID: srv.ID, Email: email, Permissions: perms, InvitedBy: u.ID,
 		TokenHash: hashToken(token), ExpiresAt: time.Now().Add(inviteTTL),
 	}
-	if err := s.Store.SetServerInvite(inv); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.sharing(r, srv.ID, func(tx *store.Store, _ *models.Server) error {
+		return tx.SetServerInvite(inv)
+	}); err != nil {
+		writeRefusal(w, err)
 		return
 	}
 	// Sent before answering, unlike a password reset's: the inviter knows the
@@ -159,7 +185,7 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	inv.InvitedByName = u.Username
-	s.audit(r, srv.ID, "access.invite", email+": "+strings.Join(req.Permissions, ","))
+	s.audit(r, srv.ID, "access.invite", maskAddress(email)+": "+strings.Join(perms, ","))
 	writeJSON(w, http.StatusCreated, inv)
 }
 
@@ -182,7 +208,7 @@ func (s *Server) handleDeleteInvite(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.audit(r, srv.ID, "access.invite-revoke", inv.Email)
+	s.audit(r, srv.ID, "access.invite-revoke", maskAddress(inv.Email))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -258,7 +284,7 @@ func (s *Server) handleAcceptInvite(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusNotFound, "invitation_expired", "this invitation is no longer valid")
 		return
 	}
-	s.audit(r, srv.ID, "access.grant", u.Username+": "+strings.Join(inv.Permissions, ",")+" (invitation to "+inv.Email+")")
+	s.audit(r, srv.ID, "access.grant", u.Username+": "+strings.Join(inv.Permissions, ",")+" (invitation to "+maskAddress(inv.Email)+")")
 	writeJSON(w, http.StatusOK, map[string]uint{"serverId": srv.ID})
 }
 
@@ -324,6 +350,10 @@ func (s *Server) handleRegisterFromInvite(w http.ResponseWriter, r *http.Request
 		EmailVerified: true,
 	}
 	if err := s.Store.RegisterFromInvite(inv, u); err != nil {
+		if errors.Is(err, store.ErrDuplicate) {
+			writeCode(w, http.StatusConflict, "username_taken", "username already taken")
+			return
+		}
 		if err == store.ErrNotFound {
 			writeCode(w, http.StatusNotFound, "invitation_expired", "this invitation is no longer valid")
 			return
@@ -334,7 +364,7 @@ func (s *Server) handleRegisterFromInvite(w http.ResponseWriter, r *http.Request
 	// There was no session: the entries go under the account just made.
 	rr := r.WithContext(context.WithValue(r.Context(), userCtxKey, u))
 	s.audit(rr, 0, "user.create", u.Username+" (invitation to "+inv.Email+")")
-	s.audit(rr, srv.ID, "access.grant", u.Username+": "+strings.Join(inv.Permissions, ",")+" (invitation to "+inv.Email+")")
+	s.audit(rr, srv.ID, "access.grant", u.Username+": "+strings.Join(inv.Permissions, ",")+" (invitation to "+maskAddress(inv.Email)+")")
 	if err := s.startSession(w, u); err != nil {
 		writeCredentialError(w, err)
 		return

@@ -209,3 +209,52 @@ func TestAPasswordResetEndsTheAPIKeysAndSSHKeys(t *testing.T) {
 		t.Errorf("SFTP keys after a reset: %d (%v), want none", len(keys), err)
 	}
 }
+
+// An administrator changes an account's address without its owner: the address
+// the account had hears of it.
+func TestTheOldAddressIsToldOfAnAdministratorsChange(t *testing.T) {
+	ts, c, st, cap := newResetHarness(t)
+	mailReady(t, st)
+	setupAdmin(t, ts.URL, c)
+	u := makeUser(t, st, "alice", "alicepw12", "old@example.com")
+	if r := doPatch(t, c, ts.URL+"/api/users/"+itoa(u.ID), map[string]string{"email": "new@example.com"}); r.StatusCode != http.StatusOK {
+		t.Fatalf("change = %d", r.StatusCode)
+	}
+	msgs := cap.waitFor(1)
+	if len(msgs) != 1 || msgs[0].to[0] != "old@example.com" {
+		t.Fatalf("mails sent: %v, want one to the old address", msgs)
+	}
+	if !strings.Contains(msgs[0].body, "administrator") || !strings.Contains(msgs[0].body, "new@example.com") {
+		t.Errorf("the notice does not say who changed what:\n%s", msgs[0].body)
+	}
+}
+
+// A new password decides who holds the account, as a new address does: the code
+// is asked for along with the current one.
+func TestChangingThePasswordNeedsTheCodeWhenTwoFactorIsOn(t *testing.T) {
+	ts, c, st, _ := newResetHarness(t)
+	u := makeUser(t, st, "alice", "alicepw12", "")
+	post(t, c, ts.URL+"/api/login", map[string]string{"username": "alice", "password": "alicepw12"})
+	if err := st.EnableUserTOTP(u.ID, []string{totp.HashRecovery("recovery")}); err != nil {
+		t.Fatal(err)
+	}
+	change := func(next, code string) (int, string) {
+		t.Helper()
+		r := post(t, c, ts.URL+"/api/me/password", map[string]string{"oldPassword": "alicepw12", "newPassword": next, "code": code})
+		var got struct{ Code string }
+		if r.StatusCode != http.StatusNoContent {
+			decodeBody(t, r, &got)
+		}
+		return r.StatusCode, got.Code
+	}
+	if status, code := change("alicepw34", ""); status != http.StatusBadRequest || code != "two_factor_code_invalid" {
+		t.Errorf("without the code = %d %q, want 400 two_factor_code_invalid", status, code)
+	}
+	// Refused for the password it asks for, a request leaves the code to use again.
+	if status, code := change("short", "recovery"); status != http.StatusBadRequest || code != "password_too_short" {
+		t.Errorf("too short = %d %q, want 400 password_too_short", status, code)
+	}
+	if status, code := change("alicepw34", "recovery"); status != http.StatusNoContent {
+		t.Errorf("with a code = %d %q, want 204", status, code)
+	}
+}

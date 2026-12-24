@@ -1,6 +1,7 @@
 package api
 
 import (
+	"log"
 	"net/http"
 	"slices"
 
@@ -200,7 +201,9 @@ func (s *Server) audit(r *http.Request, serverID uint, action, detail string) {
 		e.UserID = u.ID
 		e.Username = u.Username
 	}
-	_ = s.Store.AddAudit(e)
+	if err := s.Store.AddAudit(e); err != nil {
+		log.Printf("audit: %s by user %d on server %d not recorded: %v", action, e.UserID, serverID, err)
+	}
 	s.emit(r, serverID, action, detail, nil)
 }
 
@@ -224,6 +227,7 @@ func (s *Server) emit(r *http.Request, serverID uint, eventType, message string,
 		}
 	}
 	if err := s.Store.AddEvent(e); err != nil {
+		log.Printf("event: %s by user %d on server %d not recorded: %v", eventType, e.UserID, serverID, err)
 		return
 	}
 	if s.Dispatch != nil {

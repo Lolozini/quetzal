@@ -76,9 +76,9 @@ type securitySettingsRequest struct {
 }
 
 // handleSetSecuritySettings sets who must hold a second factor, and whether an
-// invitation may create an account. Superadmin only.
+// invitation may create an account. Superadmin only, from a signed-in session.
 func (s *Server) handleSetSecuritySettings(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
+	if !s.requireAdmin(w, r) || !adminStandingNeedsSession(w, r) {
 		return
 	}
 	var req securitySettingsRequest
