@@ -89,6 +89,10 @@ releases may include breaking changes).
   namespace of the cluster for the pods that use it, on whatever port for a
   backup target; it is looked up like any name now. On a remote cluster with a
   domain of its own, name a Service `<service>.<namespace>.svc`.
+- A memory, CPU or storage amount is at most `1Pi`, and a decimal exponent at
+  most 18 either way; anything beyond is refused with `quantity_out_of_range`
+  before it is computed with. One stored earlier counts as `1Pi`, so its server
+  can be stopped and edited.
 
 ## [0.21.5] - 2026-12-12
 

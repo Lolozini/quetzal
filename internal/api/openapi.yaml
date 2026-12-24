@@ -2929,6 +2929,7 @@ components:
         - public_host_invalid
         - public_port_out_of_range
         - public_port_unknown
+        - quantity_out_of_range
         - quota_cpu
         - quota_invalid
         - quota_memory

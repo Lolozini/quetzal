@@ -163,6 +163,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   public_host_invalid: (t, p) => t("{host} is not a host name or an IP address.", p),
   public_port_out_of_range: (t, p) => t("The public port {value} for {port} is out of range.", p),
   public_port_unknown: (t, p) => t("The server has no port {port} to publish.", p),
+  quantity_out_of_range: (t, p) => t("A memory, CPU or storage amount is out of range: at most {max}.", p),
   quota_cpu: (t, p) => t("CPU quota exceeded: {max}m.", p),
   quota_invalid: (t) => t("a quota is -1 (unlimited), 0 (none) or a bound"),
   quota_memory: (t, p) => t("Memory quota exceeded: {max} MB.", p),

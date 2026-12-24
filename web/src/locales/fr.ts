@@ -1122,6 +1122,7 @@ export const fr: Record<string, string> = {
   "{host} is not a host name or an IP address.": "{host} n’est ni un nom d’hôte ni une adresse IP.",
   "The public port {value} for {port} is out of range.": "Le port public {value} pour {port} est hors limites.",
   "The server has no port {port} to publish.": "Le serveur n’a pas de port {port} à publier.",
+  "A memory, CPU or storage amount is out of range: at most {max}.": "Une quantité de mémoire, de CPU ou de stockage est hors limites : au plus {max}.",
   "CPU quota exceeded: {max}m.": "Quota CPU dépassé : {max}m.",
   "a quota is -1 (unlimited), 0 (none) or a bound": "Un quota vaut -1 (illimité), 0 (aucun) ou une limite.",
   "Memory quota exceeded: {max} MB.": "Quota mémoire dépassé : {max} Mo.",
