@@ -25,6 +25,9 @@ func TestACancelledTransferIsNotMadeAgainOnItsTarget(t *testing.T) {
 		{"restoring", models.TransferRestoring, target, false, true},
 		{"cancelled on the target", models.TransferRestoring, target, true, false},
 		{"cancelled on the source", models.TransferBackingUp, source, true, true},
+		// Restored, and only its old namespace left to delete: it is the
+		// server's cluster for good, and nothing undoes that any more.
+		{"committing", models.TransferCommitting, target, false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			st := reconStore(t)

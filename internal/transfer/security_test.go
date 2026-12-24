@@ -7,6 +7,7 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	k8stesting "k8s.io/client-go/testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/note"
 	"github.com/lolozini/quetzal/internal/reconciler"
+	"github.com/lolozini/quetzal/internal/store"
 )
 
 func TestTransferWaitsForDataWriters(t *testing.T) {
@@ -235,5 +237,53 @@ func TestTransferBackupSchedulesWithoutDataWriter(t *testing.T) {
 	job = backup.BuildJob(p)
 	if job.Spec.Template.Spec.Affinity == nil || job.Spec.Template.Spec.Affinity.PodAffinity == nil {
 		t.Fatal("ordinary backup lost its live-volume scheduling affinity")
+	}
+}
+
+// The controller stands back from a server whose transfer is cancelled on its
+// target cluster. Such a transfer never ends there, were its files already
+// restored when the cancellation came: it is undone, and the server is the
+// source cluster's again, which the controller then takes care of.
+func TestACancelledTransferNeverEndsOnItsTarget(t *testing.T) {
+	h := newHarness(t, []runtime.Object{namespace()}, []runtime.Object{namespace(), pvc()})
+	h.startTransfer(t, models.StateRunning)
+	h.process()
+	b, err := h.st.GetBackup(h.reload(t).Transfer.BackupID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Phase = models.BackupSucceeded
+	if err := h.st.UpdateBackup(b); err != nil {
+		t.Fatal(err)
+	}
+	h.process() // to the target
+	h.process() // the restore is asked for
+	r, err := h.st.GetBackup(h.reload(t).Transfer.RestoreID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Phase = models.BackupSucceeded
+	if err := h.st.UpdateBackup(r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.CancelServerTransfer(h.srv.ID, note.Of(note.Text("cancelling"))); err != nil {
+		t.Fatal(err)
+	}
+	if s := h.reload(t); !s.Transfer.Cancelled || s.ClusterID != dstCluster {
+		t.Fatalf("precondition: cancelled on the target, got %+v on cluster %d", s.Transfer, s.ClusterID)
+	}
+	if err := h.st.CommitServerTransfer(h.srv.ID); !errors.Is(err, store.ErrTransferChanged) {
+		t.Errorf("a cancelled transfer was committed: %v", err)
+	}
+	h.process()
+	s := h.reload(t)
+	if s.Transfer != nil || s.ClusterID != srcCluster || s.DesiredState != models.StateRunning {
+		t.Fatalf("after the cancellation: transfer %+v, cluster %d, %s", s.Transfer, s.ClusterID, s.DesiredState)
+	}
+	if _, err := h.src.CoreV1().Namespaces().Get(context.Background(), ns, metav1.GetOptions{}); err != nil {
+		t.Errorf("the source's namespace, which has the files: %v", err)
+	}
+	if _, err := h.dst.CoreV1().Namespaces().Get(context.Background(), ns, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("the target's namespace is still there: %v", err)
 	}
 }
