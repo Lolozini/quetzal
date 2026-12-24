@@ -222,13 +222,21 @@ func TestE2EARenderingChangeLeavesRunningServersAlone(t *testing.T) {
 	}
 
 	// What 0.6 left running: a Deployment from before the hash, without
-	// resources on the install container and with the memory set as the limit.
+	// resources on the install container, with the memory set as the limit and
+	// the variables' values as they came.
 	dep, _ := game()
+	undouble := func(env []corev1.EnvVar) {
+		for i := range env {
+			env[i].Value = strings.ReplaceAll(env[i].Value, "$$", "$")
+		}
+	}
 	for i := range dep.Spec.Template.Spec.InitContainers {
 		dep.Spec.Template.Spec.InitContainers[i].Resources = corev1.ResourceRequirements{}
+		undouble(dep.Spec.Template.Spec.InitContainers[i].Env)
 	}
 	for i := range dep.Spec.Template.Spec.Containers {
 		ct := &dep.Spec.Template.Spec.Containers[i]
+		undouble(ct.Env)
 		if ct.Name == reconciler.WorkloadName {
 			ct.Resources = corev1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("512Mi")}}
 		}
