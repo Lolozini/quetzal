@@ -161,3 +161,41 @@ func TestPolicyCheckNamespaceIsNoServers(t *testing.T) {
 		t.Errorf("a server may be called %q", slug)
 	}
 }
+
+// A pod that was stopped proves nothing until the one under no policy has got
+// through: it is waited for, however long it takes, and a check that said
+// "applied" meanwhile would say it of a cluster where nothing reaches the API.
+func TestThePolicyCheckWaitsForItsControl(t *testing.T) {
+	pod := func(name, said string) *corev1.Pod {
+		p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+			Name: name, Namespace: PolicyCheckNamespace, Labels: map[string]string{policyCheckLabel: name},
+		}}
+		state := corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
+		if said != "" {
+			state = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Message: said}}
+		}
+		p.Status.ContainerStatuses = []corev1.ContainerStatus{{State: state}}
+		return p
+	}
+	for _, c := range []struct {
+		fenced, control string
+		want            models.PolicyEnforcement
+		done, fails     bool
+	}{
+		{fenced: PolicyCheckBlocked, control: ""},
+		{fenced: "", control: PolicyCheckOpen},
+		{fenced: "", control: ""},
+		{fenced: PolicyCheckBlocked, control: PolicyCheckOpen, want: models.PoliciesEnforced, done: true},
+		{fenced: PolicyCheckBlocked, control: PolicyCheckBlocked, done: true, fails: true},
+		// Getting through needs no witness.
+		{fenced: PolicyCheckOpen, control: "", want: models.PoliciesIgnored, done: true},
+	} {
+		r := &Reconciler{Client: fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).
+			WithObjects(pod(policyCheckName, c.fenced), pod(policyCheckControl, c.control)).Build()}
+		got, done, err := r.policyCheckResult(context.Background())
+		if got != c.want || done != c.done || (err != nil) != c.fails {
+			t.Errorf("pod %q, control %q: %q, done %v, %v; want %q, done %v, an error: %v",
+				c.fenced, c.control, got, done, err, c.want, c.done, c.fails)
+		}
+	}
+}
