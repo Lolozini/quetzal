@@ -2993,11 +2993,13 @@ components:
         - template_change_forbidden
         - template_copy_no_slug
         - template_data_path_invalid
+        - template_done_too_many
         - template_exists
         - template_in_use
         - template_json_invalid
         - template_name_required
         - template_not_found
+        - template_pattern_too_large
         - template_ports_invalid
         - template_unknown
         - template_without_image

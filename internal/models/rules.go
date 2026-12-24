@@ -1,6 +1,7 @@
 package models
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/mail"
@@ -37,9 +38,10 @@ func (v TemplateVariable) Validate(value string) error {
 		return nil
 	}
 	numericRules := slices.ContainsFunc(rules, func(r string) bool { return r == "integer" || r == "numeric" })
+	size := 0 // of the expressions run so far
 	for _, rule := range rules {
 		name, arg, _ := strings.Cut(rule, ":")
-		if err := checkRule(strings.TrimSpace(name), arg, value, numericRules); err != nil {
+		if err := checkRule(strings.TrimSpace(name), arg, value, numericRules, &size); err != nil {
 			return apierr.Newf("variable_rule", apierr.Params{"variable": v.EnvVariable, "detail": err.Error()},
 				"variable %q %s", v.EnvVariable, err.Error())
 		}
@@ -52,22 +54,52 @@ func (v TemplateVariable) Validate(value string) error {
 // and which the list arrives joined by.
 func splitRules(expr string) []string {
 	var out []string
-	parts := strings.Split(expr, "|")
-	for i := 0; i < len(parts); i++ {
-		p := strings.TrimSpace(parts[i])
-		if strings.HasPrefix(p, "regex:") || strings.HasPrefix(p, "not_regex:") {
-			_, pat, _ := strings.Cut(p, ":")
-			for !regexClosed(pat) && i+1 < len(parts) {
-				i++
-				p += "|" + parts[i]
-				_, pat, _ = strings.Cut(p, ":")
+	for more := true; more; {
+		rule, rest, found := strings.Cut(expr, "|")
+		if pat, ok := patternOf(rule); ok {
+			start := len(rule) - len(pat)
+			end := start + patternEnd(expr[start:])
+			rule, rest, found = expr[:end], "", end < len(expr)
+			if found {
+				rest = expr[end+1:]
 			}
 		}
-		if p != "" {
-			out = append(out, p)
+		if rule = strings.TrimSpace(rule); rule != "" {
+			out = append(out, rule)
 		}
+		expr, more = rest, found
 	}
 	return out
+}
+
+// patternOf returns the pattern of a regex rule.
+func patternOf(rule string) (string, bool) {
+	name, pat, ok := strings.Cut(rule, ":")
+	name = strings.TrimSpace(name) // as Validate reads it
+	return pat, ok && (name == "regex" || name == "not_regex")
+}
+
+// phpFlags are the letters that may follow a PHP pattern's closing delimiter.
+const phpFlags = "imsxuADSUXJ"
+
+// patternEnd returns where the pattern s starts with ends: at the first pipe
+// that follows its closing delimiter, or at the end of s. It reads s once.
+func patternEnd(s string) int {
+	closed := false // since the last delimiter there were only flags, then spaces
+	spaced := false
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '|' && closed:
+			return i
+		case i > 0 && c == s[0]:
+			closed, spaced = true, false
+		case c == ' ' || c == '\t':
+			spaced = true
+		case spaced || strings.IndexByte(phpFlags, c) < 0:
+			closed = false
+		}
+	}
+	return len(s)
 }
 
 // regexClosed reports whether a PHP pattern ("/…/flags") has its closing
@@ -81,14 +113,17 @@ func regexClosed(pat string) bool {
 	if end <= 0 {
 		return false
 	}
-	return strings.Trim(pat[end+1:], "imsxuADSUXJ") == ""
+	return strings.Trim(pat[end+1:], phpFlags) == ""
 }
 
-// phpRegexp compiles a PHP pattern ("/…/flags") for RE2, or reports that it
-// cannot.
-func phpRegexp(pat string) (*regexp.Regexp, bool) {
+// errNotRE2 is phpRegexp's answer to a pattern RE2 has no equivalent for.
+var errNotRE2 = errors.New("not a pattern RE2 reads")
+
+// phpRegexp compiles a PHP pattern ("/…/flags") for RE2, within the limits of
+// CompilePattern, or says why it cannot.
+func phpRegexp(pat string) (*regexp.Regexp, int, error) {
 	if !regexClosed(pat) {
-		return nil, false
+		return nil, 0, errNotRE2
 	}
 	d := pat[0]
 	end := strings.LastIndexByte(pat, d)
@@ -101,17 +136,16 @@ func phpRegexp(pat string) (*regexp.Regexp, bool) {
 		case 'u', 'D':
 			// RE2 is UTF-8 throughout, and $ matches at the very end without m.
 		default:
-			return nil, false
+			return nil, 0, errNotRE2
 		}
 	}
 	if prefix != "" {
 		body = "(?" + prefix + ")" + body
 	}
-	re, err := regexp.Compile(body)
-	return re, err == nil
+	return CompilePattern(body)
 }
 
-func checkRule(name, arg, value string, numeric bool) error {
+func checkRule(name, arg, value string, numeric bool, patterns *int) error {
 	size := func() (float64, bool) {
 		if numeric {
 			f, err := strconv.ParseFloat(value, 64)
@@ -147,9 +181,16 @@ func checkRule(name, arg, value string, numeric bool) error {
 			return fmt.Errorf("cannot be %q", value)
 		}
 	case "regex", "not_regex":
-		re, ok := phpRegexp(arg)
-		if !ok {
+		if *patterns > MaxRuleSize {
+			return nil // a template saved before the limits: no more are run
+		}
+		re, n, err := phpRegexp(arg)
+		*patterns += n + 1 + len(arg)
+		if err != nil {
 			return nil
+		}
+		if len(value) > MaxPatternValue {
+			return fmt.Errorf("must be at most %d bytes long", MaxPatternValue)
 		}
 		if re.MatchString(value) != (name == "regex") {
 			if name == "regex" {

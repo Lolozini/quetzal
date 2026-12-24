@@ -187,6 +187,12 @@ func (t *Template) DoneLines() []string {
 	return out
 }
 
+// DonePattern returns the regular expression of a done line, when it is one.
+func DonePattern(line string) (string, bool) {
+	expr, ok := strings.CutPrefix(line, "regex:")
+	return expr, ok && expr != ""
+}
+
 // DetectPorts suggests the ports of a template that declares none: an imported
 // egg, whose ports Pterodactyl allocates per server. They are its port-like
 // variables (QUERY_PORT, RCON_PORT, TV_PORT…): a variable whose name ends in

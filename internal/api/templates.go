@@ -69,6 +69,10 @@ func (s *Server) saveImport(w http.ResponseWriter, r *http.Request, t *models.Te
 		writeCode(w, http.StatusBadRequest, "if_exists_invalid", `ifExists must be "replace" or "copy"`)
 		return
 	}
+	if err := t.CheckPatterns(); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	detail := t.Slug
 	existing, err := s.Store.GetTemplateBySlug(t.Slug)
 	switch {
@@ -153,6 +157,10 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	if !models.ValidWakeProtocol(t.WakeProtocol) {
 		writeErr(w, http.StatusBadRequest, apierr.Newf("wake_protocol_invalid", nil, "wakeProtocol must be %q, %q or empty", models.WakeAnyConnection, models.WakeMinecraft))
+		return
+	}
+	if err := t.CheckPatterns(); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	keep, err := models.CleanKeepPaths(t.ReinstallKeep)

@@ -1,9 +1,13 @@
 package api_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/lolozini/quetzal/internal/models"
 )
 
 const testEgg = `{
@@ -167,5 +171,48 @@ func TestTemplateUpdateRejectsNonAbsoluteDataPath(t *testing.T) {
 				t.Errorf("invalid update changed data path to %q", saved.DataPath)
 			}
 		})
+	}
+}
+
+// A template whose regular expressions are too large is refused when it is
+// saved, by name; the ones eggs use are not.
+func TestTemplatePatternsAreBounded(t *testing.T) {
+	ts, c, st := newTestServerStore(t)
+	setupAdmin(t, ts.URL, c)
+	large := strings.Repeat("a{1000}", 20)
+	for _, tc := range []struct {
+		rules, done string
+		want        int
+		code        string
+	}{
+		{"required|regex:/^(latest|1\\.\\d+)$/", "regex:Done \\([0-9.]+s\\)!", http.StatusOK, ""},
+		{"regex:/^(?!admin).+$/", "Done", http.StatusOK, ""},
+		{"regex:/" + large + "/", "Done", http.StatusBadRequest, "template_pattern_too_large"},
+		{"string", "regex:" + large, http.StatusBadRequest, "template_pattern_too_large"},
+	} {
+		tmpl, err := st.GetTemplateBySlug("generic-process")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmpl.Variables = []models.TemplateVariable{{Name: "X", EnvVariable: "X", Rules: tc.rules}}
+		tmpl.Done = []string{tc.done}
+		body, _ := json.Marshal(tmpl)
+		req, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/templates/generic-process", bytes.NewReader(body))
+		r, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct{ Code string }
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		r.Body.Close()
+		if r.StatusCode != tc.want || got.Code != tc.code {
+			t.Errorf("rules %q, done %q: %d %s, want %d %s", tc.rules, tc.done, r.StatusCode, got.Code, tc.want, tc.code)
+		}
+	}
+	egg := strings.Replace(testEgg, `"rules": "`, `"rules": "regex:/`+large+`/|`, 1)
+	r, _ := c.Post(ts.URL+"/api/templates/import", "application/json", strings.NewReader(egg))
+	r.Body.Close()
+	if r.StatusCode != http.StatusBadRequest {
+		t.Errorf("import = %d, want 400", r.StatusCode)
 	}
 }
