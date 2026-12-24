@@ -132,6 +132,8 @@ releases may include breaking changes).
 - A download interrupted by its reader ends with its request: what the server's
   pod still had to send is dropped instead of being written to a response that
   is over.
+- A file or an archive downloaded slowly from the page is whole, or its download
+  fails. It could lack its last megabytes and pass for whole.
 - An operation on a server's files asks again, before it acts and while it runs,
   whether its account may touch them, as the console and SFTP do. It ends with
   `file_access_changed` (409) once the access is withdrawn or the server is
