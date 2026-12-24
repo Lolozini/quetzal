@@ -135,10 +135,10 @@ func deliverDiscord(ctx context.Context, client *http.Client, cfg map[string]str
 // keyed to severity so trouble stands out.
 func discordEmbed(e models.Event, name, slug string) map[string]any {
 	fields := make([]map[string]any, 0, 2)
-	if label := serverLabel(name, slug); label != "" {
+	if label := clip(serverLabel(name, slug), maxEventName); label != "" {
 		fields = append(fields, map[string]any{"name": "Server", "value": label, "inline": true})
 	}
-	fields = append(fields, map[string]any{"name": "User", "value": eventUser(e), "inline": true})
+	fields = append(fields, map[string]any{"name": "User", "value": clip(eventUser(e), maxEventName), "inline": true})
 	embed := map[string]any{
 		"title":     models.EventTitle(e.Type),
 		"color":     discordColor(e.Type),
@@ -147,7 +147,7 @@ func discordEmbed(e models.Event, name, slug string) map[string]any {
 		// The type itself, for whoever filters on it.
 		"footer": map[string]any{"text": e.Type},
 	}
-	if msg := stripSlug(e.Message, slug); msg != "" {
+	if msg := eventText(e, slug); msg != "" {
 		embed["description"] = msg
 	}
 	return map[string]any{"embeds": []map[string]any{embed}}
@@ -230,7 +230,7 @@ func deliverEmail(ctx context.Context, cfg map[string]string, trusted bool, e mo
 	if len(to) == 0 {
 		return permanent(fmt.Errorf("email: to is required"))
 	}
-	label := serverLabel(name, slug)
+	label := clip(serverLabel(name, slug), maxEventName)
 	subject := "[Quetzal] "
 	if label != "" {
 		subject += label + " — "
@@ -247,9 +247,9 @@ func emailBody(e models.Event, label, slug string) string {
 		fmt.Fprintf(&b, "Server: %s\n", label)
 	}
 	fmt.Fprintf(&b, "Event:  %s\n", e.Type)
-	fmt.Fprintf(&b, "User:   %s\n", eventUser(e))
+	fmt.Fprintf(&b, "User:   %s\n", clip(eventUser(e), maxEventName))
 	fmt.Fprintf(&b, "Time:   %s\n", eventTime(e).UTC().Format(time.RFC3339))
-	if msg := stripSlug(e.Message, slug); msg != "" {
+	if msg := eventText(e, slug); msg != "" {
 		fmt.Fprintf(&b, "\n%s\n", msg)
 	}
 	return b.String()
@@ -516,8 +516,8 @@ func buildMessage(from string, to []string, subject, body string) []byte {
 	return msg
 }
 
-// buildMail renders m as an RFC 5322 message. Text alone is sent as it always
-// was. With HTML it becomes multipart/alternative — the text first, then the
+// buildMail renders m as an RFC 5322 message. Text alone is sent as it is, but
+// for lines longer than SMTP allows. With HTML it becomes multipart/alternative — the text first, then the
 // HTML with its images in a multipart/related — so that each client shows the
 // richest part it can display.
 //
@@ -538,6 +538,14 @@ func buildMail(from, replyTo string, to []string, m Mail) ([]byte, error) {
 	b.WriteString("MIME-Version: 1.0\r\n")
 	if m.HTML == "" {
 		b.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
+		if hasLongLine(m.Text) {
+			b.WriteString("Content-Transfer-Encoding: quoted-printable\r\n\r\n")
+			if err := quotedPrintable(&b, m.Text); err != nil {
+				return nil, err
+			}
+			b.WriteString("\r\n")
+			return b.Bytes(), nil
+		}
 		b.WriteString("\r\n")
 		b.WriteString(m.Text)
 		b.WriteString("\r\n")
@@ -599,6 +607,10 @@ func writeQP(mw *multipart.Writer, contentType, body string) error {
 	if err != nil {
 		return err
 	}
+	return quotedPrintable(w, body)
+}
+
+func quotedPrintable(w io.Writer, body string) error {
 	qp := quotedprintable.NewWriter(w)
 	// Text mode: the writer turns each line break into CRLF itself.
 	if _, err := io.WriteString(qp, body); err != nil {

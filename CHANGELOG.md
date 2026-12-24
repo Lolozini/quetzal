@@ -94,6 +94,10 @@ releases may include breaking changes).
   what it had already received.
 - The panel hangs up on a mail server whose replies go on past 256 KiB, and on a
   webhook whose response headers go past 64 KiB.
+- An event whose text is longer than Discord takes is cut, and says so, instead
+  of being refused; one that a Discord channel or a webhook does refuse for
+  what it says (400, 413, 422) no longer costs that channel the events after
+  it. A mail's lines longer than SMTP allows are encoded.
 
 ### Security
 

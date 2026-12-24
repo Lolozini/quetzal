@@ -257,6 +257,7 @@ func (d *Dispatcher) serve(ctx context.Context, term uint64, c *models.Notificat
 	// A channel that exhausts its attempts is not tried again in this pass: its
 	// remaining events are recorded as missed straight away. Without that, one
 	// that hangs until the timeout would cost each event its full retry sequence.
+	// A refusal of what one event says is not the channel failing.
 	tripped := ""
 	for _, e := range events {
 		if e.ID <= c.LastEventID || !c.Matches(e.Type, e.ServerID) {
@@ -293,8 +294,11 @@ func (d *Dispatcher) serve(ctx context.Context, term uint64, c *models.Notificat
 				// cursor: whoever reads it next delivers it.
 				return false
 			}
-			tripped = describe(err)
-			d.record(c.ID, e.ID, tripped)
+			msg := describe(err)
+			if !refusesOneEvent(err) {
+				tripped = msg
+			}
+			d.record(c.ID, e.ID, msg)
 			continue
 		}
 		d.record(c.ID, e.ID, "")
