@@ -3062,7 +3062,9 @@ components:
         - variable_not_editable
         - variable_required
         - variable_rule
+        - variable_too_large
         - variable_unknown
+        - variables_too_large
         - volume_too_large
         - wake_protocol_invalid
     Credentials:

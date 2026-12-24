@@ -282,7 +282,9 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   variable_not_editable: (t, p) => t("Variable {variable} cannot be edited.", p),
   variable_required: (t, p) => t("Variable {variable} is required.", p),
   variable_rule: (t, p) => t("Variable {variable}: {detail}", p),
+  variable_too_large: (t, p) => t("Variable {variable} is too long: {size} KiB, at most {max}.", p),
   variable_unknown: (t, p) => t("Unknown variable: {variable}.", p),
+  variables_too_large: (t, p) => t("The server's variables are too long together: {size} KiB, at most {max}.", p),
   volume_too_large: (t, p) => t("A server's volume may be at most {max}. An administrator can create a bigger one.", p),
   wake_protocol_invalid: (t) => t("The wake protocol of the template is not one Quetzal knows."),
 };

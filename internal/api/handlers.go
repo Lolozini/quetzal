@@ -615,6 +615,38 @@ func (s *Server) resolveCluster(slug string) (uint, error) {
 	return c.ID, nil
 }
 
+// What a server's variables may hold. Each is copied into every container of
+// its pod, and the whole pod has to fit in one Kubernetes object (1.5 MiB) and
+// one variable in what Linux passes to a process (128 KiB). A setting takes a
+// few hundred bytes; this leaves room for a certificate or a long mod list.
+const (
+	maxVariableBytes  = 32 << 10
+	maxVariablesBytes = 128 << 10
+)
+
+// checkVariableSize refuses a value a request sets beyond maxVariableBytes.
+func checkVariableSize(name, val string) error {
+	if len(val) > maxVariableBytes {
+		return apierr.Newf("variable_too_large", apierr.Params{"variable": name, "size": (len(val) + 1023) >> 10, "max": maxVariableBytes >> 10},
+			"variable %q is too long: %d KiB, at most %d", name, (len(val)+1023)>>10, maxVariableBytes>>10)
+	}
+	return nil
+}
+
+// checkVariablesSize refuses variables that go beyond maxVariablesBytes
+// together, names included.
+func checkVariablesSize(env map[string]string) error {
+	total := 0
+	for k, v := range env {
+		total += len(k) + len(v)
+	}
+	if total > maxVariablesBytes {
+		return apierr.Newf("variables_too_large", apierr.Params{"size": (total + 1023) >> 10, "max": maxVariablesBytes >> 10},
+			"the server's variables are too long together: %d KiB, at most %d", (total+1023)>>10, maxVariablesBytes>>10)
+	}
+	return nil
+}
+
 // resolveEnv merges template defaults with user-supplied values, enforcing the
 // template's variable contract: only editable variables may be set, unknown keys
 // are rejected (no arbitrary env injection into the container — e.g. LD_PRELOAD,
@@ -645,6 +677,9 @@ func resolveEnv(tmpl *models.Template, reqEnv map[string]string) (map[string]str
 		if v.Type == models.VarEnum && len(v.Options) > 0 && !slices.Contains(v.Options, val) {
 			return nil, apierr.Newf("variable_not_an_option", apierr.Params{"variable": k, "options": strings.Join(v.Options, ", ")}, "variable %q must be one of %v", k, v.Options)
 		}
+		if err := checkVariableSize(k, val); err != nil {
+			return nil, err
+		}
 		if err := v.Validate(val); err != nil {
 			return nil, err
 		}
@@ -654,6 +689,9 @@ func resolveEnv(tmpl *models.Template, reqEnv map[string]string) (map[string]str
 		if v.Required && strings.TrimSpace(env[v.EnvVariable]) == "" {
 			return nil, apierr.Newf("variable_required", apierr.Params{"variable": v.EnvVariable}, "variable %q is required", v.EnvVariable)
 		}
+	}
+	if err := checkVariablesSize(env); err != nil {
+		return nil, err
 	}
 	return env, nil
 }
@@ -977,6 +1015,9 @@ func resolveEnvUpdate(tmpl *models.Template, current, reqEnv map[string]string) 
 		if v.Type == models.VarEnum && len(v.Options) > 0 && !slices.Contains(v.Options, val) {
 			return nil, apierr.Newf("variable_not_an_option", apierr.Params{"variable": k, "options": strings.Join(v.Options, ", ")}, "variable %q must be one of %v", k, v.Options)
 		}
+		if err := checkVariableSize(k, val); err != nil {
+			return nil, err
+		}
 		if err := v.Validate(val); err != nil {
 			return nil, err
 		}
@@ -986,6 +1027,9 @@ func resolveEnvUpdate(tmpl *models.Template, current, reqEnv map[string]string) 
 		if v.Required && strings.TrimSpace(env[v.EnvVariable]) == "" {
 			return nil, apierr.Newf("variable_required", apierr.Params{"variable": v.EnvVariable}, "variable %q is required", v.EnvVariable)
 		}
+	}
+	if err := checkVariablesSize(env); err != nil {
+		return nil, err
 	}
 	return env, nil
 }

@@ -23,6 +23,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -262,6 +263,24 @@ func (r *Reconciler) ensureObjects(ctx context.Context, srv *models.Server, tmpl
 	// Before anything else in there: every step below needs the access this
 	// grants, and on an upgrade the namespace already exists without it.
 	r.ensureRoleBinding(ctx, srv.Namespace)
+	// A restart is a stop, its stop command included, and a start once the
+	// game's pod is gone. It used to delete the pod: the game got SIGTERM and
+	// nothing else, and the Deployment's next pod could start on the volume
+	// while the old one was still saving to it.
+	if srv.RestartRequestedAt != nil && r.restartDone(ctx, srv, tmpl) {
+		if err := r.Store.FinishRestart(srv.ID); err != nil {
+			log.Printf("server %s: finish restart: %v", srv.Slug, err)
+		} else {
+			srv.RestartRequestedAt = nil
+		}
+	}
+	// Before every step that renders something from the server's settings:
+	// stopping it depends on none of them.
+	if srv.Replicas() == 0 {
+		if err := r.scaleDown(ctx, srv, tmpl); err != nil {
+			return failed(stepStop, err)
+		}
+	}
 	// The network policy is what keeps the game's code -- a tenant's mods and
 	// plugins -- off the cluster network, so nothing that runs that code may
 	// exist without it. It used to come last, after the Service: a Service the
@@ -306,32 +325,6 @@ func (r *Reconciler) ensureObjects(ctx context.Context, srv *models.Server, tmpl
 	for k := range secretEnv {
 		secretKeys = append(secretKeys, k)
 	}
-	// A restart is a stop, its stop command included, and a start once the
-	// game's pod is gone. It used to delete the pod: the game got SIGTERM and
-	// nothing else, and the Deployment's next pod could start on the volume
-	// while the old one was still saving to it.
-	if srv.RestartRequestedAt != nil && r.restartDone(ctx, srv, tmpl) {
-		if err := r.Store.FinishRestart(srv.ID); err != nil {
-			log.Printf("server %s: finish restart: %v", srv.Slug, err)
-		} else {
-			srv.RestartRequestedAt = nil
-		}
-	}
-	// Graceful stop: when a server that is up is about to be scaled to zero --
-	// stopped, suspended, or put to sleep by hibernation -- and the template
-	// defines a stop command, deliver it first (SIGTERM + the termination grace
-	// period follow). Hibernation used to be left out, because a hibernated
-	// server is still desired Running: its game only got the SIGTERM, which a
-	// startup wrapped in a shell never passes on, so the world went down with
-	// whatever it had not saved.
-	if needsGracefulStop(srv, tmpl) && r.OnStop != nil {
-		if running, _ := r.deploymentRunning(ctx, srv.Namespace); running {
-			if err := r.OnStop(ctx, srv.Namespace, srv.Slug, tmpl.StopCommand); err != nil {
-				log.Printf("graceful stop for %s (continuing to scale down): %v", srv.Slug, err)
-			}
-		}
-	}
-
 	// The data-manager pod (files + SFTP) mounts the data volume permanently; the
 	// game pod is co-located with it via podAffinity. Ensure it before the game
 	// Deployment so the game pod has a node to anchor to.
@@ -383,6 +376,38 @@ func (r *Reconciler) ensureObjects(ctx context.Context, srv *models.Server, tmpl
 	return nil
 }
 
+// stepStop is the step that takes a server's game down.
+const stepStop = "stop"
+
+// scaleDown takes the game of a server that must not run -- stopped,
+// suspended, asleep, or stopping for a restart -- to zero replicas, by a write
+// of its own: the replica count alone, on the Deployment as it is. It depends
+// on nothing else the pass applies.
+//
+// Graceful stop: the template's stop command is delivered first, if it has one
+// (SIGTERM + the termination grace period follow). Hibernation used to be left
+// out, because a hibernated server is still desired Running: its game only got
+// the SIGTERM, which a startup wrapped in a shell never passes on, so the world
+// went down with whatever it had not saved.
+func (r *Reconciler) scaleDown(ctx context.Context, srv *models.Server, tmpl *models.Template) error {
+	dep := &appsv1.Deployment{}
+	if err := r.Client.Get(ctx, client.ObjectKey{Namespace: srv.Namespace, Name: workloadName}, dep); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if !scaledUp(dep) {
+		return nil
+	}
+	if r.OnStop != nil && needsGracefulStop(srv, tmpl) {
+		if err := r.OnStop(ctx, srv.Namespace, srv.Slug, tmpl.StopCommand); err != nil {
+			log.Printf("graceful stop for %s (continuing to scale down): %v", srv.Slug, err)
+		}
+	}
+	// What was last applied no longer holds: the same Deployment, sent again
+	// when the server starts, must not be taken for one already in place.
+	r.Memo.forget(memoKey(dep))
+	return r.Client.Patch(ctx, dep, client.RawPatch(types.MergePatchType, []byte(`{"spec":{"replicas":0}}`)), client.FieldOwner(fieldOwner))
+}
+
 // restartLimit bounds the stopping half of a restart, past the template's
 // stop grace: a pod that has not gone by then is not going on its own, and the
 // server is started again regardless.
@@ -427,8 +452,14 @@ func failureNotice(err error) string {
 	var status apierrors.APIStatus
 	if errors.As(err, &status) {
 		if msg := status.Status().Message; msg != "" {
+			if step == stepStop {
+				return "Kubernetes refused to stop this server's game, which may still be running: " + msg
+			}
 			return fmt.Sprintf("Kubernetes refused this server's %s: %s", step, msg)
 		}
+	}
+	if step == stepStop {
+		return "this server's game could not be stopped and may still be running; the controller retries and logs why"
 	}
 	return fmt.Sprintf("this server's %s could not be put in place; the controller retries and logs why", step)
 }

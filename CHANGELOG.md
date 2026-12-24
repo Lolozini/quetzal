@@ -93,6 +93,14 @@ releases may include breaking changes).
   most 18 either way; anything beyond is refused with `quantity_out_of_range`
   before it is computed with. One stored earlier counts as `1Pi`, so its server
   can be stopped and edited.
+- Stopping, suspending or putting a server to sleep takes its game down by a
+  write of its own, before the rest of the pass, whatever else of the server is
+  still to be applied. A game that could not be stopped is said to be possibly
+  still running.
+- A server's variable holds at most 32 KiB, and all of them 128 KiB together
+  (`variable_too_large`, `variables_too_large`): beyond, its pod no longer fits
+  in what Kubernetes stores. A server already over keeps running; its variables
+  are to be shortened the next time they are edited.
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)

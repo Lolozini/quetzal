@@ -1197,6 +1197,8 @@ export const fr: Record<string, string> = {
   "{username} owns {servers} server(s). Deleting the account would hand them over, which needs the {permission} admin permission.": "{username} possède {servers} serveur(s). Supprimer le compte les transmettrait, ce qui nécessite la permission d’administration {permission}.",
   "Variable {variable} must be one of {options}.": "La variable {variable} doit être choisie parmi {options}.",
   "Variable {variable} cannot be edited.": "La variable {variable} ne peut pas être modifiée.",
+  "Variable {variable} is too long: {size} KiB, at most {max}.": "La variable {variable} est trop longue : {size} Kio, au plus {max}.",
+  "The server's variables are too long together: {size} KiB, at most {max}.": "Les variables du serveur sont trop longues au total : {size} Kio, au plus {max}.",
   "Variable {variable} is required.": "La variable {variable} est obligatoire.",
   "Variable {variable}: {detail}": "Variable {variable} : {detail}",
   "Unknown variable: {variable}.": "Variable inconnue : {variable}.",

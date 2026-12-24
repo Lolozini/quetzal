@@ -165,6 +165,16 @@ func (m *Memo) record(namespace, key, sum, version string) {
 	}
 }
 
+// forget drops what is remembered of key.
+func (m *Memo) forget(key string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.entries, key)
+}
+
 // sawNamespace forgets everything remembered in namespace name when it is not
 // the namespace it was: deleted and made again, it holds none of it.
 func (m *Memo) sawNamespace(name string, uid types.UID) {
