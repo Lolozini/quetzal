@@ -1781,10 +1781,13 @@ func (s *Store) ListSchedulesForServer(serverID uint) ([]models.Schedule, error)
 	return scs, nil
 }
 
-// ListEnabledSchedules returns all enabled schedules (used by the scheduler).
+// ListEnabledSchedules returns what the scheduler needs of every enabled
+// schedule to tell whether it has something to do now, on every tick: not its
+// tasks, nor any of its texts but the cron. GetSchedule has the rest.
 func (s *Store) ListEnabledSchedules() ([]models.Schedule, error) {
 	var scs []models.Schedule
-	if err := s.db.Where("enabled = ?", true).Find(&scs).Error; err != nil {
+	if err := s.db.Omit("name", "tasks", "action", "payload", "last_status").
+		Where("enabled = ?", true).Find(&scs).Error; err != nil {
 		return nil, err
 	}
 	return scs, nil

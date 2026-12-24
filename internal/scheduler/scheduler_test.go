@@ -645,3 +645,166 @@ func TestAScheduleRunIsRecorded(t *testing.T) {
 		t.Error("schedule.run is not in the catalog a channel filters on")
 	}
 }
+
+// chainOf saves a due schedule with these tasks on a running server.
+func chainOf(t *testing.T, st *store.Store, now time.Time, tasks ...models.ScheduleTask) *models.Schedule {
+	t.Helper()
+	srv := &models.Server{Slug: "s", Namespace: "ns", DesiredState: models.StateRunning}
+	if err := st.CreateServer(srv); err != nil {
+		t.Fatal(err)
+	}
+	past := now.Add(-time.Second)
+	sc := &models.Schedule{ServerID: srv.ID, Name: "x", Cron: "0 0 1 1 *", Enabled: true, NextRun: &past, Tasks: tasks}
+	if err := st.CreateSchedule(sc); err != nil {
+		t.Fatal(err)
+	}
+	return sc
+}
+
+// A long delay holds nothing: the chain's goroutine ends, and the Tick near
+// the next task's time goes on, waiting for what is left of the delay. It is
+// the same controller, so nothing says the chain was carried on.
+func TestALongDelayHoldsNoGoroutine(t *testing.T) {
+	for _, at := range []string{"before the first task", "between two tasks"} {
+		t.Run(at, func(t *testing.T) {
+			st := testStore(t)
+			now := time.Now().Truncate(time.Second)
+			start := now
+			tasks := []models.ScheduleTask{{Action: models.SchedStart, TimeOffset: 3600}}
+			if at == "between two tasks" {
+				tasks = append([]models.ScheduleTask{{Action: models.SchedStop}}, tasks...)
+			}
+			sc := chainOf(t, st, now, tasks...)
+			m := &mockExec{st: st}
+			s := New(st, m)
+			s.Now = func() time.Time { return now }
+			var slept []time.Duration
+			s.Sleep = func(_ context.Context, d time.Duration) error {
+				slept = append(slept, d)
+				now = now.Add(d)
+				return nil
+			}
+			runTick(s, context.Background()) // returns: nothing is left running
+			if len(slept) != 0 || m.started != 0 {
+				t.Fatalf("slept %v, started %d: want the delay left to a later tick", slept, m.started)
+			}
+			for now.Sub(start) < 3500*time.Second {
+				now = now.Add(15 * time.Second)
+				runTick(s, context.Background())
+				if m.started != 0 && now.Sub(start) < time.Hour {
+					t.Fatalf("started %s into its delay", now.Sub(start))
+				}
+			}
+			for i := 0; i < 8; i++ {
+				now = now.Add(15 * time.Second)
+				runTick(s, context.Background())
+			}
+			if m.started != 1 {
+				t.Fatalf("started %d times, want once", m.started)
+			}
+			if len(slept) != 1 || slept[0] > DefaultHold {
+				t.Errorf("slept %v, want once, what was left of the delay", slept)
+			}
+			got, _ := st.GetSchedule(sc.ID)
+			if got.Run != nil || !strings.HasSuffix(got.LastStatus, "start: ok") {
+				t.Errorf("run %+v, status %q", got.Run, got.LastStatus)
+			}
+		})
+	}
+}
+
+// A schedule deleted during a long delay leaves nothing in memory.
+func TestADeletedScheduleLeavesNothingBehind(t *testing.T) {
+	st := testStore(t)
+	s := New(st, &mockExec{st: st})
+	sc := chainOf(t, st, time.Now(), models.ScheduleTask{Action: models.SchedStart, TimeOffset: 3600})
+	runTick(s, context.Background())
+	if len(s.parked) != 1 {
+		t.Fatalf("parked = %v, want the one chain", s.parked)
+	}
+	if err := st.DeleteSchedule(sc.ID); err != nil {
+		t.Fatal(err)
+	}
+	runTick(s, context.Background())
+	if len(s.parked) != 0 || len(s.inflight) != 0 {
+		t.Errorf("left behind: parked %v, in flight %v", s.parked, s.inflight)
+	}
+}
+
+// What every tick reads of every schedule is what says whether it is due.
+func TestTickReadsTasksOnlyWhenDue(t *testing.T) {
+	st := testStore(t)
+	sc := chainOf(t, st, time.Now(), models.ScheduleTask{Action: models.SchedCommand, Payload: "say hi"})
+	scs, err := st.ListEnabledSchedules()
+	if err != nil || len(scs) != 1 {
+		t.Fatalf("listed %d (%v), want 1", len(scs), err)
+	}
+	if got := scs[0]; len(got.Tasks) != 0 || got.Payload != "" || got.Name != "" {
+		t.Errorf("the tick reads the texts of a schedule: %+v", got)
+	}
+	if got := scs[0]; got.ID != sc.ID || got.Cron != sc.Cron || got.NextRun == nil || got.Generation != sc.Generation {
+		t.Errorf("the tick misses what it decides on: %+v", got)
+	}
+	m := &mockExec{st: st}
+	runTick(New(st, m), context.Background())
+	if got := m.sequence(); len(got) != 1 || got[0] != "command" {
+		t.Errorf("ran %v, want the command", got)
+	}
+}
+
+// oneByOne records how many commands run at once, for each server.
+type oneByOne struct {
+	mockExec
+	now, most map[uint]int
+	all, peak int
+}
+
+func (e *oneByOne) Command(_ context.Context, srv *models.Server, _ string) error {
+	e.mu.Lock()
+	e.now[srv.ID]++
+	e.all++
+	e.most[srv.ID], e.peak = max(e.most[srv.ID], e.now[srv.ID]), max(e.peak, e.all)
+	e.mu.Unlock()
+	time.Sleep(30 * time.Millisecond)
+	e.mu.Lock()
+	e.now[srv.ID]--
+	e.all--
+	e.mu.Unlock()
+	return nil
+}
+
+// A server's scheduled commands are sent one at a time, whatever the number of
+// its schedules; two servers do not wait for each other.
+func TestAServersCommandsGoOneAtATime(t *testing.T) {
+	st := testStore(t)
+	past := time.Now().Add(-time.Second)
+	for _, slug := range []string{"a", "b"} {
+		srv := &models.Server{Slug: slug, Namespace: slug, DesiredState: models.StateRunning}
+		if err := st.CreateServer(srv); err != nil {
+			t.Fatal(err)
+		}
+		for range 5 {
+			if err := st.CreateSchedule(&models.Schedule{ServerID: srv.ID, Name: "x", Cron: "0 0 1 1 *", Enabled: true, NextRun: &past,
+				Tasks: []models.ScheduleTask{{Action: models.SchedCommand, Payload: "a"}, {Action: models.SchedCommand, Payload: "b"}}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	e := &oneByOne{now: map[uint]int{}, most: map[uint]int{}}
+	s := New(st, e)
+	runTick(s, context.Background())
+	if len(e.most) != 2 {
+		t.Fatalf("commands reached %d servers, want 2", len(e.most))
+	}
+	for id, n := range e.most {
+		if n != 1 {
+			t.Errorf("server %d: %d commands at once, want 1", id, n)
+		}
+	}
+	if e.peak != 2 {
+		t.Errorf("%d commands at once in all, want one for each server", e.peak)
+	}
+	if len(s.turns) != 0 {
+		t.Errorf("%d turns left behind", len(s.turns))
+	}
+}
