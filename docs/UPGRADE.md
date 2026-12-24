@@ -314,6 +314,9 @@ which ends the SFTP sessions and file operations under way, and no game.
 helm rollback quetzal <REVISION> --namespace quetzal
 ```
 
+A game started since the upgrade restarts once: the older controller renders its
+pod in its own way. One that has run since before the upgrade does not.
+
 Roll back only to a version whose schema is compatible with your current
 database. Migrations are forward-only; if a release introduced an incompatible
 schema change, restore the database backup taken before the upgrade.
