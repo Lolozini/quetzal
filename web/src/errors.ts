@@ -67,6 +67,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   current_password_incorrect: (t) => t("current password is incorrect"),
   data_root_undeletable: (t) => t("refusing to delete the data root"),
   database_host_address_changed: (t) => t("the host's addresses are not the ones approved: reload them and approve again"),
+  database_host_address_superadmin_only: (t) => t("only a superadmin can change the address of a host that holds databases"),
   database_host_fields_required: (t) => t("host, port, adminUser and adminPassword are required for an external host"),
   database_host_full: (t) => t("this database host is full"),
   database_host_image_superadmin_only: (t) => t("only a superadmin can choose the image of a managed database host"),

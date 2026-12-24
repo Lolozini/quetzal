@@ -101,7 +101,8 @@ releases may include breaking changes).
     repository password join the runner image. The number of backups kept stays.
   - `database-hosts` no longer chooses the image of a managed host, new or not:
     it gets the panel's default. An image chosen by a superadmin is written in
-    the audit log.
+    the audit log. Nor does it move a host that holds databases to another
+    address.
 
 ## [0.21.5] - 2026-12-12
 

@@ -657,7 +657,9 @@ paths:
     patch:
       tags: [Databases]
       summary: Update a database host (admin)
-      description: Only a superadmin changes the image of a managed host.
+      description: >-
+        Only a superadmin changes the image of a managed host, or the address
+        (host, port, connectHost, connectPort) of a host that holds databases.
       responses:
         "200": { description: Updated }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -2836,6 +2838,7 @@ components:
         - current_password_incorrect
         - data_root_undeletable
         - database_host_address_changed
+        - database_host_address_superadmin_only
         - database_host_fields_required
         - database_host_full
         - database_host_image_superadmin_only

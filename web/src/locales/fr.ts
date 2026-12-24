@@ -1044,6 +1044,7 @@ export const fr: Record<string, string> = {
   "backup not found": "Cette sauvegarde est introuvable.",
   "this backup was made to a backup target the panel no longer uses; it can be restored once that target is set again": "Cette sauvegarde se trouve sur une cible que le panneau n’utilise plus. Elle pourra être restaurée une fois cette cible remise en place.",
   "only a superadmin can change the backup runner image": "Seul un superadmin peut changer l’image qui exécute les sauvegardes.",
+  "only a superadmin can change the address of a host that holds databases": "Seul un superadmin peut changer l’adresse d’un hôte qui contient des bases de données.",
   "only a superadmin can choose the image of a managed database host": "Seul un superadmin peut choisir l’image d’un hôte de base de données géré.",
   "only a superadmin can change where backups go, their keys and their password": "Seul un superadmin peut changer la destination des sauvegardes, leurs clés et leur mot de passe.",
   "Only a superadmin can change the target. You can change how many snapshots are kept.":

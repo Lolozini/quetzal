@@ -557,7 +557,7 @@ decides where that data goes, or which code handles it, is the superadmin's:
 | Permission | Its holder still manages | Superadmin only |
 |---|---|---|
 | `settings` | how many backups are kept, the network settings | the backup target: its address, keys, repository password and runner image |
-| `database-hosts` | registering, testing, sizing and deleting hosts | the image of a managed host |
+| `database-hosts` | registering, testing, sizing and deleting hosts | the image of a managed host, the address of one that holds databases |
 
 **You can require a second factor.** Admin → Two-factor policy sets it to off,
 administrators only, or everyone. Turning it on locks nobody out: a covered

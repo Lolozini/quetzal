@@ -163,3 +163,49 @@ func TestAManagedDatabaseHostsImageIsTheSuperadmins(t *testing.T) {
 		t.Errorf("image = %s, want the superadmin's", got)
 	}
 }
+
+// The databases of a host, their logins and their dumps go to the address it
+// advertises: once it holds some, only a superadmin moves it.
+func TestAHostWithDatabasesIsMovedByASuperadmin(t *testing.T) {
+	ts, admin, st, apiSrv, _ := newTestServerFull(t)
+	apiSrv.CheckDatabaseHost = func(context.Context, *models.DatabaseHost) {} // no connection leaves the test
+	post(t, admin, ts.URL+"/api/setup", map[string]string{"username": "admin", "password": "supersecret"}).Body.Close()
+	dana := scopedAdmin(t, admin, ts.URL, "dana", models.AdminPermDatabaseHosts)
+	const code = "database_host_address_superadmin_only"
+
+	for _, h := range []*models.DatabaseHost{
+		{Name: "managed", Kind: models.DBHostManaged, Host: "mariadb.quetzal-db-1.svc", Port: 3306, AdminUser: "root", Namespace: "quetzal-db-one"},
+		{Name: "external", Kind: models.DBHostExternal, Host: "192.0.2.10", Port: 3306, AdminUser: "root", ConnectHost: "db.example", ConnectPort: 3306},
+	} {
+		if err := st.CreateDatabaseHost(h, "made-up-pw"); err != nil {
+			t.Fatal(err)
+		}
+		url := ts.URL + "/api/database-hosts/" + itoa(h.ID)
+		same := map[string]any{"host": h.Host, "port": h.Port, "connectHost": h.ConnectHost, "connectPort": h.ConnectPort}
+		with := func(more map[string]any) map[string]any {
+			body := maps.Clone(same)
+			maps.Copy(body, more)
+			return body
+		}
+
+		accepted(t, h.Name+": an empty host moved", doPatch(t, dana, url, with(map[string]any{"connectHost": "new.example"})), http.StatusOK)
+		accepted(t, h.Name+": and back", doPatch(t, dana, url, same), http.StatusOK)
+
+		if err := st.CreateServerDatabase(&models.ServerDatabase{ServerID: 1, HostID: h.ID, DatabaseName: "s1_" + h.Name, Username: "u1_" + h.Name, Remote: "%"}, "made-up"); err != nil {
+			t.Fatal(err)
+		}
+		moves := []map[string]any{{"connectHost": "new.example"}, {"connectPort": 3307}}
+		if h.Kind == models.DBHostExternal {
+			moves = append(moves, map[string]any{"host": "192.0.2.66", "adminPassword": "x"}, map[string]any{"port": 3307, "adminPassword": "x"}, map[string]any{"connectHost": ""})
+		}
+		for _, m := range moves {
+			refused(t, h.Name+": a host in use moved", doPatch(t, dana, url, with(m)), code)
+		}
+		got, err := st.GetDatabaseHost(h.ID)
+		if err != nil || got.Host != h.Host || got.Port != h.Port || got.ConnectHost != h.ConnectHost || got.ConnectPort != h.ConnectPort {
+			t.Errorf("%s after the refusals = %+v, %v", h.Name, got, err)
+		}
+		accepted(t, h.Name+": its cap changed", doPatch(t, dana, url, with(map[string]any{"maxDatabases": 9})), http.StatusOK)
+		accepted(t, h.Name+": moved by a superadmin", doPatch(t, admin, url, with(map[string]any{"connectHost": "new.example"})), http.StatusOK)
+	}
+}

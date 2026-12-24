@@ -90,11 +90,14 @@ do them before:
   kept stays with the permission; a script that sends `PUT /api/backup-config`
   sends the rest as it is stored, and the secrets empty.
 - `database-hosts`: giving a managed host an image other than the panel's
-  default, when it is created or later.
+  default, when it is created or later; changing the address (`host`, `port`,
+  `connectHost`, `connectPort`) of any host that holds databases. The update
+  replaces `connectHost` and `connectPort` even when it leaves them out, so a
+  script sends them as they are stored.
 
 Nothing set earlier is undone. If you delegated one of these permissions, check
 what its holders set: the backup target (a server's Backups tab)
-and the `image` of each managed database host (`GET /api/database-hosts`).
+and the `image` and the addresses of each database host (`GET /api/database-hosts`).
 
 ## Upgrade with Helm
 
