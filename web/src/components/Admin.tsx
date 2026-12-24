@@ -25,7 +25,7 @@ export function Admin({ user, section }: { user: User; section?: string }) {
     },
     { key: "network", label: t("Network"), show: can("settings"), body: () => <NetworkSettingsCard /> },
     { key: "email", label: t("Email"), show: can("settings"), body: () => <EmailSettingsCard /> },
-    { key: "databases", label: t("Database hosts"), show: can("database-hosts"), body: () => <DatabaseHosts canApprove={user.isAdmin} /> },
+    { key: "databases", label: t("Database hosts"), show: can("database-hosts"), body: () => <DatabaseHosts isSuperadmin={user.isAdmin} /> },
     { key: "clusters", label: t("Clusters"), show: can("clusters"), body: () => <Clusters /> },
     { key: "notifications", label: t("Notifications"), show: can("notifications"), body: () => <Notifications serverId={0} /> },
     { key: "activity", label: t("Activity log"), show: can("audit"), body: () => <GlobalAudit /> },
@@ -786,7 +786,7 @@ function adminPermHelp(t: ReturnType<typeof useT>["t"], key: string): string {
     case "clusters":
       return t("the cluster registry");
     case "database-hosts":
-      return t("database hosts");
+      return t("database hosts; the image of a managed one is for superadmins to choose");
     case "notifications":
       return t("the panel-wide notification channels");
     case "settings":

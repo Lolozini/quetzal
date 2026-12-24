@@ -235,7 +235,7 @@ export const fr: Record<string, string> = {
     "les comptes et leurs quotas, sans le statut d’administrateur ; réinitialiser un mot de passe donne accès aux serveurs du compte",
   "importing, editing and deleting templates (eggs)": "importer, modifier et supprimer des modèles (eggs)",
   "the cluster registry": "le registre des clusters",
-  "database hosts": "les hôtes de bases de données",
+  "database hosts; the image of a managed one is for superadmins to choose": "les hôtes de bases de données ; l’image d’un hôte géré est choisie par les superadmins",
   "the panel-wide notification channels": "les canaux de notification du panel",
   "how many backups are kept and the network settings; the backup target and the email settings read-only, as changing them is for superadmins":
     "le nombre de sauvegardes conservées et les réglages réseau ; la cible des sauvegardes et les réglages e-mail en lecture seule, leur modification étant réservée aux superadmins",
@@ -1044,6 +1044,7 @@ export const fr: Record<string, string> = {
   "backup not found": "Cette sauvegarde est introuvable.",
   "this backup was made to a backup target the panel no longer uses; it can be restored once that target is set again": "Cette sauvegarde se trouve sur une cible que le panneau n’utilise plus. Elle pourra être restaurée une fois cette cible remise en place.",
   "only a superadmin can change the backup runner image": "Seul un superadmin peut changer l’image qui exécute les sauvegardes.",
+  "only a superadmin can choose the image of a managed database host": "Seul un superadmin peut choisir l’image d’un hôte de base de données géré.",
   "only a superadmin can change where backups go, their keys and their password": "Seul un superadmin peut changer la destination des sauvegardes, leurs clés et leur mot de passe.",
   "Only a superadmin can change the target. You can change how many snapshots are kept.":
     "Seul un superadmin peut modifier la cible. Vous pouvez changer le nombre d’instantanés conservés.",

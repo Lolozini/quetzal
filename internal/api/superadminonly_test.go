@@ -10,6 +10,7 @@ import (
 
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/objectstore"
+	"github.com/lolozini/quetzal/internal/reconciler"
 )
 
 // scopedAdmin signs in a new account whose admin role holds perms alone.
@@ -115,4 +116,50 @@ func TestTheBackupTargetIsTheSuperadmins(t *testing.T) {
 		t.Errorf("a superadmin is told %+v", seen)
 	}
 	accepted(t, "a superadmin's new target", doPut(t, admin, url, with(map[string]any{"bucket": "other"})), http.StatusNoContent)
+}
+
+// The image of a managed database host handles every database on it, so the
+// database-hosts permission deploys the panel's default and leaves any other to
+// superadmins.
+func TestAManagedDatabaseHostsImageIsTheSuperadmins(t *testing.T) {
+	ts, admin, st, _, _ := newTestServerFull(t)
+	post(t, admin, ts.URL+"/api/setup", map[string]string{"username": "admin", "password": "supersecret"}).Body.Close()
+	dana := scopedAdmin(t, admin, ts.URL, "dana", models.AdminPermDatabaseHosts)
+	const code = "database_host_image_superadmin_only"
+	const other = "registry.example/mariadb:x"
+
+	url := ts.URL + "/api/database-hosts"
+	host := func(name, image string) map[string]any {
+		return map[string]any{"name": name, "kind": "managed", "storageSize": "1Gi", "image": image}
+	}
+	refused(t, "a new host with an image", post(t, dana, url, host("a", other)), code)
+	if hosts, err := st.ListDatabaseHosts(); err != nil || len(hosts) != 0 {
+		t.Fatalf("hosts after the refusal = %+v, %v", hosts, err)
+	}
+	accepted(t, "a new host with the default image", post(t, dana, url, host("b", "")), http.StatusCreated)
+	accepted(t, "a new host naming the default image", post(t, dana, url, host("c", reconciler.DefaultMariaDBImage)), http.StatusCreated)
+	hosts, err := st.ListDatabaseHosts()
+	if err != nil || len(hosts) != 2 {
+		t.Fatalf("hosts = %+v, %v", hosts, err)
+	}
+	one := url + "/" + itoa(hosts[0].ID)
+	image := func() string {
+		t.Helper()
+		h, err := st.GetDatabaseHost(hosts[0].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.Image
+	}
+
+	refused(t, "another image", doPatch(t, dana, one, map[string]any{"image": other}), code)
+	if got := image(); got != reconciler.DefaultMariaDBImage {
+		t.Errorf("image after the refusal = %s", got)
+	}
+	accepted(t, "a superadmin's image", doPatch(t, admin, one, map[string]any{"image": other}), http.StatusOK)
+	accepted(t, "the stored image sent back", doPatch(t, dana, one, map[string]any{"image": other, "maxDatabases": 5}), http.StatusOK)
+	refused(t, "back to the default", doPatch(t, dana, one, map[string]any{"image": reconciler.DefaultMariaDBImage}), code)
+	if got := image(); got != other {
+		t.Errorf("image = %s, want the superadmin's", got)
+	}
 }

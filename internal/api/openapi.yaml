@@ -641,6 +641,7 @@ paths:
         kind=external registers an existing MySQL/MariaDB (host/port/adminUser/
         adminPassword required). kind=managed has Quetzal deploy and own a MariaDB
         in-cluster (image/storageSize/namespace optional; root password generated).
+        Only a superadmin gives an image other than the default.
       requestBody:
         required: true
         content:
@@ -656,6 +657,7 @@ paths:
     patch:
       tags: [Databases]
       summary: Update a database host (admin)
+      description: Only a superadmin changes the image of a managed host.
       responses:
         "200": { description: Updated }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -2836,6 +2838,7 @@ components:
         - database_host_address_changed
         - database_host_fields_required
         - database_host_full
+        - database_host_image_superadmin_only
         - database_host_in_use
         - database_host_kind_invalid
         - database_host_namespace_invalid

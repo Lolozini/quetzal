@@ -4,9 +4,10 @@ import { useT } from "../i18n";
 
 // DatabaseHosts is the admin registry of MySQL/MariaDB hosts: external servers
 // the panel provisions on, or MariaDB instances Quetzal deploys and manages.
-// canApprove: the viewer is a superadmin, who alone can approve an external
-// host's addresses for servers to reach at a private or in-cluster address.
-export function DatabaseHosts({ canApprove = false }: { canApprove?: boolean }) {
+// isSuperadmin: the viewer is one, who alone can approve an external host's
+// addresses for servers to reach at a private or in-cluster address, and choose
+// the image of a managed host.
+export function DatabaseHosts({ isSuperadmin = false }: { isSuperadmin?: boolean }) {
   const fieldId = useId();
   const { t } = useT();
   const [hosts, setHosts] = useState<DatabaseHost[]>([]);
@@ -132,7 +133,7 @@ export function DatabaseHosts({ canApprove = false }: { canApprove?: boolean }) 
                   </td>
                   <td style={{ whiteSpace: "nowrap" }}>
                     <button onClick={() => test(h)}>{t("Test")}</button>{" "}
-                    {canApprove && h.kind === "external" && h.addressTrusted === false && (
+                    {isSuperadmin && h.kind === "external" && h.addressTrusted === false && (
                       <><button onClick={() => approve(h)}>{t("Approve address")}</button>{" "}</>
                     )}
                     <button className="danger" onClick={() => remove(h)}>{t("Delete")}</button>
@@ -195,7 +196,7 @@ export function DatabaseHosts({ canApprove = false }: { canApprove?: boolean }) 
           <>
             <p className="muted">{t("Quetzal deploys a MariaDB (Deployment + PVC + Service) on the local cluster and owns the root password. Game servers reach it via the in-cluster DNS name.")}</p>
             <div className="grid2">
-              <div><label htmlFor={`${fieldId}-image`}>{t("Image")}</label><input id={`${fieldId}-image`} value={form.image} onChange={set("image")} placeholder="mariadb:12.3" /></div>
+              <div><label htmlFor={`${fieldId}-image`}>{t("Image")}</label><input id={`${fieldId}-image`} value={form.image} onChange={set("image")} placeholder="mariadb:12.3" disabled={!isSuperadmin} title={isSuperadmin ? undefined : t("Only a superadmin can change this.")} /></div>
               <div><label htmlFor={`${fieldId}-storage-size`}>{t("Storage size")}</label><input id={`${fieldId}-storage-size`} value={form.storageSize} onChange={set("storageSize")} placeholder="1Gi" /></div>
             </div>
             <div>

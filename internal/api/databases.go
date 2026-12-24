@@ -144,6 +144,13 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 		if h.Image == "" {
 			h.Image = reconciler.DefaultMariaDBImage
 		}
+		// That image holds the databases of every server given one here, and
+		// runs beside those servers' files when they are backed up, restored
+		// or imported into: like the backup runner image, a superadmin picks it.
+		if h.Image != reconciler.DefaultMariaDBImage && !isSuperadmin(r) {
+			writeCode(w, http.StatusForbidden, "database_host_image_superadmin_only", "only a superadmin can choose the image of a managed database host")
+			return
+		}
 		h.StorageSize = strings.TrimSpace(req.StorageSize)
 		if h.StorageSize == "" {
 			h.StorageSize = "1Gi"
@@ -178,7 +185,11 @@ func (s *Server) handleCreateDatabaseHost(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	s.audit(r, 0, "dbhost.create", h.Name)
+	detail := h.Name
+	if h.Image != "" && h.Image != reconciler.DefaultMariaDBImage {
+		detail += " (image " + h.Image + ")"
+	}
+	s.audit(r, 0, "dbhost.create", detail)
 	writeJSON(w, http.StatusCreated, s.checkedHost(r, h))
 }
 
@@ -225,6 +236,7 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 	if n := strings.TrimSpace(req.Name); n != "" {
 		h.Name = n
 	}
+	detail := h.Name // for the audit log
 	oldConnectHost, oldConnectPort := h.ConnectHost, h.ConnectPort
 	h.ConnectHost = strings.TrimSpace(req.ConnectHost)
 	h.ConnectPort = req.ConnectPort
@@ -292,8 +304,14 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 			}
 			h.StorageSize = size
 		}
-		if img := strings.TrimSpace(req.Image); img != "" {
+		if img := strings.TrimSpace(req.Image); img != "" && img != h.Image {
+			// See handleCreateDatabaseHost.
+			if !isSuperadmin(r) {
+				writeCode(w, http.StatusForbidden, "database_host_image_superadmin_only", "only a superadmin can choose the image of a managed database host")
+				return
+			}
 			h.Image = img
+			detail += " (image " + img + ")"
 		}
 	}
 	// Only external hosts accept an admin-password change (managed roots are
@@ -310,7 +328,7 @@ func (s *Server) handleUpdateDatabaseHost(w http.ResponseWriter, r *http.Request
 		}
 		return
 	}
-	s.audit(r, 0, "dbhost.update", h.Name)
+	s.audit(r, 0, "dbhost.update", detail)
 	writeJSON(w, http.StatusOK, s.checkedHost(r, h))
 }
 

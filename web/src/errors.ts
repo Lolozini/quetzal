@@ -69,6 +69,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   database_host_address_changed: (t) => t("the host's addresses are not the ones approved: reload them and approve again"),
   database_host_fields_required: (t) => t("host, port, adminUser and adminPassword are required for an external host"),
   database_host_full: (t) => t("this database host is full"),
+  database_host_image_superadmin_only: (t) => t("only a superadmin can choose the image of a managed database host"),
   database_host_in_use: (t, p) => t("This host still has {databases} database(s). Delete them first.", p),
   database_host_kind_invalid: (t) => t("kind must be 'external' or 'managed'"),
   database_host_namespace_invalid: (t) => t("namespace must be named \"quetzal-db-<name>\" — Quetzal owns and deletes the namespace of a managed host, so it will not take over one it did not create"),

@@ -89,9 +89,12 @@ do them before:
   its keys, the repository password or the runner image. How many backups are
   kept stays with the permission; a script that sends `PUT /api/backup-config`
   sends the rest as it is stored, and the secrets empty.
+- `database-hosts`: giving a managed host an image other than the panel's
+  default, when it is created or later.
 
 Nothing set earlier is undone. If you delegated one of these permissions, check
-what its holders set: the backup target (a server's Backups tab).
+what its holders set: the backup target (a server's Backups tab)
+and the `image` of each managed database host (`GET /api/database-hosts`).
 
 ## Upgrade with Helm
 
