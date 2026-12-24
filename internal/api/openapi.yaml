@@ -3534,7 +3534,7 @@ components:
       required: [action]
       properties:
         action: { type: string, enum: [start, stop, restart, command, backup] }
-        payload: { type: string, description: "Console command (required for action=command)" }
+        payload: { type: string, maxLength: 4096, description: "Console command (required for action=command)" }
         timeOffset:
           type: integer
           description: "Seconds to wait before this task (after the previous one). Max 86400."
@@ -3546,8 +3546,8 @@ components:
       properties:
         id: { type: integer }
         serverId: { type: integer }
-        name: { type: string }
-        cron: { type: string }
+        name: { type: string, maxLength: 190 }
+        cron: { type: string, maxLength: 256 }
         timezone: { type: string }
         tasks:
           type: array

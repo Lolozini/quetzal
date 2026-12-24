@@ -80,6 +80,22 @@ automatically on startup.
   operation record. Existing orphaned snapshots or previously lost backup
   history are not automatically reconstructed.
 
+## Limits on schedules and templates
+
+Releases after 0.21.5 bound what a schedule and a template hold, well above
+normal use. What was saved before stays, with this difference:
+
+- A schedule over the limits (a name of 190 characters, a cron expression of
+  256, a command of 4096) keeps running, and can be disabled. Any other change
+  asks for it to be shortened first.
+- A regular expression over the limits (2048 bytes, 5000 steps once its
+  repetitions are written out) in a variable's rules is no longer checked, as
+  one that only PHP reads; in a done line, it is no longer looked for, and the
+  server's status says so when no other done line is left. A value longer than
+  32 KiB is refused by a rule that has a regular expression.
+- A variable that an egg writes between quotes in a file patched with the `file`
+  parser loses the quotes of that kind in its value, at the server's next start.
+
 ## Upgrade with Helm
 
 ```sh

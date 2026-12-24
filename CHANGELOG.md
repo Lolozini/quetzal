@@ -51,6 +51,22 @@ releases may include breaking changes).
   minutes with a few servers, to the servers, schedules and backups of the
   others. In the metrics, `quetzal_controller_ticks_total` counts the passes of
   all clusters, and the durations and timestamps are the slowest cluster's.
+- A schedule's name, cron expression and commands have a maximum length (190,
+  256 and 4096 characters), and so have a template's regular expressions (2048
+  bytes, and 5000 steps once their repetitions are written out) and its done
+  lines (100). What is over them is refused when it is saved, with a message
+  that says which; what was saved before is explained in
+  [Limits on schedules and templates](docs/UPGRADE.md#limits-on-schedules-and-templates).
+- Changing when a schedule runs (cron, time zone) or how many of its backups are
+  kept takes the permissions its tasks take, on a disabled schedule too.
+  Disabling or renaming it still takes `schedules` alone.
+- A delay of more than a minute between two tasks of a schedule is waited for in
+  the database, not in the controller's memory, and a server's scheduled
+  commands are sent one at a time.
+- In a config file that an egg patches with the `file` parser, a variable put
+  between quotes loses the quotes of that kind that its value holds.
+- An SFTP path is recorded in the activity and the audit log with at most 256
+  characters of each side, its two ends kept.
 
 ### Fixed
 
@@ -80,6 +96,18 @@ releases may include breaking changes).
   says so.
 - A server without a port, a chat bot's, can be created from the panel: the form
   asked for an in-cluster exposure and did not show the menu that sets it.
+- In proxy mode, an address that holds all the connections or UDP flows it may
+  makes room for a newcomer among those the server is not talking to, as a full
+  proxy does: players behind a load balancer or a filter share one address.
+- A wake callback that the panel is slow to answer no longer holds up the UDP
+  traffic of a server, and one it refuses is tried again at the next connection.
+- The proxy goes on with a port after a passing error of the system, such as no
+  file descriptor left. The port stayed closed until the pod restarted.
+- With PostgreSQL, a file whose name is not valid UTF-8 is recorded in the
+  activity of an SFTP session, and so is what follows it; a busy second no
+  longer holds back what comes after.
+- A `.properties` value that ends with a backslash no longer takes the next line
+  in.
 
 ### Security
 
@@ -89,6 +117,19 @@ releases may include breaking changes).
   namespace of the cluster for the pods that use it, on whatever port for a
   backup target; it is looked up like any name now. On a remote cluster with a
   domain of its own, name a Service `<service>.<namespace>.svc`.
+- The proxy and the wake-only mode keep places for players more strictly: an
+  answer to a server list keeps no connection its place, and a sleeping server
+  of any game lets a newcomer in when many connections wait to be read. Pings
+  answered in a sleeping Bedrock server's place are limited to 20 a second for
+  an address and 200 in all. A proxy that is running keeps its old code until
+  its server next sleeps or is restarted.
+- With the PROXY protocol on, a connection to a port that is not the game's is
+  closed when the client opens it with a PROXY header of its own.
+- What the controller reads from a game's container or a remote cluster to
+  decide on hibernation and to show a crash is bounded in size and time, and a
+  server that does not answer is asked less often.
+- The status of a schedule no longer shows a connection error of the cluster;
+  the controller's log has it.
 
 ## [0.21.5] - 2026-12-12
 
