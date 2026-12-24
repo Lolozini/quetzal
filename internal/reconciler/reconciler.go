@@ -381,11 +381,8 @@ func (r *Reconciler) ensureObjects(ctx context.Context, srv *models.Server, tmpl
 	if err := r.ensureActivator(ctx, srv, tmpl, proxy, drop); err != nil {
 		return failed("activator", err)
 	}
-	// A Service requires at least one port; skip it for portless servers.
-	if len(serverPorts(srv, tmpl)) > 0 {
-		if err := r.ensureService(ctx, srv, tmpl, proxy || drop); err != nil {
-			return failed("Service", err)
-		}
+	if err := r.ensureService(ctx, srv, tmpl, proxy || drop); err != nil {
+		return failed("Service", err)
 	}
 	return sftpErr
 }
@@ -1029,7 +1026,13 @@ func (r *Reconciler) ensureDeployment(ctx context.Context, s *models.Server, t *
 	})
 }
 
+// ensureService publishes the server's ports. A Service takes at least one: a
+// server left with none has no Service, nor the node ports or the load balancer
+// of the one it had.
 func (r *Reconciler) ensureService(ctx context.Context, s *models.Server, t *models.Template, activator bool) error {
+	if len(serverPorts(s, t)) == 0 {
+		return r.deleteIfPresent(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: workloadName, Namespace: s.Namespace}})
+	}
 	return r.applyNodePortService(ctx,
 		func() *corev1.Service { return BuildService(s, t, activator) },
 		func(taken int32) error { return r.moveGamePort(ctx, s, taken) })
