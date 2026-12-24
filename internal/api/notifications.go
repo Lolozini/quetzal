@@ -1,18 +1,23 @@
 package api
 
 import (
+	"cmp"
 	"errors"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/notify"
+	"github.com/lolozini/quetzal/internal/store"
 )
 
 // channelDTO is the API view of a channel: secret config values are never
@@ -121,6 +126,37 @@ func validChannelType(t models.ChannelType) bool {
 	return false
 }
 
+// checkChannelName checks a channel's name as sent: one line, of a length a
+// table and a mail can show.
+func checkChannelName(name string) error {
+	if utf8.RuneCountInString(name) > models.MaxChannelNameLength {
+		return apierr.Newf("name_too_long", apierr.Params{"max": models.MaxChannelNameLength}, "name is longer than %d characters", models.MaxChannelNameLength)
+	}
+	if strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return apierr.New("name_multiline", "name must be a single line of text")
+	}
+	return nil
+}
+
+// checkChannelSettings refuses, among the settings sent, one the channel's type
+// does not have, and one too long to be what it is named.
+func checkChannelSettings(t models.ChannelType, cfg map[string]string) error {
+	for _, k := range slices.Sorted(maps.Keys(cfg)) {
+		if !slices.Contains(models.ChannelConfigKeys[t], k) {
+			if len(k) > 40 {
+				k = k[:40] + "…"
+			}
+			return apierr.Newf("channel_setting_unknown", apierr.Params{"setting": k, "type": t},
+				"%q is not a setting of a channel of type %s: those are %s", k, t, strings.Join(models.ChannelConfigKeys[t], ", "))
+		}
+		if len(cfg[k]) > models.MaxChannelSettingLength {
+			return apierr.Newf("channel_setting_too_long", apierr.Params{"setting": k, "max": models.MaxChannelSettingLength},
+				"%s is longer than %d characters", k, models.MaxChannelSettingLength)
+		}
+	}
+	return nil
+}
+
 // validateChannelConfig checks a channel's settings: the keys its type needs,
 // and, for an email channel on the panel's SMTP server, who it may write to and
 // as whom. serverID is the channel's scope (0 = global), prev its stored
@@ -219,6 +255,10 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 	if !s.authorizeChannelScope(w, r, req.ServerID) {
 		return
 	}
+	if err := cmp.Or(checkChannelName(strings.TrimSpace(req.Name)), checkChannelSettings(req.Type, req.Config)); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	if req.Config == nil {
 		req.Config = map[string]string{}
 	}
@@ -235,6 +275,15 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 		ServerID: req.ServerID, Events: cleanEvents(req.Events),
 	}
 	if err := s.Store.CreateChannel(c, req.Config); err != nil {
+		if errors.Is(err, store.ErrTooManyChannels) {
+			max := store.ChannelLimit(req.ServerID)
+			msg := "this server already has %d notification channels, the most it can have; delete one first"
+			if req.ServerID == 0 {
+				msg = "there are already %d global notification channels, the most there can be; delete one first"
+			}
+			writeErr(w, http.StatusConflict, apierr.Newf("channel_limit_reached", apierr.Params{"max": max}, msg, max))
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "could not create channel")
 		return
 	}
@@ -315,8 +364,19 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 	// fields the caller sent are applied — an omitted "enabled" must not read as
 	// false and silently mute the channel.
 	req := channelRequest{Config: patch.Config}
+	if err := checkChannelSettings(c.Type, patch.Config); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	if patch.Name != nil {
-		c.Name = strings.TrimSpace(*patch.Name)
+		// One kept as it is may be from before the check.
+		if name := strings.TrimSpace(*patch.Name); name != c.Name {
+			if err := checkChannelName(name); err != nil {
+				writeErr(w, http.StatusBadRequest, err)
+				return
+			}
+			c.Name = name
+		}
 	}
 	if patch.Enabled != nil {
 		c.Enabled = *patch.Enabled
@@ -344,7 +404,10 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 		}
 		merged = map[string]string{}
 		for k, v := range existing {
-			merged[k] = v
+			// One the type does not have was accepted once, and never used.
+			if slices.Contains(models.ChannelConfigKeys[c.Type], k) {
+				merged[k] = v
+			}
 		}
 		for k, v := range req.Config {
 			if secretKeys[k] && strings.TrimSpace(v) == "" {
@@ -499,11 +562,11 @@ func (s *Server) handleEventTypes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, models.EventTypes)
 }
 
-// cleanEvents trims and drops empty event-type filters.
+// cleanEvents trims event-type filters, and drops the empty and the repeated.
 func cleanEvents(in []string) []string {
 	var out []string
 	for _, e := range in {
-		if e = strings.TrimSpace(e); e != "" {
+		if e = strings.TrimSpace(e); e != "" && !slices.Contains(out, e) {
 			out = append(out, e)
 		}
 	}

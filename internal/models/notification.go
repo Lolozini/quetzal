@@ -17,6 +17,21 @@ const (
 	ChannelEmail   ChannelType = "email"   // SMTP
 )
 
+// What a notification channel may hold. The dispatcher goes over the enabled
+// channels whenever there is something to deliver. A channel beyond these, made
+// before they were, keeps working.
+const (
+	// MaxChannelsPerServer bounds the channels of one server.
+	MaxChannelsPerServer = 20
+	// MaxGlobalChannels bounds the panel-wide ones, which administrators make.
+	MaxGlobalChannels = 100
+	// MaxChannelNameLength bounds a channel's name, in characters.
+	MaxChannelNameLength = 190
+	// MaxChannelSettingLength bounds each setting, in bytes: a list of some 150
+	// addresses.
+	MaxChannelSettingLength = 4096
+)
+
 // Event types. These mirror the audited actions plus controller-observed
 // lifecycle transitions, and are the values channels filter on.
 const (
@@ -263,12 +278,14 @@ func (e *EventList) Scan(v any) error {
 	return nil
 }
 
-// Config keys per channel type (stored encrypted in ConfigEnc):
-//
-//	discord: url
-//	webhook: url, secret
-//	email:   host, port, username, password, from, to, tls ("starttls"|"tls"|"none")
-//
+// ChannelConfigKeys lists the settings of each channel type, stored encrypted in
+// ConfigEnc. An email channel's tls is "starttls", "tls" or "none".
+var ChannelConfigKeys = map[ChannelType][]string{
+	ChannelDiscord: {"url"},
+	ChannelWebhook: {"url", "secret"},
+	ChannelEmail:   {"host", "port", "username", "password", "from", "replyTo", "to", "tls"},
+}
+
 // SecretConfigKeys lists, per type, the keys that must be masked in API
 // responses (their presence is reported, never their value).
 var SecretConfigKeys = map[ChannelType][]string{

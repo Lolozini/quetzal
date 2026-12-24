@@ -51,6 +51,12 @@ releases may include breaking changes).
   minutes with a few servers, to the servers, schedules and backups of the
   others. In the metrics, `quetzal_controller_ticks_total` counts the passes of
   all clusters, and the durations and timestamps are the slowest cluster's.
+- A server has at most 20 notification channels and the panel 100 global ones, a
+  channel's name at most 190 characters on one line, and each of its settings at
+  most 4096. The API refuses a setting that the channel's type does not have;
+  it stored it and never used it. Channels beyond the limits keep working. The
+  refusals have codes: `channel_limit_reached`, `channel_setting_unknown`,
+  `channel_setting_too_long`.
 
 ### Fixed
 

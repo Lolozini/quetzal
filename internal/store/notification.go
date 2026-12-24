@@ -17,14 +17,42 @@ import (
 
 // ---- Notification channels ----
 
-// CreateChannel stores a channel, encrypting its config map into ConfigEnc.
+// ErrTooManyChannels means the server, or the panel for a global channel,
+// already has as many as it may.
+var ErrTooManyChannels = errors.New("too many notification channels")
+
+// ChannelLimit is how many channels a server may have, or the panel for
+// serverID 0.
+func ChannelLimit(serverID uint) int {
+	if serverID == 0 {
+		return models.MaxGlobalChannels
+	}
+	return models.MaxChannelsPerServer
+}
+
+// CreateChannel stores a channel, encrypting its config map into ConfigEnc,
+// unless there are ChannelLimit of them. The server's row serializes the count
+// across API replicas, as in CreateSchedule.
 func (s *Store) CreateChannel(c *models.NotificationChannel, config map[string]string) error {
 	enc, err := s.SealSecrets(config)
 	if err != nil {
 		return err
 	}
 	c.ConfigEnc = enc
-	return s.db.Create(c).Error
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		var srv []models.Server
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", c.ServerID).Find(&srv).Error; err != nil {
+			return err
+		}
+		var n int64
+		if err := tx.Model(&models.NotificationChannel{}).Where("server_id = ?", c.ServerID).Count(&n).Error; err != nil {
+			return err
+		}
+		if n >= int64(ChannelLimit(c.ServerID)) {
+			return ErrTooManyChannels
+		}
+		return tx.Create(c).Error
+	})
 }
 
 // UpdateChannel persists a channel's metadata and, when config is non-nil,
@@ -90,10 +118,11 @@ func (s *Store) ListChannelsForServer(serverID uint) ([]models.NotificationChann
 }
 
 // EnabledChannels returns all enabled channels, used by the dispatcher to match
-// against an event.
+// against an event. They come without their settings, which only a delivery
+// needs: GetChannel has them.
 func (s *Store) EnabledChannels() ([]models.NotificationChannel, error) {
 	var cs []models.NotificationChannel
-	if err := s.db.Where("enabled = ?", true).Find(&cs).Error; err != nil {
+	if err := s.db.Omit("config_enc").Where("enabled = ?", true).Find(&cs).Error; err != nil {
 		return nil, err
 	}
 	return cs, nil

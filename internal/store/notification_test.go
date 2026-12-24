@@ -150,3 +150,20 @@ func TestLeaseRaceHasOneWinner(t *testing.T) {
 		t.Fatalf("%d replicas won the same lease, want 1", wins.Load())
 	}
 }
+
+// The dispatcher goes over every enabled channel for each event: it gets them
+// without their settings, and reads those of the ones it delivers to.
+func TestEnabledChannelsComeWithoutTheirSettings(t *testing.T) {
+	s := newTestStore(t)
+	c := &models.NotificationChannel{Name: "hook", Type: models.ChannelWebhook, Enabled: true, Events: []string{"server.power"}}
+	if err := s.CreateChannel(c, map[string]string{"url": "http://example.invalid"}); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := s.EnabledChannels()
+	if err != nil || len(cs) != 1 {
+		t.Fatalf("EnabledChannels = %v, %v", cs, err)
+	}
+	if cs[0].ConfigEnc != "" || cs[0].ID != c.ID || len(cs[0].Events) != 1 {
+		t.Errorf("channel = %+v, want all but its settings", cs[0])
+	}
+}
