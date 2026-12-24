@@ -257,6 +257,9 @@ func (p *proxy) forwardIfUp(tc *tcpConn, backendAddr string) {
 		return
 	}
 	defer be.Close()
+	if p.proxyProtocol {
+		client = &withoutProxyHeader{Conn: client}
+	}
 	pipe(client, be, nil, tc)
 }
 

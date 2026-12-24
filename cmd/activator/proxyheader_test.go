@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -89,4 +90,43 @@ func TestAMinecraftPlayersAddressComesBeforeTheHandshake(t *testing.T) {
 		t.Errorf("the server received %x, want the header then the login", b)
 	}
 	_ = c.Close()
+}
+
+// On a port that gets no PROXY header from the activator, one that the client
+// wrote does not reach the game; anything else does, whole, however it is cut.
+func TestAClientsOwnProxyHeaderIsNotPassedOn(t *testing.T) {
+	w, _ := countingWaker()
+	p := &proxy{waker: w, activity: &activity{}, proxyProtocol: true,
+		gate: wakeGate{protocol: "minecraft", gamePort: "25565"}}
+	ln, _ := listen(t)
+	go p.serveTCP(ln, startEcho(t).Addr().String(), "25575")
+	echoed := func(parts ...string) string {
+		c := dialFrom(t, "127.0.0.1", ln.Addr().String())
+		want := 0
+		for _, s := range parts {
+			_, _ = c.Write([]byte(s))
+			want += len(s)
+			time.Sleep(20 * time.Millisecond)
+		}
+		_ = c.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		b := make([]byte, want)
+		n, _ := io.ReadFull(c, b)
+		return string(b[:n])
+	}
+	v2 := string(proxyV2Signature) + "\x21\x11\x00\x0c"
+	for _, header := range [][]string{
+		{"PROXY TCP4 1.2.3.4 5.6.7.8 1 2\r\n"}, {"PRO", "XY TCP4 1.2.3.4 5.6.7.8 1 2\r\n"},
+		{v2}, {v2[:5], v2[5:]},
+	} {
+		if got := echoed(header...); got != "" {
+			t.Errorf("%q reached the game as %q", header, got)
+		}
+	}
+	for _, other := range [][]string{
+		{"PING a longer command\n"}, {"P", "ING"}, {"\r\n\r\nhello"}, {"\x0a\x00\x00\x00auth"}, {"x"},
+	} {
+		if got, want := echoed(other...), strings.Join(other, ""); got != want {
+			t.Errorf("%q reached the game as %q", want, got)
+		}
+	}
 }
