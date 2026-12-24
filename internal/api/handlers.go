@@ -2049,7 +2049,7 @@ func (s *Server) handlePower(w http.ResponseWriter, r *http.Request) {
 	}
 	// A suspended server is frozen by an admin; ordinary power actions are blocked
 	// until an admin lifts the suspension.
-	if srv.DesiredState == models.StateSuspended {
+	if srv.Suspended() {
 		writeCode(w, http.StatusConflict, "server_suspended", "server is suspended by an administrator")
 		return
 	}

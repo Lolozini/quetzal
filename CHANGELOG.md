@@ -104,6 +104,8 @@ releases may include breaking changes).
   but those that stream a file: the account, its rights and the server are read
   then. A reinstall, a restore and a database import also check, in the
   transaction that queues them, that the server was not suspended meanwhile.
+- A server that was suspended stays so for its owner and subusers while it is
+  transferred to another cluster.
 - A server's variable holds at most 32 KiB, and all of them 128 KiB together
   (`variable_too_large`, `variables_too_large`): beyond, its pod no longer fits
   in what Kubernetes stores. A server already over keeps running; its variables

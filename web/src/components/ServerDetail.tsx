@@ -355,7 +355,9 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
 
   // A server an administrator suspended is frozen for everyone else: they may
   // look at it, and the API refuses the rest.
-  const frozen = !!srv && srv.desiredState === "Suspended" && !hasAdminPerm(user, "servers");
+  // A transfer sets the state aside, not the suspension.
+  const suspended = !!srv && (srv.desiredState === "Suspended" || srv.transfer?.prevState === "Suspended");
+  const frozen = suspended && !hasAdminPerm(user, "servers");
   // What this user may do here, as the API decides it: the page used to be the
   // owner's for everyone, hiding the files from a subuser given them and
   // showing power buttons to one without power.

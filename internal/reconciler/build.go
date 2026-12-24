@@ -388,7 +388,7 @@ func BuildDataDeployment(s *models.Server, t *models.Template, systemImage strin
 	// owner/subusers can't reach files over SFTP (the HTTP file API already
 	// refuses them). Admins can still inspect via the HTTP API,
 	// which uses the always-on exec container, so the data-manager stays up.
-	if systemImage != "" && s.SFTP.Enabled && s.DesiredState != models.StateSuspended {
+	if systemImage != "" && s.SFTP.Enabled && !s.Suspended() {
 		containers = append(containers, sftpSidecar(s, t, dataPath))
 		volumes = append(volumes, sftpVolumes()...)
 	}

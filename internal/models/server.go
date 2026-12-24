@@ -329,6 +329,13 @@ func (s *Server) RunImage(ref string) string {
 	return ref
 }
 
+// Suspended reports whether an administrator has suspended the server. A
+// transfer to another cluster holds it stopped meanwhile and gives it its state
+// back at the end; a server suspended before is suspended all along.
+func (s *Server) Suspended() bool {
+	return s.DesiredState == StateSuspended || (s.Transfer != nil && s.Transfer.PrevState == StateSuspended)
+}
+
 // Replicas returns the desired pod replica count. A server runs only when the
 // user wants it Running, it isn't hibernated (scaled to zero on idle), and it
 // is not on the stopping half of a restart.

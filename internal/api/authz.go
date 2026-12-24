@@ -116,7 +116,7 @@ func (s *Server) requireServer(w http.ResponseWriter, r *http.Request, perm stri
 // for abuse could still delete it, data and all, before anyone looked into it,
 // or rotate its backups out one "Backup now" at a time.
 func refuseSuspended(w http.ResponseWriter, u *models.User, srv *models.Server) bool {
-	if srv.DesiredState != models.StateSuspended || u.HasAdminPerm(models.AdminPermServers) {
+	if !srv.Suspended() || u.HasAdminPerm(models.AdminPermServers) {
 		return false
 	}
 	writeCode(w, http.StatusConflict, "server_suspended", "server is suspended by an administrator")

@@ -779,7 +779,7 @@ func (r *Reconciler) ensureSFTP(ctx context.Context, s *models.Server) error {
 	// remains authorized during a transfer. Pod termination is the hard
 	// snapshot barrier even if ConfigMap projection is delayed. Nor does any
 	// while the server is suspended, whether or not its sidecar is gone yet.
-	if s.Transfer != nil || s.DesiredState == models.StateSuspended {
+	if s.Transfer != nil || s.Suspended() {
 		keys = nil
 	}
 	// Each key with the account it belongs to: SFTP lets a key in under its
@@ -812,7 +812,7 @@ func (r *Reconciler) ensureSFTP(ctx context.Context, s *models.Server) error {
 // ensureSFTPService publishes the SFTP sidecar. A suspended server has none:
 // it keeps the port it had and draws no new one.
 func (r *Reconciler) ensureSFTPService(ctx context.Context, s *models.Server) error {
-	if !s.SFTP.Enabled || r.ActivatorImage == "" || s.DesiredState == models.StateSuspended {
+	if !s.SFTP.Enabled || r.ActivatorImage == "" || s.Suspended() {
 		return nil
 	}
 	// Draw the SFTP NodePort from the same pool as the game ports (stable per
