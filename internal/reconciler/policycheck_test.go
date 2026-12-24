@@ -101,8 +101,8 @@ func TestCheckNetworkPoliciesThatCannotTell(t *testing.T) {
 	}
 }
 
-// What a check cut short left is replaced; what is not Quetzal's, or not this
-// instance's, is left alone.
+// What a check cut short left is replaced, another instance's too once its check
+// can no longer be running; what is not Quetzal's is left alone.
 func TestCheckNetworkPoliciesFindsANamespace(t *testing.T) {
 	ns := func(labels map[string]string) *corev1.Namespace {
 		return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: PolicyCheckNamespace, Labels: labels}}
@@ -112,18 +112,43 @@ func TestCheckNetworkPoliciesFindsANamespace(t *testing.T) {
 	if got, err := r.CheckNetworkPolicies(context.Background(), time.Millisecond); err != nil || got != models.PoliciesEnforced {
 		t.Errorf("with a leftover: %q, %v", got, err)
 	}
-	for name, labels := range map[string]map[string]string{
-		"someone else's": nil,
-		"another's":      {managedByLabel: managedByValue, InstanceLabel: "other"},
+	others := func(age time.Duration) *corev1.Namespace {
+		n := ns(map[string]string{managedByLabel: managedByValue, InstanceLabel: "other"})
+		n.CreationTimestamp = metav1.NewTime(time.Now().Add(-age))
+		return n
+	}
+	r.Client = checkCluster(t, "blocked", "open", others(policyCheckLimit+time.Second))
+	if got, err := r.CheckNetworkPolicies(context.Background(), time.Millisecond); err != nil || got != models.PoliciesEnforced {
+		t.Errorf("with what an uninstalled instance left: %q, %v", got, err)
+	}
+	for name, n := range map[string]*corev1.Namespace{
+		"someone else's": ns(nil),
+		"another's":      others(policyCheckLimit - time.Minute),
 	} {
-		cl := checkCluster(t, "blocked", "open", ns(labels))
+		cl := checkCluster(t, "blocked", "open", n)
 		r := &Reconciler{Client: cl, InstanceID: "me", ActivatorImage: "quetzal:test"}
-		if _, err := r.CheckNetworkPolicies(context.Background(), time.Millisecond); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		if _, err := r.CheckNetworkPolicies(ctx, time.Millisecond); err == nil {
 			t.Errorf("%s namespace was used", name)
 		}
+		cancel()
 		if err := cl.Get(context.Background(), client.ObjectKey{Name: PolicyCheckNamespace}, &corev1.Namespace{}); err != nil {
 			t.Errorf("%s namespace: %v", name, err)
 		}
+	}
+}
+
+// Two instances that start together check one after the other.
+func TestCheckNetworkPoliciesWaitsForAnother(t *testing.T) {
+	n := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name: PolicyCheckNamespace, CreationTimestamp: metav1.Now(),
+		Labels: map[string]string{managedByLabel: managedByValue, InstanceLabel: "other"},
+	}}
+	cl := checkCluster(t, "blocked", "open", n)
+	time.AfterFunc(50*time.Millisecond, func() { _ = cl.Delete(context.Background(), n) })
+	r := &Reconciler{Client: cl, InstanceID: "me", ActivatorImage: "quetzal:test"}
+	if got, err := r.CheckNetworkPolicies(context.Background(), time.Millisecond); err != nil || got != models.PoliciesEnforced {
+		t.Errorf("after another instance's check: %q, %v", got, err)
 	}
 }
 

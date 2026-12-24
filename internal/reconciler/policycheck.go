@@ -2,6 +2,7 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -41,6 +42,13 @@ const (
 // policyCheckDeadline bounds the pod: image pull and dials.
 const policyCheckDeadline = 5 * time.Minute
 
+// policyCheckLimit bounds the whole check, so that a namespace older than this
+// is one a check left.
+const policyCheckLimit = policyCheckDeadline + time.Minute
+
+// errPolicyCheckElsewhere is another instance's check, which may be under way.
+var errPolicyCheckElsewhere = errors.New("another instance is checking")
+
 // CheckNetworkPolicies finds out whether the cluster applies NetworkPolicies. A
 // network plugin that does not accepts them all the same, and every server is
 // then open to the others and to the cluster, with nothing to show for it.
@@ -57,14 +65,14 @@ func (r *Reconciler) CheckNetworkPolicies(ctx context.Context, poll time.Duratio
 	if r.ActivatorImage == "" {
 		return "", nil // no image to run it with
 	}
-	ctx, cancel := context.WithTimeout(ctx, policyCheckDeadline+time.Minute)
-	defer cancel()
 	labels := map[string]string{managedByLabel: managedByValue}
 	// One left by a check that was cut short goes away first: a Job is not run
 	// twice, and a namespace being deleted takes nothing new.
 	if err := r.removePolicyCheck(ctx, poll); err != nil {
 		return "", err
 	}
+	ctx, cancel := context.WithTimeout(ctx, policyCheckLimit)
+	defer cancel()
 	if err := r.ensureOwnedNamespace(ctx, PolicyCheckNamespace, labels); err != nil {
 		return "", err
 	}
@@ -131,14 +139,16 @@ func (r *Reconciler) policyCheckResult(ctx context.Context) (said models.PolicyE
 }
 
 // removePolicyCheck deletes a namespace an earlier check left, and waits for it
-// to be gone.
+// to be gone, or for the check of another instance to end.
 func (r *Reconciler) removePolicyCheck(ctx context.Context, poll time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, policyCheckLimit+time.Minute)
+	defer cancel()
 	for {
 		err := r.deletePolicyCheckNamespace(ctx)
 		if apierrors.IsNotFound(err) {
 			return nil
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, errPolicyCheckElsewhere) {
 			return err
 		}
 		if err := sleep(ctx, poll); err != nil {
@@ -147,8 +157,11 @@ func (r *Reconciler) removePolicyCheck(ctx context.Context, poll time.Duration) 
 	}
 }
 
-// deletePolicyCheckNamespace deletes the check's namespace, if it is this
-// instance's, and returns the API's not-found once there is none.
+// deletePolicyCheckNamespace deletes the check's namespace, and returns the API's
+// not-found once there is none. Another instance's is left to it for as long as
+// its check may last. After that nobody else will: an uninstall takes the
+// controller's rights away with it, and so leaves the namespace of a check that
+// was under way.
 func (r *Reconciler) deletePolicyCheckNamespace(ctx context.Context) error {
 	var ns corev1.Namespace
 	if err := r.Client.Get(ctx, client.ObjectKey{Name: PolicyCheckNamespace}, &ns); err != nil {
@@ -157,8 +170,8 @@ func (r *Reconciler) deletePolicyCheckNamespace(ctx context.Context) error {
 	if ns.Labels[managedByLabel] != managedByValue {
 		return fmt.Errorf("namespace %s exists and Quetzal did not make it", PolicyCheckNamespace)
 	}
-	if err := r.checkNamespaceOwner(&ns, nil); err != nil {
-		return err
+	if err := r.checkNamespaceOwner(&ns, nil); err != nil && time.Since(ns.CreationTimestamp.Time) < policyCheckLimit {
+		return fmt.Errorf("%w: %w", errPolicyCheckElsewhere, err)
 	}
 	if ns.DeletionTimestamp != nil {
 		return nil
