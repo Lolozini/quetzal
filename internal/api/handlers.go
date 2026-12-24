@@ -1189,6 +1189,11 @@ func (s *Server) updateServerResources(r *http.Request, srv *models.Server, rsc 
 		if withinQuota, err = resourceQuota(owner, rsc.Memory, rsc.CPU); err != nil {
 			return &httpErr{http.StatusForbidden, err}
 		}
+		// An administrator's servers answer to no quota: what theirs may use is
+		// the limit they set, which a subuser may lower.
+		if owner.HasAdminPerm(models.AdminPermServers) && (raisesLimit(srv.Resources.Memory, rsc.Memory) || raisesLimit(srv.Resources.CPU, rsc.CPU)) {
+			return &httpErr{http.StatusForbidden, apierr.New("limits_owner_only", "only an administrator can raise or remove the memory and CPU limits of an administrator's server")}
+		}
 	}
 	var err error
 	if withinQuota != nil {
@@ -1206,6 +1211,13 @@ func (s *Server) updateServerResources(r *http.Request, srv *models.Server, rsc 
 	srv.Resources = rsc
 	s.audit(r, srv.ID, "server.resources", strings.TrimSpace(rsc.Memory+" "+rsc.CPU))
 	return nil
+}
+
+// raisesLimit reports whether next allows more than cur, a server's current
+// limit. None, or zero, is no limit.
+func raisesLimit(cur, next string) bool {
+	c, n := limitValue(strings.TrimSpace(cur), resource.Nano), limitValue(strings.TrimSpace(next), resource.Nano)
+	return c != 0 && (n == 0 || n > c)
 }
 
 // minMemoryBytes is the smallest memory limit we accept. A bare number is bytes
