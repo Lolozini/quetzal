@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/lolozini/quetzal/internal/models"
 )
 
 func TestAnAdministratorChoosesANodePort(t *testing.T) {
@@ -71,6 +73,21 @@ func TestAnAdministratorChoosesANodePort(t *testing.T) {
 	patch(admin, hers, choose("25565", 29999), http.StatusBadRequest, "node_port_out_of_range")
 	patch(admin, hers, choose("25565", 30011), http.StatusBadRequest, "node_port_out_of_range")
 	patch(admin, hers, choose("1234", 30006), http.StatusBadRequest, "node_port_unknown_port")
+
+	// An administrator of something else is an owner like any other here; the
+	// one of the servers chooses, on a server that is not theirs too.
+	for name, perm := range map[string]string{"ursula": models.AdminPermUsers, "sam": models.AdminPermServers} {
+		role := createRole(t, admin, ts.URL, name+"s", []string{perm, models.AdminPermClusters, models.AdminPermTemplates})
+		createUser(t, admin, ts.URL, map[string]any{"username": name, "password": name + "pw1234"})
+		id := userID(t, admin, ts.URL, name)
+		if r := setUserRole(t, admin, ts.URL, id, &role); r.StatusCode != http.StatusOK {
+			t.Fatalf("give %s a role = %d", name, r.StatusCode)
+		}
+	}
+	ursula, sam := loginAs(t, ts.URL, "ursula", "ursulapw1234"), loginAs(t, ts.URL, "sam", "sampw1234")
+	patch(ursula, create(ursula, "ursulas", 7777), choose("7777", 30007), http.StatusForbidden, "node_ports_admin_only")
+	patch(sam, hers, choose("25575", 30008), http.StatusOK, "")
+	patch(sam, hers, choose("25575", 30005), http.StatusOK, "")
 
 	other := create(admin, "other", 27015)
 	patch(admin, other, choose("27015", 30004), http.StatusConflict, "node_port_taken")

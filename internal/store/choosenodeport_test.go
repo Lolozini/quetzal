@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/lolozini/quetzal/internal/models"
@@ -75,5 +76,69 @@ func TestANodePortSetAsideCanBeChosen(t *testing.T) {
 	st.DB().Model(&models.PortAllocation{}).Count(&n)
 	if n != 1 {
 		t.Errorf("%d pool entries, want the server's alone", n)
+	}
+}
+
+// Several requests at once for one node port: it goes to one server, the
+// others are told it is taken and keep the port they had. On PostgreSQL the
+// transactions run side by side, and the pool's lock is what orders them:
+// without it the unique index fails the losers, with an error that is not
+// ErrNodePortTaken, and the API answers 500.
+func TestOneNodePortChosenAtOnceGoesToOneServer(t *testing.T) {
+	st := newTestStore(t)
+	const lo, hi = 30100, 30140
+	const servers, wanted = 8, int32(30140)
+	expose := models.Expose{Type: models.ExposeNodePort}
+	ports := []models.PortSpec{{Port: 25565, Protocol: "TCP"}}
+	before := map[uint]int32{}
+	for id := uint(1); id <= servers; id++ {
+		got, err := st.SetServerNetworking(id, expose, ports, true, map[int32]int32{25565: lo + int32(id)}, nil, lo, hi)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[id] = got[0].NodePort
+	}
+	errs := make([]error, 2*servers+1)
+	var wg sync.WaitGroup
+	for id := uint(1); id <= servers; id++ {
+		wg.Go(func() {
+			_, errs[id] = st.SetServerNetworking(id, expose, ports, true, map[int32]int32{25565: wanted}, nil, lo, hi)
+		})
+		// And as many servers created meanwhile, which draw theirs from the
+		// rest of the range: one that drew the port wanted would have it rightly.
+		wg.Go(func() {
+			_, errs[servers+id] = st.SetServerNetworking(servers+id, expose, ports, true, nil, nil, lo, wanted-1)
+		})
+	}
+	wg.Wait()
+	var winner uint
+	for id := uint(1); id <= 2*servers; id++ {
+		switch err := errs[id]; {
+		case err == nil && id <= servers && winner != 0:
+			t.Errorf("servers %d and %d both got node port %d", winner, id, wanted)
+		case err == nil && id <= servers:
+			winner = id
+		case err != nil && (id > servers || !errors.Is(err, ErrNodePortTaken)):
+			t.Errorf("server %d: %v, want the port or ErrNodePortTaken", id, err)
+		}
+	}
+	if winner == 0 {
+		t.Fatal("nobody got the node port")
+	}
+	var held []models.PortAllocation
+	if err := st.DB().Order("server_id").Find(&held).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(held) != 2*servers {
+		t.Errorf("%d pool entries, want one for each of the %d servers", len(held), 2*servers)
+	}
+	for _, a := range held {
+		want, had := before[a.ServerID]
+		if a.ServerID == winner {
+			want = wanted
+		}
+		if had && a.NodePort != want {
+			t.Errorf("server %d has node port %d, want %d", a.ServerID, a.NodePort, want)
+		}
 	}
 }
