@@ -1352,7 +1352,7 @@ paths:
         and permissions are rechecked before input and periodically while idle;
         revoked or expired access closes the connection with code 1008.
         An account has at most 20 consoles open: one more receives an `error`
-        message with the code `consoles_too_many`, then close code 1013. An
+        message with the code `console_limit_reached`, then close code 1013. An
         `error` message may carry `code` and `params`, as an Error does.
       responses:
         "101": { description: Switching Protocols (WebSocket) }
@@ -1895,7 +1895,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Backup" }
-        "409": { description: 20 backups of the server already wait (backups_pending_limit_reached) }
+        "409": { description: 20 backups of the server already wait (pending_backup_limit_reached) }
   /api/servers/{id}/backups/{bid}/restore:
     parameters:
       - $ref: "#/components/parameters/ServerId"
@@ -2505,7 +2505,7 @@ paths:
     post:
       tags: [APIKeys]
       summary: Create an API key (token shown once)
-      description: From a signed-in session. An account holds 50 at most (409 `api_key_limit`).
+      description: From a signed-in session. An account holds 50 at most (409 `api_key_limit_reached`).
       requestBody:
         required: true
         content:
@@ -2813,7 +2813,7 @@ components:
         - already_configured
         - already_owner
         - annotations_admin_only
-        - api_key_limit
+        - api_key_limit_reached
         - archive_format_unsupported
         - authentication_required
         - backup_credentials_required
@@ -2828,7 +2828,6 @@ components:
         - backup_target_refused
         - backup_target_superadmin_only
         - backups_not_configured
-        - backups_pending_limit_reached
         - body_unreadable
         - channel_changed
         - channel_limit_reached
@@ -2857,7 +2856,7 @@ components:
         - confirmation_invalid
         - confirmation_not_sent
         - conflict
-        - consoles_too_many
+        - console_limit_reached
         - copy_source_required
         - cpu_invalid
         - cpu_limit_required
@@ -2898,10 +2897,10 @@ components:
         - expose_type_invalid
         - expose_without_ports
         - file_access_changed
-        - file_jobs_too_many
+        - file_job_limit_reached
         - file_name_duplicate
         - file_name_invalid
-        - file_requests_too_many
+        - file_request_limit_reached
         - files_required
         - files_starting
         - files_too_many
@@ -2926,10 +2925,10 @@ components:
         - invalid_request
         - invitation_account_exists
         - invitation_expired
+        - invitation_limit_reached
         - invitation_not_found
         - invitation_not_sent
         - invitation_signup_disabled
-        - invitations_too_many
         - keep_without_wipe
         - key_not_found
         - kubeconfig_invalid
@@ -2958,6 +2957,7 @@ components:
         - owner_only_access
         - password_too_short
         - path_outside_data
+        - pending_backup_limit_reached
         - permission_denied
         - permission_invalid
         - permission_required
@@ -3022,7 +3022,7 @@ components:
         - sftp_unreadable
         - smtp_password_required
         - ssh_key_invalid
-        - ssh_key_limit
+        - ssh_key_limit_reached
         - ssh_key_taken
         - ssh_key_too_large
         - startup_admin_only

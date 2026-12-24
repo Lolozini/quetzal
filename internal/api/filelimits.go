@@ -81,7 +81,7 @@ func (s *Server) fileAuth(next http.HandlerFunc) http.Handler {
 	return s.auth(func(w http.ResponseWriter, r *http.Request) {
 		id := userFrom(r.Context()).ID
 		if !s.work.files.take(id, 1, maxFileRequests) {
-			writeErr(w, http.StatusTooManyRequests, apierr.Newf("file_requests_too_many", apierr.Params{"max": maxFileRequests},
+			writeErr(w, http.StatusTooManyRequests, apierr.Newf("file_request_limit_reached", apierr.Params{"max": maxFileRequests},
 				"you already have %d file operations under way; wait for one to end", maxFileRequests))
 			return
 		}
@@ -102,7 +102,7 @@ func (s *Server) fileJob(w http.ResponseWriter, r *http.Request, srv *models.Ser
 		}
 		s.work.jobs.give(each, 1)
 	}
-	writeErr(w, http.StatusTooManyRequests, apierr.Newf("file_jobs_too_many", apierr.Params{"max": maxFileJobsEach, "total": maxFileJobs},
+	writeErr(w, http.StatusTooManyRequests, apierr.Newf("file_job_limit_reached", apierr.Params{"max": maxFileJobsEach, "total": maxFileJobs},
 		"too many copies, archives or extractions under way on this server: at most %d for an account and %d in all; wait for one to end", maxFileJobsEach, maxFileJobs))
 	return nil, false
 }
@@ -128,7 +128,7 @@ func (s *Server) holdWrite(r *http.Request, n int64) (done func(), ok bool) {
 // consoles open. A browser shows its page nothing of a refused upgrade, so this
 // is said on the socket, which then closes with 1013 ("try again later").
 func refuseConsole(conn *websocket.Conn) {
-	e := apierr.Newf("consoles_too_many", apierr.Params{"max": maxConsoles},
+	e := apierr.Newf("console_limit_reached", apierr.Params{"max": maxConsoles},
 		"you already have %d consoles open; close some, then reload this page", maxConsoles)
 	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	_ = conn.WriteJSON(console.Message{Type: "error", Data: e.Message, Code: e.Code, Params: e.Params})

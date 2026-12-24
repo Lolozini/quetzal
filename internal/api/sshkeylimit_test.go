@@ -13,7 +13,6 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/lolozini/quetzal/internal/models"
-	"github.com/lolozini/quetzal/internal/store"
 )
 
 func TestSSHKeysAreHeldToANumberAndASize(t *testing.T) {
@@ -70,15 +69,15 @@ func TestSSHKeysAreHeldToANumberAndASize(t *testing.T) {
 	if code, why := send(cert); code != http.StatusBadRequest || why != "ssh_key_too_large" {
 		t.Errorf("a 5000-byte key = %d %s, want 400 ssh_key_too_large", code, why)
 	}
-	for i := 1; i < store.MaxSSHKeysPerUser-1; i++ {
+	for i := 1; i < models.MaxSSHKeysPerUser-1; i++ {
 		if err := st.AddSSHKey(&models.SSHKey{UserID: 1, Fingerprint: itoa(uint(i)), PublicKey: "x"}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if code, why := add(small()); code != http.StatusCreated {
-		t.Errorf("key %d = %d %s, want taken", store.MaxSSHKeysPerUser, code, why)
+		t.Errorf("key %d = %d %s, want taken", models.MaxSSHKeysPerUser, code, why)
 	}
-	if code, why := add(small()); code != http.StatusConflict || why != "ssh_key_limit" {
-		t.Errorf("key %d = %d %s, want 409 ssh_key_limit", store.MaxSSHKeysPerUser+1, code, why)
+	if code, why := add(small()); code != http.StatusConflict || why != "ssh_key_limit_reached" {
+		t.Errorf("key %d = %d %s, want 409 ssh_key_limit_reached", models.MaxSSHKeysPerUser+1, code, why)
 	}
 }

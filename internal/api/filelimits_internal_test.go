@@ -63,8 +63,8 @@ func TestFileRequestsAreBoundedByAccount(t *testing.T) {
 		<-started
 	}
 	code, out := send(t, alice, http.MethodGet, h.files("?path="), nil, "")
-	if code != http.StatusTooManyRequests || out["code"] != "file_requests_too_many" || out["params"].(map[string]any)["max"] != float64(maxFileRequests) {
-		t.Errorf("one more = %d %v, want 429 file_requests_too_many with its limit", code, out)
+	if code != http.StatusTooManyRequests || out["code"] != "file_request_limit_reached" || out["params"].(map[string]any)["max"] != float64(maxFileRequests) {
+		t.Errorf("one more = %d %v, want 429 file_request_limit_reached with its limit", code, out)
 	}
 	if code, out := send(t, bc, http.MethodPost, h.files("/mkdir?path=d"), nil, ""); code != http.StatusNoContent {
 		t.Errorf("bob's = %d %v", code, out)
@@ -113,8 +113,8 @@ func TestFileJobsAreBounded(t *testing.T) {
 	refused := func(who string) {
 		t.Helper()
 		for _, j := range jobs {
-			if code, out := send(t, client[who], j.method, h.files(j.path), []byte(j.body), ""); code != http.StatusTooManyRequests || out["code"] != "file_jobs_too_many" {
-				t.Errorf("%s, %s = %d %v, want 429 file_jobs_too_many", who, j.path, code, out)
+			if code, out := send(t, client[who], j.method, h.files(j.path), []byte(j.body), ""); code != http.StatusTooManyRequests || out["code"] != "file_job_limit_reached" {
+				t.Errorf("%s, %s = %d %v, want 429 file_job_limit_reached", who, j.path, code, out)
 			}
 		}
 	}

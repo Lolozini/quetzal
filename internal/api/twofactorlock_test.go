@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lolozini/quetzal/internal/api"
+	"github.com/lolozini/quetzal/internal/auth"
 	"github.com/lolozini/quetzal/internal/ratelimit"
 )
 
@@ -63,9 +64,22 @@ func TestTwoFactorCodesAreCountedUntilOneIsRight(t *testing.T) {
 		t.Errorf("%d wrong codes in the log, want %d", said, n)
 	}
 	// A new password is one the others do not have: the count starts afresh.
-	if r := post(t, owner, ts.URL+"/api/me/password", map[string]string{"oldPassword": "supersecret", "newPassword": "brandnewsecret"}); r.StatusCode != http.StatusNoContent {
-		t.Fatalf("new password = %d", r.StatusCode)
+	// Set as a mail's link does, without a code.
+	setPassword := func(password string) {
+		t.Helper()
+		u, err := panel.Store.GetUserByUsername("admin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash, err := auth.HashPassword(password)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := panel.Store.ResetUserPassword(u.ID, hash, u.PasswordHash); err != nil {
+			t.Fatal(err)
+		}
 	}
+	setPassword("brandnewsecret")
 	if code := login(browser(), "brandnewsecret", wrong); code != http.StatusUnauthorized {
 		t.Errorf("a new browser after a new password = %d, want 401", code)
 	}
@@ -76,9 +90,7 @@ func TestTwoFactorCodesAreCountedUntilOneIsRight(t *testing.T) {
 			taken++
 		}
 		next := "newsecret-" + itoa(uint(i))
-		if r := post(t, owner, ts.URL+"/api/me/password", map[string]string{"oldPassword": password, "newPassword": next}); r.StatusCode != http.StatusNoContent {
-			t.Fatalf("new password = %d", r.StatusCode)
-		}
+		setPassword(next)
 		password = next
 	}
 	if taken > 100 {

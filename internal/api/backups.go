@@ -307,7 +307,7 @@ func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
 	b := &models.Backup{ServerID: srv.ID, Direction: models.DirBackup, Phase: models.BackupPending}
 	if err := s.Store.CreateBackup(b); err != nil {
 		if errors.Is(err, store.ErrTooManyBackupsPending) {
-			writeErr(w, http.StatusConflict, apierr.Newf("backups_pending_limit_reached", apierr.Params{"max": models.MaxPendingBackups},
+			writeErr(w, http.StatusConflict, apierr.Newf("pending_backup_limit_reached", apierr.Params{"max": models.MaxPendingBackups},
 				"%v; wait for one to start, or cancel one", err))
 			return
 		}

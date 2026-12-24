@@ -9,7 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/lolozini/quetzal/internal/store"
+	"github.com/lolozini/quetzal/internal/models"
 )
 
 func createKey(s *Server, r *http.Request) (int, string) {
@@ -43,17 +43,17 @@ func TestAPIKeysAreHeldToANumberAndAName(t *testing.T) {
 			t.Errorf("a name of %d bytes = %d %q, want 400 %s", len(name), status, got, code)
 		}
 	}
-	for i := range store.MaxAPIKeysPerUser {
+	for i := range models.MaxAPIKeysPerUser {
 		if status, code := createKey(s, signedIn(t, s, u, http.MethodPost, `{"name":"`+strings.Repeat("é", 190)+`"}`)); status != http.StatusCreated {
 			t.Fatalf("key %d = %d %q", i+1, status, code)
 		}
 	}
-	if status, code := createKey(s, signedIn(t, s, u, http.MethodPost, `{"name":"one more"}`)); status != http.StatusConflict || code != "api_key_limit" {
-		t.Errorf("one key too many = %d %q, want 409 api_key_limit", status, code)
+	if status, code := createKey(s, signedIn(t, s, u, http.MethodPost, `{"name":"one more"}`)); status != http.StatusConflict || code != "api_key_limit_reached" {
+		t.Errorf("one key too many = %d %q, want 409 api_key_limit_reached", status, code)
 	}
 	keys, _ := s.Store.ListAPIKeysForUser(u.ID)
-	if len(keys) != store.MaxAPIKeysPerUser {
-		t.Fatalf("%d keys, want %d", len(keys), store.MaxAPIKeysPerUser)
+	if len(keys) != models.MaxAPIKeysPerUser {
+		t.Fatalf("%d keys, want %d", len(keys), models.MaxAPIKeysPerUser)
 	}
 	if err := s.Store.DeleteAPIKey(keys[0].ID); err != nil {
 		t.Fatal(err)

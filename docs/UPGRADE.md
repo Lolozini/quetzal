@@ -80,7 +80,31 @@ automatically on startup.
   operation record. Existing orphaned snapshots or previously lost backup
   history are not automatically reconstructed.
 
-## Delegated admin roles after 0.21.5
+## Coming from 0.21.5
+
+This release bounds what an account, a server or a request may take, and gives
+what decides for every tenant to superadmins alone. An install with one
+administrator and no script has little to do.
+
+**Before**: nothing stops the upgrade. If you delegated admin roles, or run
+scripts with an API key, read the two parts about them. Take the database backup
+of [Before you upgrade](#before-you-upgrade).
+
+**During**: the data manager of every server is replaced, which ends the SFTP
+sessions and the file operations under way. Games are not restarted. A server's
+wake-on-connect proxy that is running keeps its old code until the server next
+sleeps or is restarted.
+
+**After**:
+
+- Look at the first backup of your largest servers: backup Jobs now have
+  [limits](#backups-after-0215).
+- Restart your games when it suits you: the limit on what they write outside their
+  volume applies from their next start.
+- On a remote cluster, apply the manifest of the Clusters page again to get the new
+  admission rule. The panel works without it.
+
+### Delegated admin roles after 0.21.5
 
 These actions now take a superadmin, and answer 403 to a scoped admin who could
 do them before:
@@ -101,74 +125,10 @@ what its holders set: the clusters (the audit log's `cluster.create` and
 `cluster.update` say who), the backup target (a server's Backups tab), and the
 `image` and addresses of each database host (`GET /api/database-hosts`).
 
-## New limits after 0.21.5
+`GET /api/events` takes `audit` besides `notifications`: give the role `audit` if a
+script reads it. Channels work as before.
 
-- One variable of a server holds 32 KiB at most, and all of its variables
-  128 KiB together. A server already over keeps its variables and runs as
-  before; an edit of them, or a change of template, is refused until they fit.
-- An account holds 50 SSH keys at most, each of 4 KiB at most. Keys already
-  there stay, beyond the limit too; no other can be added until there are fewer.
-- A game, and an install, writes 10Gi at most outside its server's volume, from
-  its next start on. If a game of yours keeps more than that in `/tmp`, raise
-  the chart's `scratchLimit` with the upgrade.
-
-## Other changes after 0.21.5
-
-- Upgrading replaces the data manager of every server: SFTP sessions and file
-  operations under way end. Games go on.
-- An administrator who holds `notifications` and not `audit` gets a 403 from
-  `GET /api/events`; give the role `audit` if a script reads it. Channels work
-  as before.
-- A client that read the text of a 500, or the address in `cluster_unavailable`
-  and `pod_unreadable`, finds it in the panel's log.
-- A game or a plugin that called something on a node's **public** address --
-  another server's node port, a web server on the same machine -- no longer gets
-  there on a network plugin that let it through. Link the servers (*Reachable
-  servers*), or list the address in `egressAllow`.
-- A subuser with `settings` and not `files` can no longer add options through a
-  variable of the startup command. Whoever may need to is given `files`.
-- Remote clusters: apply the manifest of the Clusters page again to get the new
-  admission rule. The panel works without it.
-- A template imported long ago keeps its default password, Valheim's included:
-  change it in the template, and on the servers made from it.
-  The same goes for API keys: 50 at most.
-- A request has two minutes to arrive, and a file being uploaded may stop for as
-  long.
-
-A script that starts a suspended server through the API gets a 409, as it did,
-and so does one whose request the suspension overtakes. `qctl set-state` still
-lifts a suspension.
-## Backups after 0.21.5
-
-- The Jobs that back up, restore and import have
-  [limits](INSTALL.md#backup-target-s3): 4 GiB of memory for `restic`, 2 GiB for
-  a step on a database, 50 GiB for the dumps of a server's databases together.
-  They had none. A server past one of them is no longer backed up, and the
-  backup's message says why: look at the first backups after the upgrade if you
-  have databases of tens of gigabytes or volumes of many millions of files.
-- A backup, a restore and an import reach the databases of an external host
-  under the host's TLS setting, where they checked no certificate. For a host
-  set to verify, the default, the certificate has to name the **connect
-  address** too, when it is not the administration one; otherwise the backups of
-  the servers with a database there fail with a TLS error. Take a backup of one
-  after the upgrade.
-## Limits on schedules and templates
-
-Releases after 0.21.5 bound what a schedule and a template hold, well above
-normal use. What was saved before stays, with this difference:
-
-- A schedule over the limits (a name of 190 characters, a cron expression of
-  256, a command of 4096) keeps running, and can be disabled. Any other change
-  asks for it to be shortened first.
-- A regular expression over the limits (2048 bytes, 5000 steps once its
-  repetitions are written out) in a variable's rules is no longer checked, as
-  one that only PHP reads; in a done line, it is no longer looked for, and the
-  server's status says so when no other done line is left. A value longer than
-  32 KiB is refused by a rule that has a regular expression.
-- A variable that an egg writes between quotes in a file patched with the `file`
-  parser loses the quotes of that kind in its value, at the server's next start.
-
-## Accounts and API keys after 0.21.5
+### Accounts and API keys after 0.21.5
 
 - **An API key no longer changes who administers the panel, nor its mail.** A
   superadmin's key gets 403 (`session_required_admin`) for the email settings, the
@@ -185,6 +145,75 @@ normal use. What was saved before stays, with this difference:
 - `POST /api/me/password` takes `code` when the account has two-factor on.
 - With a proxy in front of the Ingress that adds to `X-Forwarded-For`, set
   `trustedHops=2` in the chart.
+
+### New limits after 0.21.5
+
+[Limits](LIMITS.md) lists them all. What is already over one stays and works;
+what changes for it:
+
+- A server whose variables are over 32 KiB for one, or 128 KiB together, runs as
+  before; an edit of its variables, or a change of template, is refused until they
+  fit.
+- An account with more than 50 SSH keys, or 50 API keys, keeps them and adds no
+  other until it has fewer.
+- A server with more than 20 notification channels, or a panel with more than 100
+  global ones, keeps them.
+- An amount of memory, CPU or storage over `1Pi` counts as `1Pi`.
+- A game, and an install, writes 10Gi at most outside its server's volume, from its
+  next start on. If a game of yours keeps more than that in `/tmp`, raise the
+  chart's `scratchLimit` with the upgrade.
+
+### Limits on schedules and templates
+
+Releases after 0.21.5 bound what a schedule and a template hold, well above
+normal use. What was saved before stays, with this difference:
+
+- A schedule over the limits (a name of 190 characters, a cron expression of
+  256, a command of 4096) keeps running, and can be disabled. Any other change
+  asks for it to be shortened first.
+- A regular expression over the limits (2048 bytes, 5000 steps once its
+  repetitions are written out) in a variable's rules is no longer checked, as
+  one that only PHP reads; in a done line, it is no longer looked for, and the
+  server's status says so when no other done line is left. A value longer than
+  32 KiB is refused by a rule that has a regular expression.
+- A variable that an egg writes between quotes in a file patched with the `file`
+  parser loses the quotes of that kind in its value, at the server's next start.
+
+### Backups after 0.21.5
+
+- The Jobs that back up, restore and import have
+  [limits](INSTALL.md#backup-target-s3): 4 GiB of memory for `restic`, 2 GiB for
+  a step on a database, 50 GiB for the dumps of a server's databases together.
+  They had none. A server past one of them is no longer backed up, and the
+  backup's message says why: look at the first backups after the upgrade if you
+  have databases of tens of gigabytes or volumes of many millions of files.
+- A backup, a restore and an import reach the databases of an external host
+  under the host's TLS setting, where they checked no certificate. For a host
+  set to verify, the default, the certificate has to name the **connect
+  address** too, when it is not the administration one; otherwise the backups of
+  the servers with a database there fail with a TLS error. Take a backup of one
+  after the upgrade.
+
+### Servers and scripts after 0.21.5
+
+- A game or a plugin that called something on a node's **public** address --
+  another server's node port, a web server on the same machine -- no longer gets
+  there on a network plugin that let it through. Link the servers (*Reachable
+  servers*), or list the address in `egressAllow`.
+- A subuser with `settings` and not `files` can no longer add options through a
+  variable of the startup command. Whoever may need to is given `files`.
+- A template imported long ago keeps its default password, Valheim's included:
+  change it in the template, and on the servers made from it.
+- A server's notification channel stops when the account that chose where it sends
+  loses the server's settings; the panel says so. Channels made before the upgrade
+  go on until their settings next change.
+- A client that read the text of a 500, or the address in `cluster_unavailable` and
+  `pod_unreadable`, finds it in the panel's log.
+- `HEAD` on a file's content or archive answers 405, and a file operation 409
+  (`file_access_changed`) when its account loses the files while it runs.
+- A script that starts a suspended server through the API gets a 409, as it did,
+  and so does one whose request the suspension overtakes. `qctl set-state` still
+  lifts a suspension.
 
 ## Upgrade with Helm
 
@@ -263,22 +292,16 @@ incompatible change refuses to start on it ("the database was migrated by a
 newer version of Quetzal") instead of misreading it. 0.21.5 and earlier do not
 check.
 
-**Restoring a database backup deletes the servers made since it was taken.** The
-controller treats a server's namespace with no row in the database as left over
-from a deleted server, and deletes it, its volume included. After a restore, the
-servers created since the backup are in that case. The controller waits an hour
-from the first time it sees a namespace without a row (`DefaultOrphanGrace`; a
-restart of the controller starts that hour over), logs each one it is waiting
-on, and refuses to collect more than three, and more than a quarter of the
-namespaces, in one pass. It also says so where it will be seen: the panel shows
-administrators with the `servers` permission a banner that names the namespaces
-and how long they have left, and a `namespace.orphaned` event goes to the
-notification channels, once each time the set changes (a channel with no filter
-receives it). That is a safety net, not a plan: before restoring,
-scale the controller to zero (`kubectl scale deploy/quetzal --replicas=0`, which
-also stops the panel), take a backup of any server created since the one you are
-restoring, and bring it back up only once you have checked that the servers you
-expect are in the panel.
+**A restored database does not know the servers made since it was taken.** Their
+namespaces and volumes stay on the cluster, but the panel no longer lists them.
+From 0.21.5 on, the controller collects only the namespaces of servers that this
+database deleted: the others are kept, and named to administrators with the
+`servers` permission in a banner and by a `namespace.orphaned` event, for you to
+delete by hand once you are sure. An earlier version deletes them, volumes
+included, an hour after it first sees them: before restoring a database under one,
+scale the panel to zero (`kubectl scale deploy/quetzal --replicas=0`) and take a
+backup of any server created since. Either way, take that backup if you want to
+make the server again in the panel.
 
 **Going back to 0.21.5 or earlier deletes the backups that a schedule keeps on
 its own.** Those versions know one retention, the panel's, and count every backup
@@ -313,10 +336,7 @@ the changelog entry it points to has the reasons and the exceptions.
 | 0.18.0 | A game's image is looked up again at each start, so a tag that moved upstream (`:latest`) can bring a new game version at the next restart. An owner can no longer switch a server to a load balancer (403). On a cluster whose role cannot relabel namespaces, a server stops until its namespace carries a Pod Security level. |
 | 0.19.0 | A set `QUETZAL_SECRET_KEY` that is not 32 raw characters, 44 of base64 or 64 of hex stops the apiserver, controller and `qctl`. Session cookies are Secure as soon as `ingress.tls` is true (set `secureCookies=true` when TLS ends at a proxy). A namespace without a server row waits an hour before it is collected: read the restore warning above before restoring a database. The controller restarts if it makes no progress for ten minutes. The activator's proxy refuses connections beyond its limits. |
 | 0.20.0 | A script that changed an account's address or password, set up or switched off two-factor, or made or deleted API keys or SFTP keys with an API key gets 403 and must use a session. `PUT /api/me/email` takes `password` (and `code`). A password reset deletes the account's API keys and SFTP keys. The first start with a valid `QUETZAL_SECRET_KEY` seals secrets an instance had written in clear text. |
-| after 0.21.5 | Delegated admin roles lose what gave them every tenant's data; superadmins keep all of it. See [Delegated admin roles after 0.21.5](#delegated-admin-roles-after-0215). Variables and SSH keys are bounded: see [New limits after 0.21.5](#new-limits-after-0215). |
-| Unreleased | SFTP: at most 11 connections and 11 sessions for an account on a server, 16 in all; the data-manager pod of the servers with SFTP on restarts once, not the game. API: an account has at most 32 file operations under way and 3 copies, archives or extractions on a server (429 beyond), and 20 consoles; `HEAD` on a file's content or archive answers 405; a file operation answers 409 `file_access_changed` when its account loses the files while it runs. |
-| after 0.21.5 | Delegated admin roles lose what gave them every tenant's data; superadmins keep all of it. See [Delegated admin roles after 0.21.5](#delegated-admin-roles-after-0215). Variables and SSH keys are bounded: see [New limits after 0.21.5](#new-limits-after-0215), then [Other changes after 0.21.5](#other-changes-after-0215). |
-| after 0.21.5 | Delegated admin roles lose what gave them every tenant's data; superadmins keep all of it. See [Delegated admin roles after 0.21.5](#delegated-admin-roles-after-0215). Variables and SSH keys are bounded: see [New limits after 0.21.5](#new-limits-after-0215). API keys lose the email settings, the security settings and admin roles: see [Accounts and API keys after 0.21.5](#accounts-and-api-keys-after-0215). |
+| after 0.21.5 | See [Coming from 0.21.5](#coming-from-0215): superadmins alone decide what gives every tenant's data, accounts and servers are held to [limits](LIMITS.md), and the data manager of every server is replaced, not the games. |
 
 The per-address limit of 0.19.0 turned players behind a proxy or a NAT away: go to 0.20.0
 rather than stopping at 0.19.0 if you run servers in proxy mode.

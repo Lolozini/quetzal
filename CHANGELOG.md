@@ -57,10 +57,10 @@ releases may include breaking changes).
   128 MiB, so the data-manager pod of the servers with SFTP on restarts once.
 - An account can have 32 file operations under way at once, and 3 copies,
   archives or extractions on one server, which takes 6 in all. One more answers
-  429 with `file_requests_too_many` or `file_jobs_too_many`. `HEAD` on a file's
-  content or archive answers 405: it read the whole file for nobody.
+  429 with `file_request_limit_reached` or `file_job_limit_reached`. `HEAD` on a file's
+  content or archive answers 405.
 - An account can have 20 consoles open; the next one says so and closes
-  (`consoles_too_many`). A console waiting for its server to come up looks for it
+  (`console_limit_reached`). A console waiting for its server to come up looks for it
   every five seconds after the first minute, rather than every second and a half.
 - A server has at most 20 notification channels and the panel 100 global ones, a
   channel's name at most 190 characters on one line, and each of its settings at
@@ -178,9 +178,14 @@ releases may include breaking changes).
 - `GET /api/notifications/channels` lists the global channels, as documented,
   for an administrator who has the `notifications` permission without
   `servers`; it added the servers' own.
+- A server whose SFTP finds no node port left is kept up to date all the same, and says
+  what is missing. A node port refused because another of the panel's servers has not
+  let go of it yet goes back to the pool.
+- A memory or CPU limit made of spaces is read as no limit.
+- An event or an entry of the audit log about a file whose name is not UTF-8 is no
+  longer lost on PostgreSQL. Their text is kept up to 4000 characters.
 - A `$` in `.quetzalignore`, or in the path of an SQL file to import, is a
-  character of the file's name. Kubernetes and restic took it for the start of a
-  variable.
+  character of the file's name.
 - Reading a server's `.quetzalignore` stops at the 32 KiB it may have, where the
   controller read a larger file whole before refusing it. A pipe or a directory
   of that name is not waited on nor taken for a missing list, and a list that is
@@ -225,218 +230,84 @@ releases may include breaking changes).
 
 ### Security
 
-- The Jobs that back up, restore and import reach an external database host
-  under its TLS setting: one set to verify certificates, the default, is
-  verified there too. Its certificate has to name the connect address: read
-  [Backups after 0.21.5](docs/UPGRADE.md#backups-after-0215).
-- The Jobs that back up, restore and import have memory, CPU and disk
-  [limits](docs/INSTALL.md#backup-target-s3): 4 GiB for `restic`, 2 GiB for a
-  step on a database, 50 GiB for the dumps of a server's databases. An operation
-  that meets one fails and names it. Read
-  [Backups after 0.21.5](docs/UPGRADE.md#backups-after-0215) if you have very
-  large databases or volumes.
-- The controller reads the end of a Job's log, at most 1 MiB, and what the
-  queries of an imported SQL file answer is not logged.
-- Suspending a server calls off its backups, restores and imports that have not
-  started. They ran on the suspended server.
-- What a failed backup, restore or import says to someone who only sees the
-  server: neither the database client's error (it takes the `databases`
-  permission), nor the text of `.quetzalignore` (`files`), nor any address of
-  the backup target, one it had before included. The activity log and the
-  notifications say what failed; the databases list and the controller's log say
-  why.
-- A database import is out of reach of the backups' routes, and so takes the
-  `databases` permission to cancel or clear, as it does to start.
-- At most 20 backups of a server may wait to run; one more is refused with
-  `backups_pending_limit_reached`. The controller looks at the first of each
-  server's queue, not at all of it, on every pass.
-- `<service>.<namespace>.svc.<domain>` is taken for a Service only under the
-  cluster's own domain or `cluster.local`. Under any other, as the address of a
-  database host, a backup target or the panel, it opened the way to that
-  namespace of the cluster for the pods that use it, on whatever port for a
-  backup target; it is looked up like any name now. On a remote cluster with a
-  domain of its own, name a Service `<service>.<namespace>.svc`.
-- A memory, CPU or storage amount is at most `1Pi`, and a decimal exponent at
-  most 18 either way; anything beyond is refused with `quantity_out_of_range`
-  before it is computed with. One stored earlier counts as `1Pi`, so its server
-  can be stopped and edited, and its managed database host is still reconciled.
-- Stopping, suspending or putting a server to sleep takes its game down by a
-  write of its own, before the rest of the pass, whatever else of the server is
-  still to be applied. A game that could not be stopped is said to be possibly
-  still running.
-- A suspension ends when an administrator lifts it, and no other way: a start or
-  a stop, from a request or a schedule, is decided on the server's state at the
-  moment it is written.
-- What a request may do is decided once its body has arrived, for every route
-  but those that stream a file: the account, its rights and the server are read
-  then. A reinstall, a restore and a database import also check, in the
-  transaction that queues them, that the server was not suspended meanwhile.
-- A server that was suspended stays so for its owner and subusers while it is
-  transferred to another cluster.
-- A server's variable holds at most 32 KiB, and all of them 128 KiB together
-  (`variable_too_large`, `variables_too_large`): beyond, its pod no longer fits
-  in what Kubernetes stores. A server already over keeps running; its variables
-  are to be shortened the next time they are edited.
-- A memory or CPU limit made of spaces is stored as no limit, and one stored so
-  earlier is read as none.
-- When the setting that requires a second factor cannot be read, an account
-  without one is refused, and SFTP keys stay as they were.
-- An SSH key is added only while the session that adds it lasts: a password
-  reset, which ends the sessions and deletes the keys, leaves none behind it.
-- An account holds at most 50 SSH keys (`ssh_key_limit`), each of 4 KiB at most
-  (`ssh_key_too_large`). Keys already there stay. The keys a server lets in are
-  held to what a ConfigMap takes, every account's first before any account's
-  second.
-- A server whose SFTP finds no node port left in the panel's range is kept up to
-  date all the same, and says what is missing. While a
-  server is suspended, its SFTP lets no key in and draws no port.
-- A node port the cluster refuses because another of the panel's servers has not
-  let go of it yet goes back to the pool. One held by a Service outside Quetzal
-  is set aside, and so stay those set aside before the upgrade.
-- The email settings and the security settings are changed from a signed-in
-  session: an API key gets 403 (`session_required_admin`), as for the rest of
-  what decides who owns an account.
-- The stored password of the mail server is kept for the server it was given
-  for: with another host, port, TLS mode or username, it is to be typed in again
-  (`smtp_password_required`).
-- What an administrator changes of an account (its password, address, quotas,
-  standing, role or second factor), creates or deletes is decided on both
-  accounts as they are at the moment it is written, and only while the
-  administrator's session or key lasts. A field that a request leaves out keeps
-  the value it has then.
-- An account given its first administrator standing, a role or superadmin, starts
-  afresh: its sessions, reset links, API keys and SSH keys end, and an address
-  nobody confirmed is removed. Its owner signs in again with their password and
-  sets their address from their account page.
-- An administrator's reset of a password ends the account's API keys and SSH
-  keys, as a reset by mail does. When an administrator changes an account's
-  address, the one it had gets a mail about it.
-- An API key is made only while the session that asks for it lasts, as an SSH
-  key is. An account holds at most 50 (`api_key_limit`); those already there
-  stay and work. The name of an API key or an SSH key is one line of 190
-  characters at most.
-- Admin roles are created, changed and deleted, and accounts with administrator
-  standing deleted, from a signed-in session: an API key gets 403.
-- An entry of the audit log and an event keep at most 4000 characters of what
-  they say, its start and its end. One about a file whose name is not UTF-8 is no longer lost on
-  PostgreSQL, and one that cannot be recorded is said in the apiserver's log. An
-  account's address is at most 190 characters.
-- A request has two minutes to arrive, and a file being sent may stop for as
-  long; past that the connection is closed. One left idle between two requests is
-  closed after two minutes.
-- A server's activity shows the address of someone invited to it as
-  `c…@example.com`, entries made before the upgrade included. The invitations
-  themselves show it whole, to the server's owner and to administrators.
-- When an account loses `databases` on a server, its access withdrawn or the
-  account deleted, the server's activity and the panel say that it could read
-  the databases' passwords, which stay valid until they are rotated.
-- Access to a server is given, and someone invited to it, only if the caller
-  still owns or administers it when that is written, and it is not suspended.
-- Two-factor comes on with the secret its code was checked against, under the
-  password that was checked: a setup started again, or a password changed, while
-  it is being confirmed gets 409 (`two_factor_changed`). Starting a setup never
-  takes two-factor off.
-- The mails of a password reset are counted by account, three an hour whichever
-  way it is named; a name that is no account's uses none of them up.
-- A server's notification channel on the panel's mail server no longer writes to
-  an address that an account gave itself while the panel could send mail but had
-  no public URL to confirm it by. The account confirms it once there is one.
-  Addresses set before the upgrade, or by an administrator, are not concerned.
-- A confirmation mail that could not be sent is said without the exchange with
-  the mail server, which is in the apiserver's log (`confirmation_not_sent`).
-- The apiserver's log shows a request's path as it was sent, escaped: one request
-  is one line.
-- **Delegated admin roles**: what gives access to every tenant's data takes a
-  superadmin. Scoped admins get 403 for it from now on; read
+Most of these hold what one account, server or request may take, or say less to
+those it does not concern. [Limits](docs/LIMITS.md) lists the numbers, and
+[Coming from 0.21.5](docs/UPGRADE.md#coming-from-0215) what to know before the
+upgrade.
+
+**Administration**
+
+- What decides for every tenant takes a superadmin, no longer a delegated role:
+  the backup target and its keys (`settings`), registering a cluster or replacing
+  its kubeconfig (`clusters`), the image of a managed database host and the address
+  of a host that holds databases (`database-hosts`). Read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)
-  before upgrading a panel that has some.
-  - `settings` no longer sets the backup target: its address, its keys and the
-    repository password join the runner image. The number of backups kept stays.
-  - `clusters` no longer registers a cluster nor replaces its kubeconfig.
-  - `database-hosts` no longer chooses the image of a managed host, new or not:
-    it gets the panel's default. An image chosen by a superadmin is written in
-    the audit log. Nor does it move a host that holds databases to another
-    address.
-- The proxy and the wake-only mode keep places for players more strictly: an
-  answer to a server list keeps no connection its place, and a sleeping server
-  of any game lets a newcomer in when many connections wait to be read. Pings
-  answered in a sleeping Bedrock server's place are limited to 20 a second for
-  an address and 200 in all. A proxy that is running keeps its old code until
-  its server next sleeps or is restarted.
-- With the PROXY protocol on, a connection to a port that is not the game's is
-  closed when the client opens it with a PROXY header of its own.
-- What the controller reads from a game's container or a remote cluster to
-  decide on hibernation and to show a crash is bounded in size and time, and a
-  server that does not answer is asked less often.
-- The status of a schedule no longer shows a connection error of the cluster;
-  the controller's log has it.
-- The default of a template variable that is secret or not viewable, and the
-  template's install script, are given only to accounts with the `templates`
-  permission; others read `hasDefault` and `hasInstall`, and a variable left
-  blank keeps the value it has. The owner of a server no longer reads the
-  value of a variable its template marks as not viewable.
-- What a game and an install write outside the server's volume (`/tmp`, the
-  image's own directories, the console's log) is held to 10Gi each by
-  Kubernetes; it was not bounded, on the disk of the node. The new value
-  `scratchLimit` of the chart changes the limit, or removes it. A game stopped
-  for it says so in its status and its activity. A running server gets the
-  limit at its next start.
-- Two-factor codes given with the right password are counted until one is
-  accepted: after 30 wrong ones in a week, or 100 in a month whatever becomes
-  of the password, new browsers are refused for that account
-  (`two_factor_locked`). A browser that signed in before has a count of its
-  own. Each wrong code is in the audit log (`2fa.failed`).
-- The API documentation page (`/api/docs`) runs the viewer the panel ships, a
-  fixed version of Redoc, and nothing from elsewhere. It works without
-  internet access.
-- A subuser with the `settings` permission and not `files` sets a variable of
-  the startup command to one plain value: where the command does not quote it,
-  a value with a space or a character the shell reads, an empty one, or one
-  that starts as an option is refused (`variable_adds_arguments`), as it could
-  change the command. The owner, administrators and subusers with `files` set
-  it as before.
-- A server's stats take one reading at a time, shared by whoever asks, and of
-  a bounded size.
-- A subuser of an administrator's server can lower its memory and CPU limits,
-  and no longer raise or remove them (`limits_owner_only`).
-- The wake and activity calls of an activator are counted by server, once
-  their token is checked; calls without a good one no longer use up what the
-  others need.
-- The feed of every event (`GET /api/events`) takes the `audit` permission
-  besides `notifications`: it holds what the activity log does.
-- An error behind the panel -- its database, a cluster that does not answer, a
-  URL that leads to a private address -- is described in the panel's log and
-  no longer in the answer, which says so. The code of the error does not
-  change.
-- Game servers no longer reach the public addresses of the cluster's nodes,
-  nor `192.0.0.0/24`, `198.18.0.0/15`, `240.0.0.0/4` and Azure's host agent;
-  the panel's own outgoing requests refuse that last one too. A database host
-  or a backup target at such an address is reached on its port, as at a
-  private one.
-- The data manager, the pod behind the file manager and SFTP, is replaced by
-  an upgrade instead of keeping the version it started with, and has a CPU
-  limit: 2 for files, 1 for SFTP. Games are not restarted.
-- A link between servers (*Reachable servers*) is looked at again when an
-  access to either is revoked or loses `settings`: it ends unless the owner of
-  the server that reaches may change the other. One an administrator made for
-  owners who could not goes too, and is theirs to make again. Both servers'
-  activity says when a link is made or ended.
-- A server is created within the quota its owner has at the moment it is
-  written.
-- A managed database host refuses an existing namespace that Quetzal did not
-  make.
-- The built-in Valheim template has no default password: creating a server
-  asks for one. A template already installed is not changed.
-- Commands typed in the console are kept for the tab and the session, no
-  longer in the browser for good; those kept by an earlier version are
-  deleted.
-- The chart's admission policies, and the manifest for a remote cluster,
-  refuse a Service with `externalIPs` from the panel's account. In the panel's
-  own namespace, they also hold that account to the Secrets of its backup
-  purges, and refuse a Job whose probes or lifecycle hooks name a host.
-- New value `service.externalTrafficPolicy` of the chart, for a panel
-  published by a NodePort or a LoadBalancer: `Local` keeps the addresses of
-  visitors, which sign-in attempts are counted by.
+  if you have such roles.
+- The email settings, the security settings, admin roles and accounts with
+  administrator standing are changed from a signed-in session, not with an API key.
+  The mail server's password is asked for again when the server changes.
+- An account given its first administrator standing starts afresh, and an
+  administrator's reset of a password ends the account's API and SSH keys. An
+  address changed by an administrator is told to the one it replaces.
+- `GET /api/events` takes the `audit` permission besides `notifications`.
+
+**Accounts and sessions**
+
+- What a request may do is decided once its body has arrived, and changes to
+  accounts, access, keys and power are decided again on the rows as they are when
+  they are written.
+- Wrong two-factor codes are counted over a week and a month, by account, and are in
+  the audit log (`2fa.failed`). Two-factor comes on with the secret and the password
+  that were checked.
+- Password reset mails are counted by account. An account holds at most 50 SSH keys
+  and 50 API keys.
+- An account without a second factor is refused when the setting that requires one
+  cannot be read.
+- A request has two minutes to arrive.
+
+**Servers and their subusers**
+
+- Stopping, suspending or putting a server to sleep takes its game down before
+  anything else, whatever of the server cannot be applied. A suspension ends when an
+  administrator lifts it and no other way, holds during a transfer, closes SFTP, and
+  calls off the backups, restores and imports that wait.
+- A subuser with `settings` and not `files` sets a variable of the startup command to
+  one plain value (`variable_adds_arguments`), and one of an administrator's server
+  no longer raises its memory and CPU limits (`limits_owner_only`).
+- A link between servers ends with the access it was made with.
+- Hidden defaults of a template and its install script are given only to those who
+  manage templates. The built-in Valheim template has no default password.
+- Variables, amounts, keys, schedules, channels and templates are held to a size.
+- An activity log shows an invited address as `c…@example.com`, and a backup's or a
+  schedule's error without the addresses behind it. When an account loses
+  `databases`, the server's activity says that it knew their passwords.
+
+**On the cluster**
+
+- What a game and an install write outside the volume is held to 10Gi each
+  (`scratchLimit` of the chart), and backup Jobs and the data manager have limits.
+  The data manager is replaced by an upgrade instead of keeping its first version.
+- Game servers no longer reach the public addresses of the cluster's nodes, nor a few
+  reserved ranges. A database host or a backup target there is reached on its port.
+- `<service>.<namespace>.svc.<domain>` is taken for a Service only under the cluster's
+  own domain or `cluster.local`. On a remote cluster with a domain of its own, name a
+  Service `<service>.<namespace>.svc`.
+- Backup Jobs check the certificate of an external database host set to verify it:
+  read [Backups after 0.21.5](docs/UPGRADE.md#backups-after-0215).
+- A managed database host refuses an existing namespace that Quetzal did not make.
+- The chart's admission policies hold the panel's account to less. New value
+  `service.externalTrafficPolicy`, for a panel published by a NodePort or a
+  LoadBalancer.
+- The wake-on-connect proxy keeps its places for players more strictly, and what the
+  controller reads from a game or a cluster is bounded in size and time.
+
+**The panel's page**
+
+- `/api/docs` runs the viewer the panel ships, and nothing from elsewhere.
+- Commands typed in the console are kept for the tab and the session, no longer in the
+  browser for good.
+- An error behind the panel (its database, a cluster, a private address) is described
+  in the panel's log and no longer in the answer. Its code does not change.
 
 ## [0.21.5] - 2026-12-12
 

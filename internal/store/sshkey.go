@@ -11,12 +11,7 @@ import (
 	"github.com/lolozini/quetzal/internal/models"
 )
 
-// MaxSSHKeysPerUser is how many SSH keys an account holds: far more than one
-// per machine its owner works from, while the keys of everyone with access to a
-// server's files go in one ConfigMap.
-const MaxSSHKeysPerUser = 50
-
-// ErrTooManySSHKeys is an account that holds MaxSSHKeysPerUser keys already.
+// ErrTooManySSHKeys is an account that holds models.MaxSSHKeysPerUser keys already.
 var ErrTooManySSHKeys = errors.New("too many SSH keys on this account")
 
 // AddSSHKey stores a user's SSH public key: ErrDuplicate when they already hold
@@ -56,7 +51,7 @@ func (s *Store) addSSHKey(k *models.SSHKey, allowed func(*gorm.DB) error) error 
 		if err := tx.Model(&models.SSHKey{}).Where("user_id = ?", k.UserID).Count(&held).Error; err != nil {
 			return err
 		}
-		if held >= MaxSSHKeysPerUser {
+		if held >= models.MaxSSHKeysPerUser {
 			return ErrTooManySSHKeys
 		}
 		return tx.Create(k).Error

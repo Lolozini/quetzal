@@ -90,8 +90,8 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Store.CreateAPIKeyFrom(callerOf(r), key); err != nil {
 		if errors.Is(err, store.ErrTooManyAPIKeys) {
-			writeErr(w, http.StatusConflict, apierr.Newf("api_key_limit", apierr.Params{"max": store.MaxAPIKeysPerUser},
-				"this account already has %d API keys, the most it can hold; delete one first", store.MaxAPIKeysPerUser))
+			writeErr(w, http.StatusConflict, apierr.Newf("api_key_limit_reached", apierr.Params{"max": models.MaxAPIKeysPerUser},
+				"this account already has %d API keys, the most it can hold; delete one first", models.MaxAPIKeysPerUser))
 			return
 		}
 		writeRefusal(w, err)

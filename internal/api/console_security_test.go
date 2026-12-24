@@ -99,8 +99,8 @@ func TestConsolesAreBoundedByAccount(t *testing.T) {
 		}
 	}
 	ws, m := open()
-	if m["type"] != "error" || m["code"] != "consoles_too_many" || m["params"].(map[string]any)["max"] != float64(20) {
-		t.Fatalf("one more = %v, want consoles_too_many with its limit", m)
+	if m["type"] != "error" || m["code"] != "console_limit_reached" || m["params"].(map[string]any)["max"] != float64(20) {
+		t.Fatalf("one more = %v, want console_limit_reached with its limit", m)
 	}
 	if _, _, err := ws.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseTryAgainLater) {
 		t.Errorf("then %v, want close 1013", err)

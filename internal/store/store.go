@@ -2507,11 +2507,7 @@ func (s *Store) CreateAPIKey(k *models.APIKey) error {
 	return s.db.Create(k).Error
 }
 
-// MaxAPIKeysPerUser is how many API keys an account holds: far more than one
-// per script its owner runs.
-const MaxAPIKeysPerUser = 50
-
-// ErrTooManyAPIKeys is an account that holds MaxAPIKeysPerUser keys already.
+// ErrTooManyAPIKeys is an account that holds models.MaxAPIKeysPerUser keys already.
 var ErrTooManyAPIKeys = errors.New("too many API keys on this account")
 
 // CreateAPIKeyFrom is CreateAPIKey for the account's holder: ErrCredentialsChanged
@@ -2524,7 +2520,7 @@ func (s *Store) CreateAPIKeyFrom(by Caller, k *models.APIKey) error {
 		if err := tx.db.Model(&models.APIKey{}).Where("user_id = ?", by.UserID).Count(&held).Error; err != nil {
 			return err
 		}
-		if held >= MaxAPIKeysPerUser {
+		if held >= models.MaxAPIKeysPerUser {
 			return ErrTooManyAPIKeys
 		}
 		return tx.CreateAPIKey(k)

@@ -67,7 +67,7 @@ export function Console({ id, phase, visible = true }: { id: number; phase: stri
           else if (m.type === "error") {
             append("err", consoleError(m, t) + "\n");
             // Trying again would be refused again, until the reader acts.
-            if (m.code === "consoles_too_many") stopped = true;
+            if (m.code === "console_limit_reached") stopped = true;
           }
         } catch {
           /* ignore non-JSON frames */

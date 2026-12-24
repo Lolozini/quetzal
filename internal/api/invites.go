@@ -134,7 +134,7 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	} else if n >= maxOpenInvites {
-		writeErr(w, http.StatusConflict, apierr.Newf("invitations_too_many", apierr.Params{"invitations": n}, "this server already has %d open invitations; withdraw some first", n))
+		writeErr(w, http.StatusConflict, apierr.Newf("invitation_limit_reached", apierr.Params{"invitations": n}, "this server already has %d open invitations; withdraw some first", n))
 		return
 	}
 	u := userFrom(r.Context())

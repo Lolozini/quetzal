@@ -85,8 +85,8 @@ func (s *Server) handleAddSSHKey(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, store.ErrTooManySSHKeys) {
-			writeErr(w, http.StatusConflict, apierr.Newf("ssh_key_limit", apierr.Params{"max": store.MaxSSHKeysPerUser},
-				"this account already has %d SSH keys, the most it can hold; delete one first", store.MaxSSHKeysPerUser))
+			writeErr(w, http.StatusConflict, apierr.Newf("ssh_key_limit_reached", apierr.Params{"max": models.MaxSSHKeysPerUser},
+				"this account already has %d SSH keys, the most it can hold; delete one first", models.MaxSSHKeysPerUser))
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "could not store key")

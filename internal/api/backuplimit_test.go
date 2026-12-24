@@ -42,7 +42,7 @@ func TestBackupsWaitUpToALimit(t *testing.T) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&refusal)
 	r.Body.Close()
-	if r.StatusCode != http.StatusConflict || refusal.Code != "backups_pending_limit_reached" || refusal.Params.Max != models.MaxPendingBackups {
+	if r.StatusCode != http.StatusConflict || refusal.Code != "pending_backup_limit_reached" || refusal.Params.Max != models.MaxPendingBackups {
 		t.Errorf("one more = %d %+v", r.StatusCode, refusal)
 	}
 	if code := deleteAs(t, admin, url+"/"+itoa(last.ID)); code != http.StatusNoContent {

@@ -189,12 +189,14 @@ func TestALinkEndsWithTheAccessItTook(t *testing.T) {
 	var role struct{ ID uint }
 	_ = json.NewDecoder(r.Body).Decode(&role)
 	setUserRole(t, admin, ts.URL, bobs.OwnerID, &role.ID)
+	c["bob"] = loginAs(t, ts.URL, "bob", "bobpw1234") // a first role ends the sessions
 	link("bob", bobs)
 	setUserRole(t, admin, ts.URL, bobs.OwnerID, nil)
 	if linked(bobs) {
 		t.Error("the link of a former administrator stands")
 	}
 	setUserRole(t, admin, ts.URL, bobs.OwnerID, &role.ID)
+	c["bob"] = loginAs(t, ts.URL, "bob", "bobpw1234") // a first role ends the sessions
 	link("bob", bobs)
 	doPut(t, admin, ts.URL+"/api/admin-roles/"+itoa(role.ID), map[string]any{"name": "ops", "permissions": []string{"audit"}})
 	if linked(bobs) {

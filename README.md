@@ -96,7 +96,7 @@ and `:vX.Y.Z` (releases; pin one in production).
 
 The full documentation is at **[lolozini.github.io/quetzal](https://lolozini.github.io/quetzal/)**.
 Guides: **[Install](docs/INSTALL.md)** · **[Upgrade](docs/UPGRADE.md)** ·
-**[Troubleshooting](docs/TROUBLESHOOTING.md)** ·
+**[Troubleshooting](docs/TROUBLESHOOTING.md)** · **[Limits](docs/LIMITS.md)** ·
 **[Changelog](CHANGELOG.md)** · all chart options in
 [deploy/quetzal/values.yaml](deploy/quetzal/values.yaml).
 

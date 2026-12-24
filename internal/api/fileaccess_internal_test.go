@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -44,6 +45,16 @@ func (h *uploadHarness) podLookups() <-chan struct{} {
 		return false, nil, nil
 	})
 	return seen
+}
+
+// onPodLookup runs f the first time a request that passed its checks looks for
+// the pod to work in.
+func (h *uploadHarness) onPodLookup(f func()) {
+	var once sync.Once
+	h.s.Clientset.(*fake.Clientset).PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		once.Do(f)
+		return false, nil, nil
+	})
 }
 
 func (h *uploadHarness) files(path string) string {
@@ -104,7 +115,7 @@ func TestAHeldFileRequestIsCheckedAgain(t *testing.T) {
 				mkfile(t, filepath.Join(h.data, "keep.txt"), "kept")
 				mkfile(t, filepath.Join(h.data, "a.tar.gz"), string(archive))
 
-				code, out := sendHeld(t, c, h.podLookups(), op.method, h.files(op.path), []byte(op.body), int64(len(op.body)), func() {
+				change := func() {
 					var err error
 					if end == "revoked" {
 						err = h.st.RevokeAccess(h.srv.ID, bob.ID)
@@ -114,7 +125,17 @@ func TestAHeldFileRequestIsCheckedAgain(t *testing.T) {
 					if err != nil {
 						t.Error(err)
 					}
-				})
+				}
+				var code int
+				var out map[string]any
+				if op.name == "write" {
+					code, out = sendHeld(t, c, h.podLookups(), op.method, h.files(op.path), []byte(op.body), int64(len(op.body)), change)
+				} else {
+					// These wait for their body before they check anything: what is
+					// left is the time it takes to find the pod.
+					h.onPodLookup(change)
+					code, out = send(t, c, op.method, h.files(op.path), []byte(op.body), "application/json")
+				}
 				if code != http.StatusConflict || out["code"] != "file_access_changed" {
 					t.Errorf("answer = %d %v, want 409 file_access_changed", code, out)
 				}
