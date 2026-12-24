@@ -166,6 +166,36 @@ func TestALinkEndsWithTheAccessItTook(t *testing.T) {
 			t.Errorf("carol may change alice's server: %v; her server reaches it: %v", hers, !hers)
 		}
 	}
+	// Nor does it stay because bob lost his access to carol's server first.
+	grant("alice", "bob", backend, "view", "settings")
+	link("bob", carols)
+	if r := doMethod(t, c["carol"], http.MethodDelete, url(carols)+"/access/"+itoa(bobs.OwnerID), nil); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("carol takes it back = %d", r.StatusCode)
+	}
+	revoke()
+	if linked(carols) {
+		t.Error("a link nobody could make any more stands")
+	}
+	// An administrator's own link ends with the role that allowed it.
+	r := post(t, admin, ts.URL+"/api/admin-roles", map[string]any{"name": "ops", "permissions": []string{"servers"}})
+	var role struct{ ID uint }
+	_ = json.NewDecoder(r.Body).Decode(&role)
+	setUserRole(t, admin, ts.URL, bobs.OwnerID, &role.ID)
+	link("bob", bobs)
+	setUserRole(t, admin, ts.URL, bobs.OwnerID, nil)
+	if linked(bobs) {
+		t.Error("the link of a former administrator stands")
+	}
+	// And with the account.
+	grant("alice", "bob", backend, "view", "settings")
+	grant("carol", "bob", carols, "view", "settings")
+	link("bob", carols)
+	if r := doMethod(t, admin, http.MethodDelete, ts.URL+"/api/users/"+itoa(bobs.OwnerID), nil); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete bob = %d", r.StatusCode)
+	}
+	if linked(carols) {
+		t.Error("the link of a deleted account stands")
+	}
 	// Both sides can read what happened.
 	log, err := st.ListAuditForServer(backend.ID, 0, 200)
 	if err != nil {

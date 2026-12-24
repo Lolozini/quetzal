@@ -53,37 +53,82 @@ func (s *Server) checkReaches(r *http.Request, srv *models.Server, want []string
 	return slugs, nil
 }
 
-// closeReaches ends the links to target that user uid's access to it allowed,
-// once that access is gone or no longer covers its settings: from the servers
-// uid owns, or may change the settings of, unless their owner may change
-// target's too. Who made a link is not recorded, so one an administrator made
-// between the same two servers goes with it, and is theirs to make again.
-func (s *Server) closeReaches(r *http.Request, target *models.Server, uid uint) {
-	may := func(id uint) bool {
-		u, err := s.Store.GetUser(id)
-		return err == nil && s.can(u, target, models.PermSettings)
+// mayReach reports whether u may change every one of the servers named.
+func (s *Server) mayReach(u *models.User, slugs []string) bool {
+	for _, slug := range slugs {
+		if target, err := s.Store.GetServerBySlug(slug); err == nil && !s.can(u, target, models.PermSettings) {
+			return false
+		}
 	}
-	if may(uid) {
-		return
-	}
+	return true
+}
+
+// closeReaches ends the links to target that nobody could make any more, once
+// an access that may have made one is gone: a link stands as long as the owner
+// of the server that reaches, or someone given its settings, may change target
+// too. Who made one is not recorded, so a link an administrator made between
+// two servers with no one in common goes at that moment as well, and is theirs
+// to make again.
+func (s *Server) closeReaches(r *http.Request, target *models.Server) {
 	from, err := s.Store.ServersReaching(target.Slug)
 	if err != nil {
-		log.Printf("server %s: list the servers that reach it, after an access to it ended: %v", target.Slug, err)
+		log.Printf("server %s: list the servers that reach it, after an access ended: %v", target.Slug, err)
 		return
 	}
 	for i := range from {
 		srv := &from[i]
-		if srv.OwnerID != uid {
-			acc, err := s.Store.GetServerAccess(srv.ID, uid)
-			if err != nil || !acc.Has(models.PermSettings) || may(srv.OwnerID) {
-				continue
-			}
+		if s.linkStands(srv, target) {
+			continue
 		}
 		if err := s.Store.StopReaching(srv.ID, target.Slug); err != nil {
-			log.Printf("server %s: stop it from reaching %s, after an access to that one ended: %v", srv.Slug, target.Slug, err)
+			log.Printf("server %s: stop it from reaching %s, after an access ended: %v", srv.Slug, target.Slug, err)
 			continue
 		}
 		s.audit(r, srv.ID, "server.reaches", "no longer "+target.Slug)
 		s.audit(r, target.ID, "server.reaches", "no longer reached by "+srv.Slug)
+	}
+}
+
+// linkStands reports whether someone who may change srv may change target.
+func (s *Server) linkStands(srv, target *models.Server) bool {
+	who := []uint{srv.OwnerID}
+	subusers, err := s.Store.ListAccessForServer(srv.ID)
+	if err != nil {
+		log.Printf("server %s: list its subusers: %v", srv.Slug, err)
+	}
+	for i := range subusers {
+		if subusers[i].Has(models.PermSettings) {
+			who = append(who, subusers[i].UserID)
+		}
+	}
+	for _, id := range who {
+		if u, err := s.Store.GetUser(id); err == nil && s.can(u, target, models.PermSettings) {
+			return true
+		}
+	}
+	return false
+}
+
+// linksOf notes the servers that a link user uid may have made leads to, and
+// returns what looks at those links again once the account has changed: it is
+// deleted, or no longer an administrator.
+func (s *Server) linksOf(uid uint) func(*http.Request) {
+	srvs, err := s.Store.SearchAccessibleServers(uid, "")
+	if err != nil {
+		log.Printf("user %d: list their servers: %v", uid, err)
+	}
+	slugs := map[string]bool{}
+	for i := range srvs {
+		slugs[srvs[i].Slug] = true
+		for _, slug := range srvs[i].Reaches {
+			slugs[slug] = true
+		}
+	}
+	return func(r *http.Request) {
+		for slug := range slugs {
+			if target, err := s.Store.GetServerBySlug(slug); err == nil {
+				s.closeReaches(r, target)
+			}
+		}
 	}
 }

@@ -210,6 +210,7 @@ func (s *Server) handleSetUserAdminRole(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.audit(r, 0, "user.adminrole", detail)
+	s.linksOf(target.ID)(r)
 	updated, _ := s.Store.GetUser(target.ID)
 	writeJSON(w, http.StatusOK, updated)
 }

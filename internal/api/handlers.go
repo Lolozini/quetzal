@@ -1421,6 +1421,18 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 		}
 		srv.Reaches = slugs
 		s.audit(r, srv.ID, "server.reaches", strings.Join(slugs, ", "))
+		// An access that ended between the check and the write did not see
+		// these links.
+		if u, err := s.resolveCurrentUser(r, false); err != nil || !s.mayReach(u, slugs) {
+			for _, slug := range slugs {
+				if target, err := s.Store.GetServerBySlug(slug); err == nil {
+					s.closeReaches(r, target)
+				}
+			}
+			if again, err := s.Store.GetServer(srv.ID); err == nil {
+				srv.Reaches = again.Reaches
+			}
+		}
 	}
 	if req.EULAAccepted != nil {
 		if err := s.Store.UpdateServerEULA(srv.ID, *req.EULAAccepted); err != nil {
