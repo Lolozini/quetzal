@@ -445,7 +445,7 @@ labels it for Pod Security. There the account may only create the Job that
 purges a deleted server's backups and that Job's credentials Secret, and a
 second admission policy, which the chart installs whatever
 `admissionPolicy.enabled` says, refuses it a Deployment there and holds those
-Jobs to the `baseline` checks.
+Jobs to the `baseline` checks, and a third keeps it to those Secrets.
 
 Still treat the namespace it runs in with care: it holds the database, the
 encryption key and every stored credential. If you host for others and want a
@@ -476,6 +476,12 @@ its own beyond its heap. Plan a node for the larger figure if its servers run
 full. A server's install runs within its limits too, with at least 1 GiB and
 one CPU, as Wings gives an installer; one without limits installs without
 them.
+
+**Servers on one node share its kernel, and often a user.** Imported eggs run as
+the same user id, and Linux counts some things by user: on a node that hosts
+several people's servers, raise `fs.inotify.max_user_instances` (128 by default,
+which one server can use up) and `fs.inotify.max_user_watches`, and set the
+kubelet's `podPidsLimit`.
 
 **A suspended server is frozen for everyone but administrators.** Suspending
 one stops it, and until an administrator lifts the suspension its owner and

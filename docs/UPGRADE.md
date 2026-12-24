@@ -112,6 +112,26 @@ what its holders set: the clusters (the audit log's `cluster.create` and
   its next start on. If a game of yours keeps more than that in `/tmp`, raise
   the chart's `scratchLimit` with the upgrade.
 
+## Other changes after 0.21.5
+
+- Upgrading replaces the data manager of every server: SFTP sessions and file
+  operations under way end. Games go on.
+- An administrator who holds `notifications` and not `audit` gets a 403 from
+  `GET /api/events`; give the role `audit` if a script reads it. Channels work
+  as before.
+- A client that read the text of a 500, or the address in `cluster_unavailable`
+  and `pod_unreadable`, finds it in the panel's log.
+- A game or a plugin that called something on a node's **public** address --
+  another server's node port, a web server on the same machine -- no longer gets
+  there on a network plugin that let it through. Link the servers (*Reachable
+  servers*), or list the address in `egressAllow`.
+- A subuser with `settings` and not `files` can no longer add options through a
+  variable of the startup command. Whoever may need to is given `files`.
+- Remote clusters: apply the manifest of the Clusters page again to get the new
+  admission rule. The panel works without it.
+- A template imported long ago keeps its default password, Valheim's included:
+  change it in the template, and on the servers made from it.
+
 A script that starts a suspended server through the API gets a 409, as it did,
 and so does one whose request the suspension overtakes. `qctl set-state` still
 lifts a suspension.
@@ -243,7 +263,7 @@ the changelog entry it points to has the reasons and the exceptions.
 | 0.18.0 | A game's image is looked up again at each start, so a tag that moved upstream (`:latest`) can bring a new game version at the next restart. An owner can no longer switch a server to a load balancer (403). On a cluster whose role cannot relabel namespaces, a server stops until its namespace carries a Pod Security level. |
 | 0.19.0 | A set `QUETZAL_SECRET_KEY` that is not 32 raw characters, 44 of base64 or 64 of hex stops the apiserver, controller and `qctl`. Session cookies are Secure as soon as `ingress.tls` is true (set `secureCookies=true` when TLS ends at a proxy). A namespace without a server row waits an hour before it is collected: read the restore warning above before restoring a database. The controller restarts if it makes no progress for ten minutes. The activator's proxy refuses connections beyond its limits. |
 | 0.20.0 | A script that changed an account's address or password, set up or switched off two-factor, or made or deleted API keys or SFTP keys with an API key gets 403 and must use a session. `PUT /api/me/email` takes `password` (and `code`). A password reset deletes the account's API keys and SFTP keys. The first start with a valid `QUETZAL_SECRET_KEY` seals secrets an instance had written in clear text. |
-| after 0.21.5 | Delegated admin roles lose what gave them every tenant's data; superadmins keep all of it. See [Delegated admin roles after 0.21.5](#delegated-admin-roles-after-0215). Variables and SSH keys are bounded: see [New limits after 0.21.5](#new-limits-after-0215). |
+| after 0.21.5 | Delegated admin roles lose what gave them every tenant's data; superadmins keep all of it. See [Delegated admin roles after 0.21.5](#delegated-admin-roles-after-0215). Variables and SSH keys are bounded: see [New limits after 0.21.5](#new-limits-after-0215), then [Other changes after 0.21.5](#other-changes-after-0215). |
 
 The per-address limit of 0.19.0 turned players behind a proxy or a NAT away: go to 0.20.0
 rather than stopping at 0.19.0 if you run servers in proxy mode.

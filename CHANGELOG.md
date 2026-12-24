@@ -80,6 +80,11 @@ releases may include breaking changes).
   says so.
 - A server without a port, a chat bot's, can be created from the panel: the form
   asked for an in-cluster exposure and did not show the menu that sets it.
+- A variable whose value holds `$$` or `$(NAME)` reaches the game, the install
+  script and the list of files to keep as it was written.
+- Removing the last port of a server removes its Service.
+- In the activity, the two paths of an SFTP rename can be told apart whatever
+  the names hold.
 
 ### Security
 
@@ -162,6 +167,45 @@ releases may include breaking changes).
   that starts as an option is refused (`variable_adds_arguments`), as it could
   change the command. The owner, administrators and subusers with `files` set
   it as before.
+- A server's stats take one reading at a time, shared by whoever asks, and of
+  a bounded size.
+- A subuser of an administrator's server can lower its memory and CPU limits,
+  and no longer raise or remove them (`limits_owner_only`).
+- The wake and activity calls of an activator are counted by server, once
+  their token is checked; calls without a good one no longer use up what the
+  others need.
+- The feed of every event (`GET /api/events`) takes the `audit` permission
+  besides `notifications`: it holds what the activity log does.
+- An error behind the panel -- its database, a cluster that does not answer, a
+  URL that leads to a private address -- is described in the panel's log and
+  no longer in the answer, which says so. The code of the error does not
+  change.
+- Game servers no longer reach the public addresses of the cluster's nodes,
+  nor `192.0.0.0/24`, `198.18.0.0/15`, `240.0.0.0/4` and Azure's host agent;
+  the panel's own outgoing requests refuse that last one too. A database host
+  or a backup target at such an address is reached on its port, as at a
+  private one.
+- The data manager, the pod behind the file manager and SFTP, is replaced by
+  an upgrade instead of keeping the version it started with, and has a CPU
+  limit: 2 for files, 1 for SFTP. Games are not restarted.
+- A link between servers (*Reachable servers*) ends when the access it was
+  made with does, and both servers' activity says when one is made or ended.
+- A server is created within the quota its owner has at the moment it is
+  written.
+- A managed database host refuses an existing namespace that Quetzal did not
+  make.
+- The built-in Valheim template has no default password: creating a server
+  asks for one. A template already installed is not changed.
+- Commands typed in the console are kept for the tab and the session, no
+  longer in the browser for good; those kept by an earlier version are
+  deleted.
+- The chart's admission policies, and the manifest for a remote cluster,
+  refuse a Service with `externalIPs` from the panel's account. In the panel's
+  own namespace, they also hold that account to the Secrets of its backup
+  purges, and refuse a Job whose probes or lifecycle hooks name a host.
+- New value `service.externalTrafficPolicy` of the chart, for a panel
+  published by a NodePort or a LoadBalancer: `Local` keeps the addresses of
+  visitors, which sign-in attempts are counted by.
 
 ## [0.21.5] - 2026-12-12
 
