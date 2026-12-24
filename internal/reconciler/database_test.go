@@ -10,6 +10,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/lolozini/quetzal/internal/images"
@@ -374,5 +375,50 @@ func TestAManagedDBKeepsTheImageItWasMadeOn(t *testing.T) {
 	}
 	if got := reconciled(); got != images.MariaDB {
 		t.Errorf("a host put back on the panel's image runs %q", got)
+	}
+}
+
+// A host whose Deployment cannot be read is left alone for this pass. Taken for
+// one that has none yet, it would be given this release's digest, and the
+// database everyone is on restarted for an answer the cluster did not give.
+func TestAManagedDBThatCannotBeReadIsLeftAsItIs(t *testing.T) {
+	st := reconStore(t)
+	h := &models.DatabaseHost{Name: "m", Kind: models.DBHostManaged, Image: DefaultMariaDBImage, StorageSize: "1Gi"}
+	if err := st.CreateDatabaseHost(h, "rootpw"); err != nil {
+		t.Fatal(err)
+	}
+	unread := 0 // how many reads of a Deployment fail from now on
+	cl := fakeCluster(interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+		if _, ok := obj.(*appsv1.Deployment); ok && unread > 0 {
+			unread--
+			return errors.New("the API server did not answer")
+		}
+		return c.Get(ctx, key, obj, opts...)
+	}})
+	r := newTestReconciler(cl, st)
+	r.ControlPlaneNamespace = "quetzal"
+	if err := r.ReconcileDatabaseHosts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var dep appsv1.Deployment
+	if !get(t, cl, h.ManagedNamespace(), ManagedDBServiceName, &dep) {
+		t.Fatal("no deployment")
+	}
+	dep.Spec.Template.Spec.Containers[0].Image = DefaultMariaDBImage // made before the digests
+	if err := cl.Update(context.Background(), &dep); err != nil {
+		t.Fatal(err)
+	}
+	unread = 1
+	if err := r.ReconcileDatabaseHosts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if unread != 0 {
+		t.Fatal("the pass did not read the Deployment: this test no longer says anything")
+	}
+	if !get(t, cl, h.ManagedNamespace(), ManagedDBServiceName, &dep) {
+		t.Fatal("the deployment is gone")
+	}
+	if got := dep.Spec.Template.Spec.Containers[0].Image; got != DefaultMariaDBImage {
+		t.Errorf("a host whose deployment could not be read was moved from %s to %s", DefaultMariaDBImage, got)
 	}
 }
