@@ -54,7 +54,9 @@ releases may include breaking changes).
 - A server has at most 20 notification channels and the panel 100 global ones, a
   channel's name at most 190 characters on one line, and each of its settings at
   most 4096. The API refuses a setting that the channel's type does not have;
-  it stored it and never used it. Channels beyond the limits keep working. The
+  it stored it and never used it. Channels beyond the limits keep working, and
+  one whose settings are longer can still be saved as long as those stay as
+  they are. The
   refusals have codes: `channel_limit_reached`, `channel_setting_unknown`,
   `channel_setting_too_long`.
 - Setting up a server's channel on the panel's mail server, an account may have

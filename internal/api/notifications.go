@@ -143,8 +143,10 @@ func checkChannelName(name string) error {
 }
 
 // checkChannelSettings refuses, among the settings sent, one the channel's type
-// does not have, and one too long to be what it is named.
-func checkChannelSettings(t models.ChannelType, cfg map[string]string) error {
+// does not have, and one too long to be what it is named. One sent as it is
+// stored may be from before the limit: the panel sends back every setting it
+// shows, and the channel must still be saved, if only to disable it.
+func checkChannelSettings(t models.ChannelType, cfg, stored map[string]string) error {
 	for _, k := range slices.Sorted(maps.Keys(cfg)) {
 		if !slices.Contains(models.ChannelConfigKeys[t], k) {
 			if len(k) > 40 {
@@ -152,6 +154,9 @@ func checkChannelSettings(t models.ChannelType, cfg map[string]string) error {
 			}
 			return apierr.Newf("channel_setting_unknown", apierr.Params{"setting": k, "type": t},
 				"%q is not a setting of a channel of type %s: those are %s", k, t, strings.Join(models.ChannelConfigKeys[t], ", "))
+		}
+		if kept, ok := stored[k]; ok && kept == cfg[k] {
+			continue
 		}
 		if len(cfg[k]) > models.MaxChannelSettingLength {
 			return apierr.Newf("channel_setting_too_long", apierr.Params{"setting": k, "max": models.MaxChannelSettingLength},
@@ -289,7 +294,7 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 	}) {
 		return
 	}
-	if err := cmp.Or(checkChannelName(strings.TrimSpace(req.Name)), checkChannelSettings(req.Type, req.Config)); err != nil {
+	if err := cmp.Or(checkChannelName(strings.TrimSpace(req.Name)), checkChannelSettings(req.Type, req.Config, nil)); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -413,10 +418,6 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 	// fields the caller sent are applied — an omitted "enabled" must not read as
 	// false and silently mute the channel.
 	req := channelRequest{Config: patch.Config}
-	if err := checkChannelSettings(c.Type, patch.Config); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
 	if patch.Name != nil {
 		// One kept as it is may be from before the check.
 		if name := strings.TrimSpace(*patch.Name); name != c.Name {
@@ -446,6 +447,10 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 		existing, err := s.Store.ChannelConfig(c)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "could not read channel")
+			return
+		}
+		if err := checkChannelSettings(c.Type, req.Config, existing); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
 		secretKeys := map[string]bool{}
