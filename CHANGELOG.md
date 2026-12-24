@@ -33,6 +33,10 @@ releases may include breaking changes).
 - An administrator can choose the node port of a server's port, among the free ones
   of the panel's range, on the server's page (`nodePorts` in
   `PATCH /api/servers/{id}`). It was drawn at random, and could not be changed.
+- The chart can back up the panel's own database, which Quetzal's backups do not
+  hold: `databaseBackup.enabled` adds a CronJob that copies it every night, SQLite
+  or PostgreSQL, to a claim you make and keeps the last seven. Off by default.
+  It also takes the copy to make before an upgrade.
 
 ### Changed
 

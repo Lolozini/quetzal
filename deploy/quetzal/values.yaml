@@ -59,6 +59,30 @@ persistence:
   # onto. The chart then creates no claim, and size/storageClass are ignored.
   existingClaim: ""
 
+# A copy of the panel's own database -- accounts, servers, settings -- on a
+# schedule. Quetzal's backups hold the game servers' files, not this. It goes to
+# a volume of yours: one on the same disk covers a bad upgrade or a mistake, not
+# the loss of that disk. The credentials in it are encrypted with the panel's key
+# (secretKey), which is not in it: keep a copy of that Secret apart.
+databaseBackup:
+  enabled: false
+  schedule: "30 3 * * *"
+  # A time zone name such as Europe/Paris; empty is the cluster's, usually UTC.
+  timeZone: ""
+  # How many copies are kept.
+  keep: 7
+  # Required: the claim the copies go to, which you make (docs/INSTALL.md shows
+  # one). Most storage classes bind it at the first copy only, and helm --wait
+  # would fail the release waiting for that, were it the chart's.
+  existingClaim: ""
+  # PostgreSQL only, and with db.host rather than a DSN: where pg_dump comes
+  # from. It refuses a server of a later major version than its own.
+  postgresImage: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+
 # How long the two append-only tables are kept, in days. 0 keeps everything.
 #
 # Events are the notification outbox and the activity feed: a row per power

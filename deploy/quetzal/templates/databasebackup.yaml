@@ -1,0 +1,216 @@
+{{- /*
+A copy of the panel's own database on a schedule (databaseBackup.enabled), into
+a volume of its own. The panel's image copies SQLite and files what pg_dump
+wrote for PostgreSQL: see DumpPanel in internal/store/dump.go.
+
+The chart does not make that volume's claim: most storage classes bind one when
+a pod first uses it, which is the first copy, and `helm --wait` would wait for
+that and fail the release.
+*/}}
+{{- if .Values.databaseBackup.enabled }}
+{{- $b := .Values.databaseBackup }}
+{{- $sqlite := eq .Values.db.driver "sqlite" }}
+{{- if and $sqlite (not .Values.persistence.enabled) }}
+  {{- fail "databaseBackup copies the SQLite database from its volume, and persistence.enabled=false leaves it none" }}
+{{- end }}
+{{- if not $b.existingClaim }}
+  {{- fail "databaseBackup needs a claim to write to: create one and name it in databaseBackup.existingClaim (see docs/INSTALL.md)" }}
+{{- end }}
+{{- /* pg_dump takes a whole DSN on its command line only, which every process
+of the node can read, password included. */}}
+{{- if and (not $sqlite) (not .Values.db.host) }}
+  {{- fail "databaseBackup needs the PostgreSQL connection field by field: set db.host, and db.existingPasswordSecret or db.password, instead of a DSN" }}
+{{- end }}
+{{- $name := printf "%s-db-backup" (include "quetzal.fullname" . | trunc 42 | trimSuffix "-") }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "quetzal.labels" . | nindent 4 }}
+spec:
+  schedule: {{ $b.schedule | quote }}
+  {{- with $b.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  # Two runs would write one file.
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            # Not the panel's own labels: its Service would send visitors here.
+            {{- include "quetzal.dbBackupLabels" . | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if $sqlite }}
+          # The database's volume is attached to the panel's node.
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      {{- include "quetzal.selectorLabels" . | nindent 22 }}
+          {{- else }}
+          initContainers:
+            - name: pg-dump
+              image: {{ $b.postgresImage | quote }}
+              command:
+                - pg_dump
+                - --format=custom
+                - {{ printf "--file=/backup/.%s-%s.partial" .Release.Namespace (include "quetzal.fullname" .) }}
+              env:
+                {{- include "quetzal.dbEnv" . | nindent 16 }}
+                - name: PGCONNECT_TIMEOUT
+                  value: "30"
+                - name: PGHOST
+                  value: {{ .Values.db.host | quote }}
+                - name: PGPORT
+                  value: {{ .Values.db.port | default 5432 | quote }}
+                - name: PGDATABASE
+                  value: {{ .Values.db.name | quote }}
+                - name: PGUSER
+                  value: {{ .Values.db.user | quote }}
+                {{- if or .Values.db.existingPasswordSecret .Values.db.password }}
+                - name: PGPASSWORD
+                  value: $(QUETZAL_DB_PASSWORD)
+                {{- end }}
+                {{- with .Values.db.sslMode }}
+                - name: PGSSLMODE
+                  value: {{ . | quote }}
+                {{- end }}
+                {{- if .Values.db.sslRootCertSecret }}
+                - name: PGSSLROOTCERT
+                  value: $(QUETZAL_DB_SSLROOTCERT)
+                {{- end }}
+              securityContext:
+                {{- include "quetzal.containerSecurityContext" . | nindent 16 }}
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+                {{- with include "quetzal.dbVolumeMount" . }}{{ . | nindent 16 }}{{ end }}
+              {{- with $b.resources }}
+              resources:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+          {{- end }}
+          containers:
+            - name: backup
+              image: {{ include "quetzal.image" . | quote }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["/usr/local/bin/quetzal-apiserver"]
+              env:
+                {{- include "quetzal.dbEnv" . | nindent 16 }}
+                - name: QUETZAL_DB_DUMP_DIR
+                  value: /backup
+                # The namespace too: panels may share an existingClaim.
+                - name: QUETZAL_DB_DUMP_NAME
+                  value: {{ printf "%s-%s" .Release.Namespace (include "quetzal.fullname" .) | quote }}
+                - name: QUETZAL_DB_DUMP_KEEP
+                  value: {{ $b.keep | quote }}
+              securityContext:
+                {{- include "quetzal.containerSecurityContext" . | nindent 16 }}
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+                - name: tmp
+                  mountPath: /tmp
+                {{- if $sqlite }}
+                # Not read-only: a reader of a database in WAL mode takes its
+                # locks in the files beside it.
+                - name: data
+                  mountPath: /data
+                {{- end }}
+              {{- with $b.resources }}
+              resources:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+          volumes:
+            - name: backup
+              persistentVolumeClaim:
+                claimName: {{ $b.existingClaim | quote }}
+            - name: tmp
+              emptyDir: {}
+            {{- if $sqlite }}
+            - name: data
+              persistentVolumeClaim:
+                claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" (include "quetzal.fullname" .)) }}
+            {{- end }}
+            {{- with .Values.db.sslRootCertSecret }}
+            - name: db-ca
+              secret:
+                secretName: {{ . | quote }}
+            {{- end }}
+          {{- with .Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+---
+# Nobody calls the backup, and it calls nothing but the database.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "quetzal.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "quetzal.dbBackupLabels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  {{- if not $sqlite }}
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+        - ipBlock:
+            cidr: 169.254.0.0/16
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    - to:
+        {{- with $np.database }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        # One at a public address; the panel reaches it as it does the internet.
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml $np.privateRanges | nindent 14 }}
+      ports:
+        - { port: {{ .Values.db.port | default 5432 }}, protocol: TCP }
+    {{- with $np.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- end }}

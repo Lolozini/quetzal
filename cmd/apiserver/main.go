@@ -44,6 +44,20 @@ func main() {
 		log.Fatalf("database settings: %v", err)
 	}
 
+	// The chart's databaseBackup CronJob runs this binary to copy the database.
+	if dir := env("QUETZAL_DB_DUMP_DIR", ""); dir != "" {
+		keep, err := strconv.Atoi(env("QUETZAL_DB_DUMP_KEEP", "7"))
+		if err != nil {
+			log.Fatalf("QUETZAL_DB_DUMP_KEEP: %v", err)
+		}
+		to, err := store.DumpPanel(dbDriver, dbDSN, dir, env("QUETZAL_DB_DUMP_NAME", "quetzal"), keep, time.Now())
+		if err != nil {
+			log.Fatalf("copy the database: %v", err)
+		}
+		log.Printf("the panel's database is copied in %s", to)
+		return
+	}
+
 	secretKey, err := crypto.KeyFromEnv("QUETZAL_SECRET_KEY")
 	if err != nil {
 		log.Fatalf("secret key: %v", err)

@@ -60,6 +60,19 @@
         "existingClaim": { "type": "string" }
       }
     },
+    "databaseBackup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "schedule": { "type": "string", "minLength": 1 },
+        "timeZone": { "type": "string" },
+        "keep": { "type": "integer", "minimum": 1 },
+        "existingClaim": { "type": "string" },
+        "postgresImage": { "type": "string", "minLength": 1 },
+        "resources": { "type": "object" }
+      }
+    },
     "retention": {
       "type": "object",
       "additionalProperties": false,
