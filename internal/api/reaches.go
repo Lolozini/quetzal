@@ -1,6 +1,7 @@
 package api
 
 import (
+	"log"
 	"net/http"
 	"strings"
 
@@ -50,4 +51,39 @@ func (s *Server) checkReaches(r *http.Request, srv *models.Server, want []string
 		return nil, &httpErr{http.StatusBadRequest, apierr.Newf("reach_too_many", apierr.Params{"max": maxReaches}, "a server may reach at most %d others", maxReaches)}
 	}
 	return slugs, nil
+}
+
+// closeReaches ends the links to target that user uid's access to it allowed,
+// once that access is gone or no longer covers its settings: from the servers
+// uid owns, or may change the settings of, unless their owner may change
+// target's too. Who made a link is not recorded, so one an administrator made
+// between the same two servers goes with it, and is theirs to make again.
+func (s *Server) closeReaches(r *http.Request, target *models.Server, uid uint) {
+	may := func(id uint) bool {
+		u, err := s.Store.GetUser(id)
+		return err == nil && s.can(u, target, models.PermSettings)
+	}
+	if may(uid) {
+		return
+	}
+	from, err := s.Store.ServersReaching(target.Slug)
+	if err != nil {
+		log.Printf("server %s: list the servers that reach it, after an access to it ended: %v", target.Slug, err)
+		return
+	}
+	for i := range from {
+		srv := &from[i]
+		if srv.OwnerID != uid {
+			acc, err := s.Store.GetServerAccess(srv.ID, uid)
+			if err != nil || !acc.Has(models.PermSettings) || may(srv.OwnerID) {
+				continue
+			}
+		}
+		if err := s.Store.StopReaching(srv.ID, target.Slug); err != nil {
+			log.Printf("server %s: stop it from reaching %s, after an access to that one ended: %v", srv.Slug, target.Slug, err)
+			continue
+		}
+		s.audit(r, srv.ID, "server.reaches", "no longer "+target.Slug)
+		s.audit(r, target.ID, "server.reaches", "no longer reached by "+srv.Slug)
+	}
 }

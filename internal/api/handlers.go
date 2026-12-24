@@ -1410,6 +1410,15 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		// The other server's owner is told too: its log is where they look.
+		for _, slug := range slugs {
+			if slices.Contains(srv.Reaches, slug) {
+				continue
+			}
+			if target, err := s.Store.GetServerBySlug(slug); err == nil {
+				s.audit(r, target.ID, "server.reaches", "now reached by "+srv.Slug)
+			}
+		}
 		srv.Reaches = slugs
 		s.audit(r, srv.ID, "server.reaches", strings.Join(slugs, ", "))
 	}

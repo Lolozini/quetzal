@@ -640,6 +640,7 @@ func (s *Server) handleGrantAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, srv.ID, "access.grant", target.Username+": "+strings.Join(req.Permissions, ","))
+	s.closeReaches(r, srv, target.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -658,6 +659,7 @@ func (s *Server) handleRevokeAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, srv.ID, "access.revoke", strconv.FormatUint(uint64(uid), 10))
+	s.closeReaches(r, srv, uid)
 	w.WriteHeader(http.StatusNoContent)
 }
 
