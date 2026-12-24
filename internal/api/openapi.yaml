@@ -1829,6 +1829,11 @@ paths:
     put:
       tags: [Backups]
       summary: Set backup configuration (admin)
+      description: >-
+        Requires the settings admin permission, which covers `keepLast`. Only a
+        superadmin sets the target the first time, or changes its address, its
+        keys, the repository password or the runner image; anyone else sends
+        those as they are stored, and the secrets empty.
       requestBody:
         required: true
         content:
@@ -2795,6 +2800,7 @@ components:
         - backup_runner_superadmin_only
         - backup_running
         - backup_target_refused
+        - backup_target_superadmin_only
         - backups_not_configured
         - body_unreadable
         - channel_not_found
@@ -3659,7 +3665,8 @@ components:
         configured: { type: boolean }
         hasCredentials: { type: boolean }
         hasPassword: { type: boolean }
-        editable: { type: boolean, description: The caller may change the target }
+        editable: { type: boolean, description: The caller sees the target and may change keepLast }
+        targetEditable: { type: boolean, description: The caller may change the target itself (a superadmin) }
 
     BackupConfigInput:
       type: object

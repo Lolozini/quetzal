@@ -534,9 +534,11 @@ export interface BackupConfig {
   configured: boolean;
   hasCredentials: boolean;
   hasPassword: boolean;
-  // Whether the caller may change the target (settings admins). Others only
-  // learn whether backups are configured.
+  // Whether the caller sees the target and may change keepLast (settings
+  // admins). Others only learn whether backups are configured.
   editable: boolean;
+  // Whether the caller may change the target itself (superadmins).
+  targetEditable: boolean;
 }
 
 export interface BackupConfigInput {

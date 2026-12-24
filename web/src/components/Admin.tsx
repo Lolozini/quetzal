@@ -790,7 +790,7 @@ function adminPermHelp(t: ReturnType<typeof useT>["t"], key: string): string {
     case "notifications":
       return t("the panel-wide notification channels");
     case "settings":
-      return t("backups and the network settings; the email settings read-only, as changing them is for superadmins");
+      return t("how many backups are kept and the network settings; the backup target and the email settings read-only, as changing them is for superadmins");
     case "audit":
       return t("the panel-wide activity log");
   }

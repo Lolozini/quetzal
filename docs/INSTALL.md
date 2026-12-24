@@ -551,6 +551,13 @@ public URL, which the `settings` permission can read but not write -- whoever
 picks the mail relay reads every password reset link the panel sends, which
 would otherwise be a way to take the superadmin's account.
 
+**Nor does a delegated role reach every tenant's data by a side road.** What
+decides where that data goes, or which code handles it, is the superadmin's:
+
+| Permission | Its holder still manages | Superadmin only |
+|---|---|---|
+| `settings` | how many backups are kept, the network settings | the backup target: its address, keys, repository password and runner image |
+
 **You can require a second factor.** Admin → Two-factor policy sets it to off,
 administrators only, or everyone. Turning it on locks nobody out: a covered
 account still logs in and keeps its session, but reaches only its own profile,

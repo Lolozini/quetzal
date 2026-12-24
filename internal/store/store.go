@@ -1320,6 +1320,12 @@ func (s *Store) SaveBackupConfig(cfg *models.BackupConfig, accessKey, secretKey,
 	return s.db.Save(cfg).Error
 }
 
+// SetBackupKeepLast changes how many backups are kept, and nothing else of the
+// backup configuration.
+func (s *Store) SetBackupKeepLast(n int) error {
+	return s.db.Model(&models.BackupConfig{}).Where("id = ?", backupConfigID).Update("keep_last", n).Error
+}
+
 // BackupSecrets returns the decrypted credentials for the backup config.
 func (s *Store) BackupSecrets(cfg *models.BackupConfig) (accessKey, secretKey, repoPassword string, err error) {
 	if accessKey, err = s.openValue(cfg.AccessKeyEnc); err != nil {

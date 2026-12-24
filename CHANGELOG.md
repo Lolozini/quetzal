@@ -93,6 +93,12 @@ releases may include breaking changes).
   most 18 either way; anything beyond is refused with `quantity_out_of_range`
   before it is computed with. One stored earlier counts as `1Pi`, so its server
   can be stopped and edited.
+- **Delegated admin roles**: what gives access to every tenant's data takes a
+  superadmin. Scoped admins get 403 for it from now on; read
+  [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)
+  before upgrading a panel that has some.
+  - `settings` no longer sets the backup target: its address, its keys and the
+    repository password join the runner image. The number of backups kept stays.
 
 ## [0.21.5] - 2026-12-12
 

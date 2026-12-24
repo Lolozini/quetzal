@@ -34,6 +34,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   backup_runner_superadmin_only: (t) => t("only a superadmin can change the backup runner image"),
   backup_running: (t) => t("this operation is still running; wait for it to finish before deleting it"),
   backup_target_refused: (t, p) => withDetail(t, t("the backup target was refused"), p),
+  backup_target_superadmin_only: (t) => t("only a superadmin can change where backups go, their keys and their password"),
   backups_not_configured: (t) => t("backups are not configured"),
   body_unreadable: (t) => t("could not read body"),
   channel_not_found: (t) => t("channel not found"),

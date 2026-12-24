@@ -22,7 +22,7 @@ export function Backups({ id, readOnly = false, canDatabases = false }: { id: nu
       const [c, bs] = await Promise.all([api.backupConfig(), api.backups(id)]);
       setCfg(c);
       setList(bs);
-      if (!c.configured && c.editable) setShowCfg(true);
+      if (!c.configured && c.targetEditable) setShowCfg(true);
     } catch (e) {
       setError(errorMessage(e, t));
     }
@@ -84,7 +84,7 @@ export function Backups({ id, readOnly = false, canDatabases = false }: { id: nu
       <div className="row">
         <h3>{t("Backups")}</h3>
         <div className="spacer" />
-        {cfg?.editable && (
+        {cfg?.editable && (cfg.configured || cfg.targetEditable) && (
           <button onClick={() => setShowCfg((v) => !v)}>{showCfg ? t("Hide target") : t("Backup target")}</button>
         )}
         {!readOnly && (
@@ -96,7 +96,7 @@ export function Backups({ id, readOnly = false, canDatabases = false }: { id: nu
 
       {cfg && !cfg.configured && (
         <p className="muted">
-          {cfg.editable
+          {cfg.targetEditable
             ? t("No backup target configured yet — set one below to enable backups.")
             : t("Backups are not set up on this panel yet; an administrator has to configure a backup target first.")}
         </p>
@@ -236,6 +236,7 @@ function BackupConfigForm({ cfg, onSaved }: { cfg: BackupConfig | null; onSaved:
   const [saved, setSaved] = useState(false);
   const [warning, setWarning] = useState("");
   const [busy, setBusy] = useState(false);
+  const readOnly = !cfg?.targetEditable;
   const set = (k: keyof BackupConfigInput, v: string | number | boolean) => setF({ ...f, [k]: v });
 
   async function submit(e: FormEvent) {
@@ -258,33 +259,34 @@ function BackupConfigForm({ cfg, onSaved }: { cfg: BackupConfig | null; onSaved:
 
   return (
     <form onSubmit={submit} style={{ borderBottom: "1px solid var(--line)", paddingBottom: 12, marginBottom: 12 }}>
+      {readOnly && <p className="muted">{t("Only a superadmin can change the target. You can change how many snapshots are kept.")}</p>}
       <div className="grid2">
         <div><label htmlFor={`${fieldId}-endpoint`}>{t("S3 endpoint (host:port)")}</label>
-          <input id={`${fieldId}-endpoint`} value={f.endpoint} onChange={(e) => set("endpoint", e.target.value)} placeholder="s3.gra.io.cloud.ovh.net" required /></div>
+          <input id={`${fieldId}-endpoint`} disabled={readOnly} value={f.endpoint} onChange={(e) => set("endpoint", e.target.value)} placeholder="s3.gra.io.cloud.ovh.net" required /></div>
         <div><label htmlFor={`${fieldId}-bucket`}>{t("Bucket")}</label>
-          <input id={`${fieldId}-bucket`} value={f.bucket} onChange={(e) => set("bucket", e.target.value)} placeholder="quetzal-backups" required /></div>
+          <input id={`${fieldId}-bucket`} disabled={readOnly} value={f.bucket} onChange={(e) => set("bucket", e.target.value)} placeholder="quetzal-backups" required /></div>
       </div>
       <div className="grid2">
         <div><label htmlFor={`${fieldId}-prefix`}>{t("Prefix (optional)")}</label>
-          <input id={`${fieldId}-prefix`} value={f.prefix} onChange={(e) => set("prefix", e.target.value)} placeholder="games" /></div>
+          <input id={`${fieldId}-prefix`} disabled={readOnly} value={f.prefix} onChange={(e) => set("prefix", e.target.value)} placeholder="games" /></div>
         <div><label htmlFor={`${fieldId}-region`}>{t("Region (optional)")}</label>
-          <input id={`${fieldId}-region`} value={f.region} onChange={(e) => set("region", e.target.value)} placeholder="gra" /></div>
+          <input id={`${fieldId}-region`} disabled={readOnly} value={f.region} onChange={(e) => set("region", e.target.value)} placeholder="gra" /></div>
       </div>
       <div className="grid2">
         <div><label htmlFor={`${fieldId}-keep-last`}>{t("Keep last (snapshots)")}</label>
           <input id={`${fieldId}-keep-last`} type="number" min={1} value={f.keepLast} onChange={(e) => set("keepLast", Number(e.target.value))} /></div>
         <div><label htmlFor={`${fieldId}-runner-image`}>{t("Runner image (optional, restic 0.17 or later)")}</label>
-          <input id={`${fieldId}-runner-image`} value={f.runnerImage} onChange={(e) => set("runnerImage", e.target.value)} placeholder="restic/restic:0.19.1" /></div>
+          <input id={`${fieldId}-runner-image`} disabled={readOnly} value={f.runnerImage} onChange={(e) => set("runnerImage", e.target.value)} placeholder="restic/restic:0.19.1" /></div>
       </div>
-      <label className="row"><input type="checkbox" style={{ width: "auto" }} checked={f.useSSL} onChange={(e) => set("useSSL", e.target.checked)} />&nbsp;{t("Use TLS (https)")}</label>
+      <label className="row"><input type="checkbox" style={{ width: "auto" }} checked={f.useSSL} disabled={readOnly} onChange={(e) => set("useSSL", e.target.checked)} />&nbsp;{t("Use TLS (https)")}</label>
       <div className="grid2" style={{ marginTop: 8 }}>
         <div><label htmlFor={`${fieldId}-access-key`}>{t("Access key")} {cfg?.hasCredentials ? t("(set — leave blank to keep)") : ""}</label>
-          <input id={`${fieldId}-access-key`} value={f.accessKey ?? ""} autoComplete="off" onChange={(e) => set("accessKey", e.target.value)} /></div>
+          <input id={`${fieldId}-access-key`} disabled={readOnly} value={f.accessKey ?? ""} autoComplete="off" onChange={(e) => set("accessKey", e.target.value)} /></div>
         <div><label htmlFor={`${fieldId}-secret-key`}>{t("Secret key")} {cfg?.hasCredentials ? t("(set — leave blank to keep)") : ""}</label>
-          <input id={`${fieldId}-secret-key`} type="password" value={f.secretKey ?? ""} autoComplete="new-password" onChange={(e) => set("secretKey", e.target.value)} /></div>
+          <input id={`${fieldId}-secret-key`} disabled={readOnly} type="password" value={f.secretKey ?? ""} autoComplete="new-password" onChange={(e) => set("secretKey", e.target.value)} /></div>
       </div>
       <label htmlFor={`${fieldId}-repository-password`}>{t("Repository password")} {cfg?.hasPassword ? t("(set — leave blank to keep)") : t("(restic encryption key)")}</label>
-      <input id={`${fieldId}-repository-password`} type="password" value={f.repoPassword ?? ""} autoComplete="new-password" onChange={(e) => set("repoPassword", e.target.value)} />
+      <input id={`${fieldId}-repository-password`} disabled={readOnly} type="password" value={f.repoPassword ?? ""} autoComplete="new-password" onChange={(e) => set("repoPassword", e.target.value)} />
       {error && <div className="error" role="alert">{error}</div>}
       {saved && !warning && <div className="notice">{t("Backup target saved.")}</div>}
       {warning && (

@@ -14,11 +14,12 @@ const (
 	AdminPermClusters      = "clusters"       // manage the cluster registry
 	AdminPermDatabaseHosts = "database-hosts" // manage database hosts
 	AdminPermNotifications = "notifications"  // manage global notification channels
-	// Backup + network configuration, and reading the email settings. Changing
-	// them is superadmin-only: the relay and the public URL together decide who
+	// Backup retention + network configuration, and reading the backup target and
+	// the email settings. Changing those is superadmin-only: the target receives
+	// every server's data, and the relay and the public URL together decide who
 	// receives a password reset link.
-	AdminPermSettings = "settings" // backup + network config, read-only on email
-	AdminPermAudit    = "audit"    // view the global activity log
+	AdminPermSettings = "settings"
+	AdminPermAudit    = "audit" // view the global activity log
 )
 
 // AllAdminPermissions is the full catalog a role can be granted.

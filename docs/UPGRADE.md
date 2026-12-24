@@ -80,6 +80,19 @@ automatically on startup.
   operation record. Existing orphaned snapshots or previously lost backup
   history are not automatically reconstructed.
 
+## Delegated admin roles after 0.21.5
+
+These actions now take a superadmin, and answer 403 to a scoped admin who could
+do them before:
+
+- `settings`: setting the backup target the first time, or changing its address,
+  its keys, the repository password or the runner image. How many backups are
+  kept stays with the permission; a script that sends `PUT /api/backup-config`
+  sends the rest as it is stored, and the secrets empty.
+
+Nothing set earlier is undone. If you delegated one of these permissions, check
+what its holders set: the backup target (a server's Backups tab).
+
 ## Upgrade with Helm
 
 ```sh
@@ -205,6 +218,7 @@ the changelog entry it points to has the reasons and the exceptions.
 | 0.18.0 | A game's image is looked up again at each start, so a tag that moved upstream (`:latest`) can bring a new game version at the next restart. An owner can no longer switch a server to a load balancer (403). On a cluster whose role cannot relabel namespaces, a server stops until its namespace carries a Pod Security level. |
 | 0.19.0 | A set `QUETZAL_SECRET_KEY` that is not 32 raw characters, 44 of base64 or 64 of hex stops the apiserver, controller and `qctl`. Session cookies are Secure as soon as `ingress.tls` is true (set `secureCookies=true` when TLS ends at a proxy). A namespace without a server row waits an hour before it is collected: read the restore warning above before restoring a database. The controller restarts if it makes no progress for ten minutes. The activator's proxy refuses connections beyond its limits. |
 | 0.20.0 | A script that changed an account's address or password, set up or switched off two-factor, or made or deleted API keys or SFTP keys with an API key gets 403 and must use a session. `PUT /api/me/email` takes `password` (and `code`). A password reset deletes the account's API keys and SFTP keys. The first start with a valid `QUETZAL_SECRET_KEY` seals secrets an instance had written in clear text. |
+| after 0.21.5 | Delegated admin roles lose what gave them every tenant's data; superadmins keep all of it. See [Delegated admin roles after 0.21.5](#delegated-admin-roles-after-0215). |
 
 The per-address limit of 0.19.0 turned players behind a proxy or a NAT away: go to 0.20.0
 rather than stopping at 0.19.0 if you run servers in proxy mode.

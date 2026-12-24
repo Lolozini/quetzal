@@ -237,8 +237,8 @@ export const fr: Record<string, string> = {
   "the cluster registry": "le registre des clusters",
   "database hosts": "les hôtes de bases de données",
   "the panel-wide notification channels": "les canaux de notification du panel",
-  "backups and the network settings; the email settings read-only, as changing them is for superadmins":
-    "les sauvegardes et les réglages réseau ; les réglages e-mail en lecture seule, leur modification étant réservée aux superadmins",
+  "how many backups are kept and the network settings; the backup target and the email settings read-only, as changing them is for superadmins":
+    "le nombre de sauvegardes conservées et les réglages réseau ; la cible des sauvegardes et les réglages e-mail en lecture seule, leur modification étant réservée aux superadmins",
   "the panel-wide activity log": "le journal d’activité du panel",
   none: "aucune",
   Edit: "Modifier",
@@ -1044,6 +1044,9 @@ export const fr: Record<string, string> = {
   "backup not found": "Cette sauvegarde est introuvable.",
   "this backup was made to a backup target the panel no longer uses; it can be restored once that target is set again": "Cette sauvegarde se trouve sur une cible que le panneau n’utilise plus. Elle pourra être restaurée une fois cette cible remise en place.",
   "only a superadmin can change the backup runner image": "Seul un superadmin peut changer l’image qui exécute les sauvegardes.",
+  "only a superadmin can change where backups go, their keys and their password": "Seul un superadmin peut changer la destination des sauvegardes, leurs clés et leur mot de passe.",
+  "Only a superadmin can change the target. You can change how many snapshots are kept.":
+    "Seul un superadmin peut modifier la cible. Vous pouvez changer le nombre d’instantanés conservés.",
   "the backup target was refused": "La cible de sauvegarde a été refusée",
   "channel not found": "Ce canal de notification est introuvable.",
   "Through the panel's mail server, a server's channel writes only to its owner and subusers, and {address} is not one. Give the channel an SMTP server of its own to write to it.": "Par le serveur de messagerie du panneau, le canal d’un serveur n’écrit qu’à son propriétaire et à ses sous-utilisateurs, et {address} n’en fait pas partie. Donnez au canal son propre serveur SMTP pour lui écrire.",
