@@ -92,7 +92,7 @@ releases may include breaking changes).
 - A memory, CPU or storage amount is at most `1Pi`, and a decimal exponent at
   most 18 either way; anything beyond is refused with `quantity_out_of_range`
   before it is computed with. One stored earlier counts as `1Pi`, so its server
-  can be stopped and edited.
+  can be stopped and edited, and its managed database host is still reconciled.
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)

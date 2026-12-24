@@ -2,6 +2,7 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strconv"
@@ -251,7 +252,13 @@ func buildManagedDB(h *models.DatabaseHost, rootPassword, instanceID string) ([]
 	if size == "" {
 		size = "1Gi"
 	}
+	// One stored before sizes were held to a range counts as the most there
+	// is, as a server's does (quantity.MustParseStored): the host is still
+	// reconciled, and its volume, which exists, is left as it is.
 	volume, err := quantity.Parse(size)
+	if errors.Is(err, quantity.ErrRange) {
+		volume, err = quantity.Max(), nil
+	}
 	if err != nil || volume.Sign() <= 0 {
 		return nil, fmt.Errorf("invalid storage size %.64q: expected a positive Kubernetes quantity", size)
 	}
