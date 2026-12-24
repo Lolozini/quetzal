@@ -559,6 +559,22 @@ type ctxKey string
 
 const userCtxKey ctxKey = "user"
 
+// ShareLimits keeps the brute-force counters in the database: they then survive
+// a restart (an upgrade would otherwise hand out a fresh budget) and are shared,
+// so the configured limit stays the limit however many replicas run. The keys
+// are named in docs/INSTALL.md, for whoever has to clear them by hand.
+func (s *Server) ShareLimits() {
+	s.LoginLimiter.Share(s.Store, "login:")
+	s.DeviceLimiter.Share(s.Store, "device:")
+	s.TwoFactorLimiter.Share(s.Store, "2fa:")
+	s.TwoFactorAccountLimiter.Share(s.Store, "2fa-account:")
+	s.AuthIPLimiter.Share(s.Store, "ip:")
+	s.ForgotLimiter.Share(s.Store, "forgot-user:")
+	s.InviteLimiter.Share(s.Store, "invite:")
+	s.ChannelRecipientLimiter.Share(s.Store, "channel-to:")
+	s.SensitiveAuthLimiter.Share(s.Store, "sensitive-auth:")
+}
+
 func (s *Server) auth(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, ok := s.admit(w, r, true)
