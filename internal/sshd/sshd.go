@@ -98,11 +98,14 @@ type Server struct {
 	// connections and sessions count what the authenticated ones hold.
 	connections, sessions *quota
 	mu                    sync.Mutex
-	// conns maps each live connection to the wire form of the key it
-	// authenticated with, so the revoke loop can drop sessions whose key is
-	// no longer authorized.
-	conns map[*ssh.ServerConn]string
+	// conns maps each live connection to what it authenticated with, so the
+	// revoke loop can drop the ones that could not sign in any more.
+	conns map[*ssh.ServerConn]identity
 }
+
+// identity is the key, in wire form, and the account a connection signed in
+// with.
+type identity struct{ key, account string }
 
 // New validates the config and prepares the SSH server config.
 func New(cfg Config) (*Server, error) {
@@ -156,7 +159,7 @@ func New(cfg Config) (*Server, error) {
 		sshConf: sc,
 		done:    make(chan struct{}),
 		ready:   make(chan struct{}),
-		conns:   make(map[*ssh.ServerConn]string),
+		conns:   make(map[*ssh.ServerConn]identity),
 		pending: newPendingConns(cfg.MaxPendingHandshakes),
 
 		connections: newQuota(cfg.MaxPerAccount, cfg.MaxTotal),
@@ -236,17 +239,25 @@ func (s *Server) revokeLoop() {
 	}
 }
 
-// dropRevoked closes any open connection whose authenticated key is no longer
-// returned by AuthorizedKeys (revoked key, or a subuser who lost file access).
+// dropRevoked closes any open connection whose key AuthorizedKeys no longer
+// returns for its account: a revoked key, or a subuser who lost file access. The
+// key may still be another account's; a session going on under the name of the
+// one that lost it would have its changes recorded as that one's.
 func (s *Server) dropRevoked() {
-	authorized := make(map[string]bool)
+	authorized := make(map[string]authkeys.Key)
 	for _, ak := range s.cfg.AuthorizedKeys() {
-		authorized[string(ak.Key.Marshal())] = true
+		authorized[string(ak.Key.Marshal())] = ak
 	}
 	s.mu.Lock()
 	var revoked []*ssh.ServerConn
-	for c, blob := range s.conns {
-		if !authorized[blob] {
+	for c, id := range s.conns {
+		ak, ok := authorized[id.key]
+		if ok {
+			var account string
+			account, ok = ak.Account(id.account)
+			ok = ok && account == id.account
+		}
+		if !ok {
 			revoked = append(revoked, c)
 		}
 	}
@@ -306,7 +317,7 @@ func (s *Server) handleConn(raw net.Conn) {
 		}
 	}
 	s.mu.Lock()
-	s.conns[sconn] = blob
+	s.conns[sconn] = identity{blob, account}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()

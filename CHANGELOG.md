@@ -97,6 +97,8 @@ releases may include breaking changes).
   asks for it, so a very large one no longer takes the SFTP server's memory.
 - SFTP refuses to open or truncate what is not a regular file, a named pipe left
   by the game for one: it waited for the pipe's other end and never came back.
+- An SFTP session ends when the account it signed in as loses its access, even if
+  the same key is another account's too.
 
 ### Security
 
