@@ -81,34 +81,69 @@ func TestSilentConnectionsLeaveRoomForAClient(t *testing.T) {
 }
 
 // Behind a node that forwards the connections all clients have one address: the
-// one that is signing in stays, silent ones go, however many follow it.
-func TestAClientSigningInOutlastsSilentConnections(t *testing.T) {
-	p := newPendingConns(3)
-	var all []*fakeConn
-	admit := func(sent int64) *fakeConn {
-		f := &fakeConn{from: "192.0.2.1:1"}
-		c := &preAuthConn{Conn: f}
+// ones that have stalled go first, one that is signing in stays.
+func TestAClientSigningInOutlastsStalledConnections(t *testing.T) {
+	now := time.Now()
+	conn := func(age time.Duration, sent int64) pendingConn {
+		c := &preAuthConn{Conn: &fakeConn{from: "192.0.2.1:1"}}
 		c.read.Store(sent)
-		if len(all) >= 3 {
-			<-p.slots
+		return pendingConn{c, "192.0.2.1", now.Add(-age)}
+	}
+	signingIn, silent := conn(1500*time.Millisecond, 1500), conn(1200*time.Millisecond, 20)
+	pretending, fresh := conn(6*time.Second, 1500), conn(50*time.Millisecond, 0)
+	for _, c := range []struct {
+		name string
+		open []pendingConn
+		want pendingConn
+	}{
+		{"silent", []pendingConn{signingIn, silent, fresh}, silent},
+		{"begun long ago", []pendingConn{pretending, signingIn, fresh}, pretending},
+		{"none stalled", []pendingConn{signingIn, fresh}, signingIn},
+	} {
+		p := newPendingConns(len(c.open))
+		p.open = append(p.open, c.open...)
+		if got := p.evict(conn(0, 0)); got != c.want.conn {
+			t.Errorf("%s: the wrong connection was cut", c.name)
 		}
-		p.admit(c, nil)
-		all = append(all, f)
-		return f
+		if len(p.open) != len(c.open)-1 {
+			t.Errorf("%s: %d connections kept", c.name, len(p.open))
+		}
 	}
-	client := admit(1500)
-	for range 20 {
-		admit(20) // a version line at most
+}
+
+// Connections that begin their key exchange and stop there leave room as well:
+// the one that comes in is never the one that is cut.
+func TestConnectionsThatStallHalfwayLeaveRoomForAClient(t *testing.T) {
+	srv, dial := startLimited(t, Config{MaxPendingHandshakes: 4, HandshakeTimeout: time.Minute})
+	for range 4 {
+		c, err := net.Dial("tcp", srv.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		// A version line, then the start of a packet that announces more.
+		if _, err := c.Write(append([]byte("SSH-2.0-x\r\n\x00\x00\x40\x00\x04"), make([]byte, 1000)...)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if client.closed {
-		t.Error("the client signing in was cut for a silent connection")
-	}
-	// Bounded all the same when every one of them has begun.
-	for range 3 {
-		admit(1500)
-	}
-	if len(p.open) != 3 {
-		t.Errorf("%d connections kept, want 3", len(p.open))
+	eventually(t, "all four have begun", func() error {
+		srv.pending.mu.Lock()
+		defer srv.pending.mu.Unlock()
+		n := 0
+		for _, c := range srv.pending.open {
+			if c.conn.begun() {
+				n++
+			}
+		}
+		if n != 4 {
+			return fmt.Errorf("%d have", n)
+		}
+		return nil
+	})
+	for i := range 3 {
+		if _, err := dial("alice"); err != nil {
+			t.Fatalf("client %d: %v", i, err)
+		}
 	}
 }
 

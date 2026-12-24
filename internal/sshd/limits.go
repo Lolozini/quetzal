@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // What clients may hold of this server at once. It runs beside the file manager
@@ -34,10 +35,9 @@ const (
 // pendingConns are the connections that have not signed in, oldest first. When
 // they are too many the source that has the most of them loses its oldest: a
 // handshake takes well under a second, so the ones that stay are those that are
-// not going to finish. Among that source's, one that has not begun its key
-// exchange goes first: behind a node that forwards the connections, every client
-// has the node's address, and one that is signing in must outlast the silent
-// ones. Refusing the newcomers instead let whoever came first,
+// not going to finish. Among that source's, one that has stalled goes first:
+// behind a node that forwards the connections, every client has the node's
+// address, and one that is signing in must outlast those that are not. Refusing the newcomers instead let whoever came first,
 // and said nothing, keep everybody out.
 type pendingConns struct {
 	// slots holds one token for each connection being served, those told to
@@ -51,6 +51,19 @@ type pendingConns struct {
 type pendingConn struct {
 	conn   *preAuthConn
 	source string
+	since  time.Time
+}
+
+// A client sends its key exchange at once, and signs in within a few round
+// trips. One that has not after these is stalled.
+const (
+	stalledSilent = time.Second
+	stalledBegun  = 5 * time.Second
+)
+
+func (c pendingConn) stalled(now time.Time) bool {
+	age := now.Sub(c.since)
+	return age > stalledBegun || age > stalledSilent && !c.conn.begun()
 }
 
 func newPendingConns(limit int) *pendingConns {
@@ -58,13 +71,16 @@ func newPendingConns(limit int) *pendingConns {
 }
 
 // admit makes room for c and counts it, or returns false when done is closed.
+// The connection that leaves is one that holds a slot, never c itself: the slot
+// c waits for is on its way.
 func (p *pendingConns) admit(c *preAuthConn, done <-chan struct{}) bool {
+	entry := pendingConn{c, sourceOf(c.RemoteAddr()), time.Now()}
 	p.mu.Lock()
-	p.open = append(p.open, pendingConn{c, sourceOf(c.RemoteAddr())})
 	var evicted *preAuthConn
-	if len(p.open) > cap(p.slots) {
-		evicted = p.evict()
+	if len(p.open) >= cap(p.slots) {
+		evicted = p.evict(entry)
 	}
+	p.open = append(p.open, entry)
 	p.mu.Unlock()
 	if evicted != nil {
 		_ = evicted.Close()
@@ -77,23 +93,25 @@ func (p *pendingConns) admit(c *preAuthConn, done <-chan struct{}) bool {
 	}
 }
 
-// evict takes out a connection of the source that has the most: the oldest that
-// has not begun its key exchange, or the oldest.
-func (p *pendingConns) evict() *preAuthConn {
-	count := map[string]int{}
-	busiest := ""
+// evict takes out, for next to come in, a connection of the source that has the
+// most, next counted: the oldest that has stalled, or the oldest. Which of those
+// that have not stalled have begun is no reason to choose: a client that has
+// just come in has not yet, and would go before others that only pretend to.
+func (p *pendingConns) evict(next pendingConn) *preAuthConn {
+	count := map[string]int{next.source: 1}
 	for _, c := range p.open {
 		count[c.source]++
-		if count[c.source] > count[busiest] {
-			busiest = c.source
-		}
+	}
+	most := 0
+	for _, c := range p.open {
+		most = max(most, count[c.source])
 	}
 	at := -1
-	for i, c := range p.open {
-		if c.source != busiest {
+	for i, c := range p.open { // oldest first
+		if count[c.source] != most {
 			continue
 		}
-		if !c.conn.begun() {
+		if c.stalled(next.since) {
 			at = i
 			break
 		}
