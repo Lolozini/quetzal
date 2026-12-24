@@ -533,10 +533,13 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, err)
 		return
 	}
-	withinQuota, err := creationQuota(owner, req.Memory, req.CPU, storage.Size)
-	if err != nil {
-		writeErr(w, http.StatusForbidden, err)
-		return
+	// Decided on the account as it is when the server is written.
+	withinQuota := func(owner *models.User, owned []models.Server) error {
+		check, err := creationQuota(owner, req.Memory, req.CPU, storage.Size)
+		if err != nil || check == nil {
+			return err
+		}
+		return check(owned)
 	}
 
 	state := models.StateStopped
@@ -582,6 +585,10 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		var refused *quotaError
 		if errors.As(err, &refused) {
 			writeErr(w, http.StatusForbidden, err)
+			return
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			writeCode(w, http.StatusUnauthorized, "authentication_required", "authentication required")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())

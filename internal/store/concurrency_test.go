@@ -92,7 +92,7 @@ func TestQuotaCheckAndInsertAreOne(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			srv := &models.Server{Slug: fmt.Sprintf("q%d", i), Namespace: fmt.Sprintf("quetzal-srv-q%d", i), OwnerID: owner.ID}
-			results <- st.CreateServerChecked(srv, func(owned []models.Server) error {
+			results <- st.CreateServerChecked(srv, func(owner *models.User, owned []models.Server) error {
 				time.Sleep(50 * time.Millisecond)
 				if len(owned) >= owner.MaxServers {
 					return full

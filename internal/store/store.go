@@ -817,21 +817,24 @@ func (s *Store) UpdateServerResources(id uint, r models.Resources) error {
 		Select("resources").Updates(models.Server{Resources: r}).Error
 }
 
-// CreateServerChecked inserts srv once check approves of the servers its owner
-// already has; a nil check is a plain CreateServer. Check and insert share one
+// CreateServerChecked inserts srv once check approves of its owner, as the
+// account is now, and of the servers they already have. Check and insert share one
 // transaction that holds the owner's row, so creations racing for the last
 // place in a quota cannot all find it free: five sent at once by an account
-// allowed one server used to make two. check's error is returned as is.
-func (s *Store) CreateServerChecked(srv *models.Server, check func(owned []models.Server) error) error {
-	if check == nil {
-		return s.CreateServer(srv)
-	}
+// allowed one server used to make two. check's error is returned as is, and
+// ErrNotFound when the owner's account is gone.
+func (s *Store) CreateServerChecked(srv *models.Server, check func(owner *models.User, owned []models.Server) error) error {
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		owned, err := lockOwnerServers(tx, srv.OwnerID)
 		if err != nil {
 			return err
 		}
-		if err := check(owned); err != nil {
+		var owner models.User
+		if err := tx.First(&owner, srv.OwnerID).Error; err != nil {
+			return err
+		}
+		(&Store{db: tx}).resolveAdminPerms(&owner)
+		if err := check(&owner, owned); err != nil {
 			return err
 		}
 		return tx.Create(srv).Error
