@@ -34,7 +34,10 @@ const (
 // pendingConns are the connections that have not signed in, oldest first. When
 // they are too many the source that has the most of them loses its oldest: a
 // handshake takes well under a second, so the ones that stay are those that are
-// not going to finish. Refusing the newcomers instead let whoever came first,
+// not going to finish. Among that source's, one that has not begun its key
+// exchange goes first: behind a node that forwards the connections, every client
+// has the node's address, and one that is signing in must outlast the silent
+// ones. Refusing the newcomers instead let whoever came first,
 // and said nothing, keep everybody out.
 type pendingConns struct {
 	// slots holds one token for each connection being served, those told to
@@ -46,7 +49,7 @@ type pendingConns struct {
 }
 
 type pendingConn struct {
-	conn   net.Conn
+	conn   *preAuthConn
 	source string
 }
 
@@ -55,10 +58,10 @@ func newPendingConns(limit int) *pendingConns {
 }
 
 // admit makes room for c and counts it, or returns false when done is closed.
-func (p *pendingConns) admit(c net.Conn, done <-chan struct{}) bool {
+func (p *pendingConns) admit(c *preAuthConn, done <-chan struct{}) bool {
 	p.mu.Lock()
 	p.open = append(p.open, pendingConn{c, sourceOf(c.RemoteAddr())})
-	var evicted net.Conn
+	var evicted *preAuthConn
 	if len(p.open) > cap(p.slots) {
 		evicted = p.evict()
 	}
@@ -74,8 +77,9 @@ func (p *pendingConns) admit(c net.Conn, done <-chan struct{}) bool {
 	}
 }
 
-// evict takes out the oldest connection of the source that has the most.
-func (p *pendingConns) evict() net.Conn {
+// evict takes out a connection of the source that has the most: the oldest that
+// has not begun its key exchange, or the oldest.
+func (p *pendingConns) evict() *preAuthConn {
 	count := map[string]int{}
 	busiest := ""
 	for _, c := range p.open {
@@ -84,17 +88,26 @@ func (p *pendingConns) evict() net.Conn {
 			busiest = c.source
 		}
 	}
+	at := -1
 	for i, c := range p.open {
-		if c.source == busiest {
-			p.open = append(p.open[:i], p.open[i+1:]...)
-			return c.conn
+		if c.source != busiest {
+			continue
+		}
+		if !c.conn.begun() {
+			at = i
+			break
+		}
+		if at < 0 {
+			at = i
 		}
 	}
-	return nil
+	c := p.open[at].conn
+	p.open = append(p.open[:at], p.open[at+1:]...)
+	return c
 }
 
 // done gives the place of c back.
-func (p *pendingConns) done(c net.Conn) {
+func (p *pendingConns) done(c *preAuthConn) {
 	p.mu.Lock()
 	for i := range p.open {
 		if p.open[i].conn == c {
@@ -128,18 +141,24 @@ var errPreAuthBytes = errors.New("sshd: too much data before signing in")
 type preAuthConn struct {
 	net.Conn
 	signedIn atomic.Bool
-	read     int // by the one goroutine that reads a connection
+	read     atomic.Int64
 }
+
+// maxVersionLine is how long the line a client opens with may be (RFC 4253,
+// 4.2); its key exchange follows.
+const maxVersionLine = 255
+
+func (c *preAuthConn) begun() bool { return c.read.Load() > maxVersionLine }
 
 func (c *preAuthConn) Read(p []byte) (int, error) {
 	if c.signedIn.Load() {
 		return c.Conn.Read(p)
 	}
-	if c.read >= maxPreAuthBytes {
+	if c.read.Load() >= maxPreAuthBytes {
 		return 0, errPreAuthBytes
 	}
 	n, err := c.Conn.Read(p)
-	c.read += n
+	c.read.Add(int64(n))
 	return n, err
 }
 

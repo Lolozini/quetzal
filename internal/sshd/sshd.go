@@ -185,11 +185,12 @@ func (s *Server) Serve() error {
 		if err != nil {
 			return err // listener closed
 		}
-		if !s.pending.admit(conn, s.done) {
-			_ = conn.Close()
+		c := &preAuthConn{Conn: conn}
+		if !s.pending.admit(c, s.done) {
+			_ = c.Close()
 			continue // closing: Accept fails next
 		}
-		go s.handleConn(conn)
+		go s.handleConn(c)
 	}
 }
 
@@ -267,16 +268,15 @@ func (s *Server) dropRevoked() {
 	}
 }
 
-func (s *Server) handleConn(raw net.Conn) {
-	defer raw.Close()
-	c := &preAuthConn{Conn: raw}
+func (s *Server) handleConn(c *preAuthConn) {
+	defer c.Close()
 	// The slot is held only for the handshake; an authenticated connection gives
 	// it back once it is counted for its account instead.
 	freed := false
 	free := func() {
 		if !freed {
 			freed = true
-			s.pending.done(raw)
+			s.pending.done(c)
 		}
 	}
 	defer free()
@@ -396,11 +396,14 @@ type root struct {
 	open atomic.Int32 // files and directories the session holds open
 }
 
-// hold counts a file the session keeps open until its client closes it.
-func (r *root) hold(f *os.File, err error) (*heldFile, error) {
+// hold counts a file the session keeps open until its client closes it. The
+// request server keeps req as long: the packet it came in, up to 256 KiB, is let
+// go of, its attributes having been read.
+func (r *root) hold(req *sftp.Request, f *os.File, err error) (*heldFile, error) {
 	if err != nil {
 		return nil, err
 	}
+	req.Attrs, req.Filepath = nil, strings.Clone(req.Filepath)
 	if r.open.Add(1) > maxOpenHandles {
 		r.open.Add(-1)
 		_ = f.Close()
@@ -470,7 +473,8 @@ func (r *root) Fileread(req *sftp.Request) (io.ReaderAt, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := r.hold(r.openRegular(p, os.O_RDONLY))
+	opened, err := r.openRegular(p, os.O_RDONLY)
+	f, err := r.hold(req, opened, err)
 	if err != nil {
 		return nil, err
 	}
@@ -492,7 +496,8 @@ func (r *root) Filewrite(req *sftp.Request) (io.WriterAt, error) {
 	}
 	// Deliberately not honoring pf.Append: the request server writes via
 	// WriteAt at explicit offsets, which is invalid on a file opened O_APPEND.
-	f, err := r.hold(r.openRegular(p, flags))
+	opened, err := r.openRegular(p, flags)
+	f, err := r.hold(req, opened, err)
 	if err != nil {
 		return nil, err
 	}
@@ -614,7 +619,8 @@ func (r *root) Filelist(req *sftp.Request) (sftp.ListerAt, error) {
 	}
 	switch req.Method {
 	case "List":
-		f, err := r.hold(r.dir.OpenFile(p, os.O_RDONLY|syscall.O_DIRECTORY, 0))
+		opened, err := r.dir.OpenFile(p, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+		f, err := r.hold(req, opened, err)
 		if err != nil {
 			return nil, err
 		}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
@@ -79,6 +80,62 @@ func TestSilentConnectionsLeaveRoomForAClient(t *testing.T) {
 	}
 }
 
+// Behind a node that forwards the connections all clients have one address: the
+// one that is signing in stays, silent ones go, however many follow it.
+func TestAClientSigningInOutlastsSilentConnections(t *testing.T) {
+	p := newPendingConns(3)
+	var all []*fakeConn
+	admit := func(sent int64) *fakeConn {
+		f := &fakeConn{from: "192.0.2.1:1"}
+		c := &preAuthConn{Conn: f}
+		c.read.Store(sent)
+		if len(all) >= 3 {
+			<-p.slots
+		}
+		p.admit(c, nil)
+		all = append(all, f)
+		return f
+	}
+	client := admit(1500)
+	for range 20 {
+		admit(20) // a version line at most
+	}
+	if client.closed {
+		t.Error("the client signing in was cut for a silent connection")
+	}
+	// Bounded all the same when every one of them has begun.
+	for range 3 {
+		admit(1500)
+	}
+	if len(p.open) != 3 {
+		t.Errorf("%d connections kept, want 3", len(p.open))
+	}
+}
+
+// What the request server keeps of an open file is not the packet that opened
+// it.
+func TestAnOpenFileDoesNotKeepItsPacket(t *testing.T) {
+	base := t.TempDir()
+	if err := os.WriteFile(filepath.Join(base, "f"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := rootedHandlers(base)
+	defer h.FileGet.(*root).Close()
+	for name, open := range map[string]func(*sftp.Request) error{
+		"read":  func(r *sftp.Request) error { _, err := h.FileGet.Fileread(r); return err },
+		"write": func(r *sftp.Request) error { _, err := h.FilePut.Filewrite(r); return err },
+	} {
+		packet := strings.Repeat("/", 200<<10) + "f"
+		req := &sftp.Request{Method: "Get", Filepath: packet[200<<10-1:], Attrs: make([]byte, 200<<10)}
+		if err := open(req); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if req.Attrs != nil || req.Filepath != "/f" || unsafe.StringData(req.Filepath) == unsafe.StringData(packet[200<<10-1:]) {
+			t.Errorf("%s: the request still holds its packet", name)
+		}
+	}
+}
+
 type fakeConn struct {
 	net.Conn
 	from   string
@@ -102,12 +159,12 @@ func TestTheBusiestSourceMakesRoom(t *testing.T) {
 			other := &fakeConn{from: "198.51.100.7:1"}
 			first, second := &fakeConn{from: from[0]}, &fakeConn{from: from[1]}
 			for _, c := range []*fakeConn{other, first, second} {
-				if !p.admit(c, nil) {
+				if !p.admit(&preAuthConn{Conn: c}, nil) {
 					t.Fatal("not admitted")
 				}
 			}
 			<-p.slots // as the goroutine of the one told to leave does
-			p.admit(&fakeConn{from: "203.0.113.9:1"}, nil)
+			p.admit(&preAuthConn{Conn: &fakeConn{from: "203.0.113.9:1"}}, nil)
 			if other.closed || !first.closed || second.closed {
 				t.Errorf("closed: other %v, first %v, second %v; want the first alone", other.closed, first.closed, second.closed)
 			}
