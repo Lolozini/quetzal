@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -51,9 +53,16 @@ const (
 //
 // It refuses what Wings refuses -- a list over 32 KiB, over 256 patterns, a
 // pattern with more than 16 wildcards -- and a pattern restic could not read.
+// A new backup's list must also be text, with no .. in a pattern: git gives it
+// no meaning, and restic would leave root through it. A list already applied to
+// a backup reads as it did then, or that backup could not be restored.
 func ResticExcludes(list, root string) (string, error) {
 	if len(list) > maxIgnoreBytes {
 		return "", fmt.Errorf("it is larger than %d KiB", maxIgnoreBytes/1024)
+	}
+	// Neither the database nor a container's environment takes anything else.
+	if root != "" && (!utf8.ValidString(list) || strings.Contains(list, "\x00")) {
+		return "", errors.New("it is not UTF-8 text")
 	}
 	var out []string
 	n := 0
@@ -77,6 +86,9 @@ func ResticExcludes(list, root string) (string, error) {
 			return "", fmt.Errorf("line %d has more than %d wildcards", i+1, maxIgnoreWildcards)
 		}
 		p = strings.TrimRight(p, "/")
+		if root != "" && slices.Contains(strings.Split(p, "/"), "..") {
+			return "", fmt.Errorf("line %d: a pattern cannot hold \"..\"", i+1)
+		}
 		anchored := strings.Contains(p, "/")
 		p = strings.TrimLeft(p, "/")
 		if p == "" {
@@ -164,6 +176,19 @@ var errNoDataManager = errors.New("the server's files are not available")
 // Past it, the backup copies everything, and says why.
 const ignoreWait = 2 * time.Minute
 
+// ignoreReadTimeout bounds the read of an ignore file, 32 KiB at most: the
+// cluster's other servers wait for it.
+const ignoreReadTimeout = 10 * time.Second
+
+// readIgnoreScript prints the ignore file $2 of the data directory $1. The file
+// helper reads it, as it does for the file manager: it opens the file once,
+// never waits on a pipe, and never leaves the directory. It exits with 4 for
+// something that is not a file, 5 without a data directory, 6 without a file.
+//
+// A link is refused, as the file manager refuses to read one.
+const readIgnoreScript = `[ -L "$1/$2" ] && { echo "it is a symbolic link" >&2; exit 4; }
+exec /quetzal-bin/sftp fileop "$1" read "$1/$2"`
+
 // readIgnore reads a server's ignore file through its data manager, as the
 // file manager reads a file: "" when it has none.
 func readIgnore(ctx context.Context, c cluster.Clients, srv *models.Server, root string) (string, error) {
@@ -185,16 +210,10 @@ func readIgnore(ctx context.Context, c cluster.Clients, srv *models.Server, root
 	if pod == "" {
 		return "", errNoDataManager
 	}
-	// A link is refused, as the file manager refuses to read one: it could
-	// point anywhere, a file of another server's included.
-	script := `cd "$1" 2>/dev/null || exit 5
-[ -L "$2" ] && { echo "it is a symbolic link" >&2; exit 4; }
-[ -f "$2" ] || exit 0
-exec cat -- "$2"`
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, ignoreReadTimeout)
 	defer cancel()
-	out := &cappedBuffer{max: maxIgnoreBytes}
-	err = console.Exec(ctx, c.Clientset, c.Config, srv.Namespace, pod, []string{"sh", "-c", script, "sh", root, IgnoreFile}, nil, out)
+	out := &cappedBuffer{max: maxIgnoreBytes, full: cancel}
+	err = console.Exec(ctx, c.Clientset, c.Config, srv.Namespace, pod, []string{"sh", "-c", readIgnoreScript, "sh", root, IgnoreFile}, nil, out)
 	if out.over {
 		return "", fmt.Errorf("it is larger than %d KiB", maxIgnoreBytes/1024)
 	}
@@ -204,6 +223,8 @@ exec cat -- "$2"`
 		return "", errors.New(exit.Stderr)
 	case errors.As(err, &exit) && exit.Code() == 5:
 		return "", errNoDataManager
+	case errors.As(err, &exit) && exit.Code() == 6:
+		return "", nil // no ignore file
 	case err != nil:
 		return "", fmt.Errorf("it could not be read: %v", err)
 	}
@@ -220,18 +241,25 @@ func serving(p *corev1.Pod) bool {
 	return false
 }
 
-// cappedBuffer keeps what is written to it up to max bytes, and refuses more,
-// which ends the read.
+// cappedBuffer keeps what is written to it up to max bytes, and refuses more:
+// it then calls full, which ends the read. The buffer is not embedded: io.Copy
+// would fill it through its ReadFrom, past the cap.
 type cappedBuffer struct {
-	bytes.Buffer
+	buf  bytes.Buffer
 	max  int
 	over bool
+	full func()
 }
 
 func (b *cappedBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > b.max {
+	if b.buf.Len()+len(p) > b.max {
+		if !b.over && b.full != nil {
+			b.full()
+		}
 		b.over = true
 		return 0, errors.New("ignore file too large")
 	}
-	return b.Buffer.Write(p)
+	return b.buf.Write(p)
 }
+
+func (b *cappedBuffer) String() string { return b.buf.String() }

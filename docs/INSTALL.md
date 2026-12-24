@@ -359,11 +359,19 @@ backup Job, in the server's namespace, with the server's own database account,
 and use the MariaDB client tools of an image: a managed host's own image, and
 `mariadb:12.3` for an external host — mirror it for a cluster that cannot pull
 from Docker Hub, and run a managed host on the mirror. They reach the database
-at the address handed to servers (the host's connect address), with TLS when
-the database offers it. A database that cannot be dumped fails the backup, and
+at the address handed to servers (the host's connect address), under the host's
+own TLS setting: with a certificate that is verified, and so has to name the
+connect address, unless the host is set to accept any or to go without TLS; a
+managed host is inside the cluster and is not checked. A database that cannot be dumped fails the backup, and
 the message names it: a backup that skipped it would read as one that has it.
 Importing an SQL file into a database runs the same way, without needing a
 backup target.
+
+**What a backup may use of its node.** The Jobs that back up, restore and import
+share their node with games, so each has a limit: 4 GiB of memory and 4 CPUs for
+`restic`, 2 GiB and 2 CPUs for each step on a database, and 50 GiB of the node's
+disk for the dumps of a server's databases together. An operation that needs
+more fails, and its message says which limit it met.
 
 **A server can leave files out of its backups.** A `.quetzalignore` at the root
 of its files lists them, one pattern per line, as a `.gitignore` does: `#` for
@@ -372,9 +380,9 @@ match at any depth (`*.log`), `!` to take one back. A Steam game's server is
 mostly the game itself — gigabytes SteamCMD downloads again on demand — around
 a few megabytes of saves, and its backups need only the saves. The list has
 the limits Pterodactyl puts on a `.pteroignore` — 32 KiB, 256 patterns, 16
-wildcards a pattern — and a list that breaks one, or holds a pattern restic
-cannot read, does not apply: that backup copies every file, and says why in
-its message. Each backup records the list it applied. Restoring it makes the
+wildcards a pattern — and a list that breaks one, is not UTF-8 text, or holds
+a pattern restic cannot read or one with `..`, does not apply: that backup
+copies every file, and says why in its message. Each backup records the list it applied. Restoring it makes the
 other files the backup's and leaves the paths it left out as they are, so the
 game stays in place; on a server that no longer has them, a reinstall brings
 the game back. A transfer to another cluster always copies every file.
@@ -579,7 +587,9 @@ may be compromised.
 
 **What each of a server's permissions allows.** `view` is its page: its state,
 address and resource usage, and the lists of its backups, schedules and
-activity -- a backup's message says what failed, never where the backups go.
+activity -- a backup's message says what failed, never where the backups go;
+the database's own error takes `databases`, and the `.quetzalignore` a backup
+applied takes `files`.
 Everything else needs its own permission: `power` to start, stop, restart or
 kill it; `console` for the live console and the setup log, commands included;
 `schedules` to manage its scheduled tasks; `backups` to take, restore and

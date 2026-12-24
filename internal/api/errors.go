@@ -48,6 +48,7 @@ var sentinelCodes = []struct {
 	{store.ErrNoFreeNodePort, "node_ports_exhausted"},
 	{store.ErrScheduleActive, "schedule_active"},
 	{store.ErrTooManyChannels, "channel_limit_reached"},
+	{store.ErrTooManyBackupsPending, "backups_pending_limit_reached"},
 	{store.ErrTooManySchedules, "schedule_limit_reached"},
 	{store.ErrTransferActive, "transfer_active"},
 	{store.ErrTransferChanged, "transfer_changed"},

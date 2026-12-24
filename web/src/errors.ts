@@ -36,6 +36,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   backup_target_refused: (t, p) => withDetail(t, t("the backup target was refused"), p),
   backup_target_superadmin_only: (t) => t("only a superadmin can change where backups go, their keys and their password"),
   backups_not_configured: (t) => t("backups are not configured"),
+  backups_pending_limit_reached: (t, p) => t("{max} backups of this server are already waiting, the most it can have. Wait for one to start, or cancel one.", p),
   body_unreadable: (t) => t("could not read body"),
   channel_changed: (t) => t("The channel was changed meanwhile. Look at it again before saving."),
   channel_limit_reached: (t, p) => t("There are already {max} notification channels here, the most there can be. Delete one first.", p),

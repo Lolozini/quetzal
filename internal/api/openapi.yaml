@@ -1882,13 +1882,14 @@ paths:
         server's .quetzalignore lists, at the root of its files, with the
         syntax of a .gitignore (32 KiB, 256 patterns and 16 wildcards a
         pattern at most); a list it cannot apply makes it copy every file,
-        and its message says why.
+        and its message says why. At most 20 backups of a server may wait.
       responses:
         "202":
           description: Backup requested
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Backup" }
+        "409": { description: 20 backups of the server already wait (backups_pending_limit_reached) }
   /api/servers/{id}/backups/{bid}/restore:
     parameters:
       - $ref: "#/components/parameters/ServerId"
@@ -2816,6 +2817,7 @@ components:
         - backup_target_refused
         - backup_target_superadmin_only
         - backups_not_configured
+        - backups_pending_limit_reached
         - body_unreadable
         - channel_changed
         - channel_limit_reached
@@ -3657,7 +3659,12 @@ components:
             succeeds, or returns to Succeeded carrying the reason it could not.
         sourceId: { type: integer }
         sizeBytes: { type: integer, format: int64 }
-        message: { type: string }
+        message:
+          type: string
+          description: >-
+            Why it failed, or what it did not do as asked. The database's own
+            error is left out without the databases permission, and the line of
+            .quetzalignore at fault without the files one.
         createdAt: { type: string, format: date-time }
         completedAt: { type: string, format: date-time }
         databases:
@@ -3676,7 +3683,8 @@ components:
             started, the paths its snapshot left out (.gitignore syntax). A
             restore of it leaves those paths as they are on the server. Absent
             when the backup copied every file; its message then says why, if
-            the server's list could not be applied.
+            the server's list could not be applied, or when the caller has not
+            the files permission.
         full:
           type: boolean
           description: >-

@@ -23,6 +23,7 @@ import (
 // version by then, where a restore that matched the volume to the snapshot
 // would have deleted it.
 func TestE2EBackupIgnore(t *testing.T) {
+	systemImage(t) // reads the list with the file helper
 	ctx, _, st, rec := setup(t)
 	cfg, err := ctrlconfig.GetConfig()
 	if err != nil {

@@ -160,9 +160,49 @@ releases may include breaking changes).
 - `GET /api/notifications/channels` lists the global channels, as documented,
   for an administrator who has the `notifications` permission without
   `servers`; it added the servers' own.
+- A `$` in `.quetzalignore`, or in the path of an SQL file to import, is a
+  character of the file's name. Kubernetes and restic took it for the start of a
+  variable.
+- Reading a server's `.quetzalignore` stops at the 32 KiB it may have, where the
+  controller read a larger file whole before refusing it. A pipe or a directory
+  of that name is not waited on nor taken for a missing list, and a list that is
+  not UTF-8 text no longer keeps the server's backups waiting on PostgreSQL: the
+  backup copies every file and says why.
+- `.quetzalignore` speaks of the server's files alone: a pattern with `..`, which
+  could leave the database dumps out, is refused, and the backup copies every
+  file.
+- A restore writes the install marker anew, whatever the backup holds under that
+  name.
+- A backup, a restore or an import whose error holds bytes that are not text
+  ends as failed; on PostgreSQL it stayed running.
 
 ### Security
 
+- The Jobs that back up, restore and import reach an external database host
+  under its TLS setting: one set to verify certificates, the default, is
+  verified there too. Its certificate has to name the connect address: read
+  [Backups after 0.21.5](docs/UPGRADE.md#backups-after-0215).
+- The Jobs that back up, restore and import have memory, CPU and disk
+  [limits](docs/INSTALL.md#backup-target-s3): 4 GiB for `restic`, 2 GiB for a
+  step on a database, 50 GiB for the dumps of a server's databases. An operation
+  that meets one fails and names it. Read
+  [Backups after 0.21.5](docs/UPGRADE.md#backups-after-0215) if you have very
+  large databases or volumes.
+- The controller reads the end of a Job's log, at most 1 MiB, and what the
+  queries of an imported SQL file answer is not logged.
+- Suspending a server calls off its backups, restores and imports that have not
+  started. They ran on the suspended server.
+- What a failed backup, restore or import says to someone who only sees the
+  server: neither the database client's error (it takes the `databases`
+  permission), nor the text of `.quetzalignore` (`files`), nor any address of
+  the backup target, one it had before included. The activity log and the
+  notifications say what failed; the databases list and the controller's log say
+  why.
+- A database import is out of reach of the backups' routes, and so takes the
+  `databases` permission to cancel or clear, as it does to start.
+- At most 20 backups of a server may wait to run; one more is refused with
+  `backups_pending_limit_reached`. The controller looks at the first of each
+  server's queue, not at all of it, on every pass.
 - `<service>.<namespace>.svc.<domain>` is taken for a Service only under the
   cluster's own domain or `cluster.local`. Under any other, as the address of a
   database host, a backup target or the panel, it opened the way to that

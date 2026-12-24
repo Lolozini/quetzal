@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -21,6 +20,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/lolozini/quetzal/internal/cluster"
+	"github.com/lolozini/quetzal/internal/dbprovision"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/reconciler"
 	"github.com/lolozini/quetzal/internal/store"
@@ -115,16 +115,18 @@ func (m *Manager) processPending(ctx context.Context) {
 	busy := m.busyServers()
 	for i := range pend {
 		b := &pend[i]
+		// One operation of a server is looked at, however many wait behind it.
+		if busy[b.ServerID] {
+			continue
+		}
 		srv, mine, err := m.server(b)
 		if !mine {
+			busy[b.ServerID] = true
 			continue
 		}
 		imports := b.Direction == models.DirDatabaseImport
 		if !imports && unusable != "" {
 			m.finish(b, models.BackupFailed, 0, unusable)
-			continue
-		}
-		if busy[b.ServerID] {
 			continue
 		}
 		if err != nil {
@@ -360,8 +362,9 @@ func (m *Manager) processRunning(ctx context.Context) {
 				msg = databaseFailure(logs)
 				log.Printf("backup: %s #%d of %s failed in %s: %s", b.Direction, b.ID, srv.Slug, step, msg)
 			} else {
-				log.Printf("backup: %s #%d of %s failed: %s", b.Direction, b.ID, srv.Slug, failureLine(logs, Repository(cfg, srv.Slug)))
-				msg = failureMessage(logs, Repository(cfg, srv.Slug))
+				repo := jobRepository(ctx, cs, srv.Namespace, b.ID, Repository(cfg, srv.Slug))
+				log.Printf("backup: %s #%d of %s failed: %s", b.Direction, b.ID, srv.Slug, failureLine(logs, repo))
+				msg = failureMessage(logs, repo)
 			}
 			if msg == "" {
 				msg = string(b.Direction) + " job failed"
@@ -509,9 +512,14 @@ func (m *Manager) operationDatabases(srv *models.Server, b *models.Backup) ([]Da
 		if host.Kind == models.DBHostManaged && strings.TrimSpace(host.Image) != "" {
 			image = host.Image
 		}
+		tls := dbprovision.HostConn(host, "")
+		if tls.TLSMode == "" {
+			tls.TLSMode = models.DBTLSVerify
+		}
 		out = append(out, DatabaseParams{
 			Name: d.DatabaseName, Host: host.ClientHost(), Port: host.ClientPort(),
 			User: d.Username, Password: pw, Image: image,
+			TLSMode: tls.TLSMode, TLSCA: tls.TLSCA,
 		})
 	}
 	return out, nil
@@ -870,9 +878,9 @@ func podLogs(ctx context.Context, cs kubernetes.Interface, ns, jobName string) s
 		return order[j].CreationTimestamp.Before(&order[i].CreationTimestamp)
 	})
 	for _, p := range order {
-		data, err := cs.CoreV1().Pods(ns).GetLogs(p.Name, &corev1.PodLogOptions{}).DoRaw(ctx)
-		if err == nil && strings.TrimSpace(string(data)) != "" {
-			return string(data)
+		data, err := containerLog(ctx, cs, ns, p.Name, "")
+		if err == nil && strings.TrimSpace(data) != "" {
+			return data
 		}
 	}
 	// No attempt produced output. The reason a container never started is held
@@ -900,12 +908,16 @@ func failedStep(ctx context.Context, cs kubernetes.Interface, ns, jobName string
 		})
 		for _, p := range order {
 			name := failedContainer(p)
+			// Its log stops where the limit stopped it, and does not say so.
+			if reason := overLimit(p); reason != "" {
+				return name, reason
+			}
 			if name == "" {
 				continue
 			}
-			data, err := cs.CoreV1().Pods(ns).GetLogs(p.Name, &corev1.PodLogOptions{Container: name}).DoRaw(ctx)
-			if err == nil && strings.TrimSpace(string(data)) != "" {
-				return name, string(data)
+			data, err := containerLog(ctx, cs, ns, p.Name, name)
+			if err == nil && strings.TrimSpace(data) != "" {
+				return name, data
 			}
 			if reason := containerFailure(p); reason != "" {
 				return name, reason
@@ -954,7 +966,7 @@ func (m *Manager) complete(b *models.Backup, phase models.BackupPhase, size int6
 	from := b.Phase
 	b.Phase = phase
 	b.SizeBytes = size
-	b.Message = msg
+	b.Message = plainText(msg)
 	b.CompletedAt = &now
 	if err := m.Store.CompleteBackup(b, from, keepLast); err != nil {
 		log.Printf("backup: finish %d: %v", b.ID, err)
@@ -983,7 +995,7 @@ func (m *Manager) announce(b *models.Backup) {
 		if b.Phase == models.BackupSucceeded {
 			typ, text = models.EventDatabaseImported, fmt.Sprintf("%s loaded into database %s", b.Path, db)
 		} else {
-			typ, text = models.EventDatabaseImportFailed, fmt.Sprintf("loading %s into database %s failed: %s", b.Path, db, b.Message)
+			typ, text = models.EventDatabaseImportFailed, fmt.Sprintf("loading %s into database %s failed: %s", b.Path, db, PublicMessage(b.Message))
 		}
 	case b.Direction == models.DirRestore && b.Phase == models.BackupSucceeded:
 		typ, text = models.EventRestoreSucceeded, fmt.Sprintf("restored backup #%d", b.SourceID)
@@ -994,7 +1006,7 @@ func (m *Manager) announce(b *models.Backup) {
 			text += "; " + b.Message
 		}
 	case b.Direction == models.DirRestore:
-		typ, text = models.EventRestoreFailed, fmt.Sprintf("restoring backup #%d failed: %s", b.SourceID, b.Message)
+		typ, text = models.EventRestoreFailed, fmt.Sprintf("restoring backup #%d failed: %s", b.SourceID, PublicMessage(b.Message))
 	case b.Phase == models.BackupSucceeded:
 		typ, text = models.EventBackupSucceeded, fmt.Sprintf("backup #%d completed", b.ID)
 		if b.SizeBytes > 0 {
@@ -1004,7 +1016,7 @@ func (m *Manager) announce(b *models.Backup) {
 			text += ", with " + databaseList(b.Databases)
 		}
 	default:
-		typ, text = models.EventBackupFailed, fmt.Sprintf("backup #%d failed: %s", b.ID, b.Message)
+		typ, text = models.EventBackupFailed, fmt.Sprintf("backup #%d failed: %s", b.ID, PublicMessage(b.Message))
 	}
 	if err := m.Store.AddEvent(&models.Event{ServerID: srv.ID, Type: typ, Message: srv.Slug + ": " + text}); err != nil {
 		log.Printf("backup: announce %d: %v", b.ID, err)
@@ -1036,34 +1048,6 @@ func byteSize(n int64) string {
 		return fmt.Sprintf("%.0f %ciB", v, "KMGTPE"[exp])
 	}
 	return fmt.Sprintf("%.1f %ciB", v, "KMGTPE"[exp])
-}
-
-// redactRepository removes the restic repository URL from a message destined for
-// the panel. restic names the repository in most of its errors, and a backup's
-// message is readable by anyone with view access to the server — the weakest
-// per-server permission — while the backup target itself is admin-only. On a
-// panel with customers that would hand every one of them the operator's object
-// store endpoint, bucket and prefix layout. What the message is actually for
-// ("Access Denied", "no space left") survives the substitution.
-func redactRepository(msg, repo string) string {
-	if msg == "" || repo == "" {
-		return msg
-	}
-	msg = strings.ReplaceAll(msg, repo, "the backup repository")
-	// restic also prints the URL without its "s3:" scheme prefix in places.
-	bare := strings.TrimPrefix(repo, "s3:")
-	if bare != repo {
-		msg = strings.ReplaceAll(msg, bare, "the backup repository")
-	}
-	// And an error about the bucket names the object store by its own URL and
-	// address, which this missed: Get "http://10.96.39.25:9000/bucket/?location=":
-	// dial tcp 10.96.39.25:9000: connection refused.
-	if u, err := url.Parse(bare); err == nil && u.Host != "" {
-		origin := u.Scheme + "://" + u.Host
-		msg = regexp.MustCompile(regexp.QuoteMeta(origin)+`[^\s"]*`).ReplaceAllString(msg, "the object store")
-		msg = strings.ReplaceAll(msg, u.Host, "the object store")
-	}
-	return msg
 }
 
 // failureMessage says why a restic run failed, for the backup's record: what

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/lolozini/quetzal/internal/models"
 )
@@ -33,6 +34,10 @@ type DatabaseParams struct {
 	// Image holds the client tools (mariadb, mariadb-dump): the database
 	// host's own image for a managed host, a MariaDB release otherwise.
 	Image string
+	// TLSMode is one of the models.DBTLS* modes, and TLSCA the PEM certificates
+	// models.DBTLSVerify checks against, in place of the image's roots.
+	TLSMode string
+	TLSCA   string
 }
 
 const (
@@ -68,6 +73,8 @@ func dbEnv(p Params, i int, db DatabaseParams) []corev1.EnvVar {
 			Key:                  dbPasswordKey(i),
 		}}},
 		{Name: "WIPE_QUERY", Value: wipeQuery},
+		literalEnv("DB_TLS", db.TLSMode),
+		literalEnv("DB_TLS_CA", db.TLSCA),
 	}
 }
 
@@ -80,12 +87,13 @@ SELECT CONCAT('DROP ', ROUTINE_TYPE, ' IF EXISTS §', REPLACE(ROUTINE_NAME, '§'
 UNION ALL
 SELECT CONCAT('DROP EVENT IF EXISTS §', REPLACE(EVENT_NAME, '§', '§§'), '§;') FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE()`, "§", "`")
 
-// dbPrelude starts every database script. The client asks for TLS and takes it
-// when the server offers it, without checking the server's certificate: the
-// MariaDB 11.4 client otherwise insists on a verified one, and refused both a
-// MariaDB 10.6 without TLS and a MySQL 8.4 with its self-signed certificate.
-// The panel's own provisioning connection to an external host requires TLS
-// with a verified certificate unless the host is set otherwise (dbprovision).
+// dbPrelude starts every database script. On a host set to verify, the client
+// requires TLS and checks the server's certificate, as the panel's own
+// connection does (dbprovision). On any other -- a managed host, one set to
+// accept any certificate or to go without TLS -- it takes TLS when the server
+// offers it and checks nothing: the MariaDB 11.4 client otherwise insists on a
+// verified certificate, and refused both a MariaDB 10.6 without TLS and a MySQL
+// 8.4 with its self-signed certificate.
 //
 // Input SQL is untrusted: disable client-side commands and LOCAL INFILE reads.
 // These are client options, not dump options, so they stay out of conn.
@@ -96,7 +104,17 @@ const dbPrelude = `set -euo pipefail
 fatal() { echo "Fatal: $*" >&2; exit 1; }
 err="$(mktemp)"
 lasterr() { grep -v '^WARNING' "$err" | tail -n 1 || true; }
-conn=(--host="$DB_HOST" --port="$DB_PORT" --user="$DB_USER" --disable-ssl-verify-server-cert)
+case "${DB_TLS:-}" in
+  verify)
+    tls=(--ssl --ssl-verify-server-cert)
+    if [ -n "${DB_TLS_CA:-}" ]; then
+      ca="$(mktemp)"
+      printf '%s\n' "$DB_TLS_CA" >"$ca"
+      tls+=(--ssl-ca="$ca")
+    fi ;;
+  *) tls=(--disable-ssl-verify-server-cert) ;;
+esac
+conn=(--host="$DB_HOST" --port="$DB_PORT" --user="$DB_USER" "${tls[@]}")
 connect() {
   mariadb --binary-mode --local-infile=0 "${conn[@]}" -e 'SELECT 1' "$DB_NAME" >/dev/null 2>"$err" ||
     fatal "could not connect to database $DB_NAME: $(lasterr)"
@@ -130,14 +148,14 @@ f="` + restorePath + dumpsPath + `/$DB_NAME.sql"
 [ -f "$f" ] || fatal "the backup holds no dump of database $DB_NAME"
 connect
 wipe
-mariadb --binary-mode --local-infile=0 "${conn[@]}" "$DB_NAME" <"$f" 2>"$err" ||
+mariadb --binary-mode --local-infile=0 "${conn[@]}" "$DB_NAME" <"$f" 2>"$err" >/dev/null ||
   fatal "database $DB_NAME could not be loaded, and holds part of the backup: $(lasterr)"
 `
 
 // importScript loads an SQL file of the server's into one of its databases.
 // The file is resolved inside the volume first, and refused if it leads out of
 // it: the path is the user's, and a symlink in the volume is the game's.
-// A .gz file is read through gzip.
+// A .gz file is read through gzip. What the file's queries answer is not kept.
 //
 // A dump made elsewhere is made to fit: one taken with --databases switches to
 // its own database (CREATE DATABASE, USE), and one taken as root names root as
@@ -162,7 +180,7 @@ sql | sed -E \
   -e 's/^CREATE DATABASE .*$//' \
   -e 's/^USE §([^§]|§§)*§;[[:space:]]*$//' \
   -e 's/DEFINER=§([^§]|§§)*§@§([^§]|§§)*§//g' |
-  mariadb --binary-mode --local-infile=0 "${conn[@]}" "$DB_NAME" 2>"$err" ||
+  mariadb --binary-mode --local-infile=0 "${conn[@]}" "$DB_NAME" 2>"$err" >/dev/null ||
   fatal "the import stopped, and database $DB_NAME holds part of the file: $(lasterr)"
 `, "§", "`")
 
@@ -173,6 +191,7 @@ func bashContainer(name, image, script string, env []corev1.EnvVar, mounts []cor
 		Command:      []string{"/bin/bash", "-c", script},
 		Env:          env,
 		VolumeMounts: mounts,
+		Resources:    jobResources(databaseMemory, databaseCPUs),
 	}
 }
 
@@ -198,7 +217,8 @@ func loadContainers(p Params) []corev1.Container {
 }
 
 func dumpsVolumeSource() corev1.Volume {
-	return corev1.Volume{Name: dumpsVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}
+	size := resource.MustParse(dumpsSize)
+	return corev1.Volume{Name: dumpsVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &size}}}
 }
 
 // importContainer loads an SQL file into a database. It reads the server's
@@ -210,7 +230,7 @@ func importContainer(p Params, mounts []corev1.VolumeMount) corev1.Container {
 		wipe = "true"
 	}
 	env := append(dbEnv(p, 0, db),
-		corev1.EnvVar{Name: "IMPORT_PATH", Value: p.ImportPath},
+		literalEnv("IMPORT_PATH", p.ImportPath),
 		corev1.EnvVar{Name: "IMPORT_WIPE", Value: wipe},
 	)
 	return bashContainer(importContainerName, db.Image, importScript, env, mounts)

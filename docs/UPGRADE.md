@@ -112,6 +112,20 @@ what its holders set: the clusters (the audit log's `cluster.create` and
 A script that starts a suspended server through the API gets a 409, as it did,
 and so does one whose request the suspension overtakes. `qctl set-state` still
 lifts a suspension.
+## Backups after 0.21.5
+
+- The Jobs that back up, restore and import have
+  [limits](INSTALL.md#backup-target-s3): 4 GiB of memory for `restic`, 2 GiB for
+  a step on a database, 50 GiB for the dumps of a server's databases together.
+  They had none. A server past one of them is no longer backed up, and the
+  backup's message says why: look at the first backups after the upgrade if you
+  have databases of tens of gigabytes or volumes of many millions of files.
+- A backup, a restore and an import reach the databases of an external host
+  under the host's TLS setting, where they checked no certificate. For a host
+  set to verify, the default, the certificate has to name the **connect
+  address** too, when it is not the administration one; otherwise the backups of
+  the servers with a database there fail with a TLS error. Take a backup of one
+  after the upgrade.
 
 ## Upgrade with Helm
 

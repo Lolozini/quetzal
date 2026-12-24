@@ -277,6 +277,16 @@ func (s *Server) handleListBackups(w http.ResponseWriter, r *http.Request) {
 			bs[i].OtherTarget = otherTarget(&bs[i], cfg)
 		}
 	}
+	// What a message quotes, and the ignore file, take the permission their
+	// source does.
+	u := userFrom(r.Context())
+	seesDatabases, seesFiles := s.can(u, srv, models.PermDatabases), s.can(u, srv, models.PermFiles)
+	for i := range bs {
+		if !seesFiles {
+			bs[i].Ignored = ""
+		}
+		bs[i].Message = backup.MessageFor(bs[i].Message, seesDatabases, seesFiles)
+	}
 	writeJSON(w, http.StatusOK, bs)
 }
 
@@ -296,6 +306,11 @@ func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	b := &models.Backup{ServerID: srv.ID, Direction: models.DirBackup, Phase: models.BackupPending}
 	if err := s.Store.CreateBackup(b); err != nil {
+		if errors.Is(err, store.ErrTooManyBackupsPending) {
+			writeErr(w, http.StatusConflict, apierr.Newf("backups_pending_limit_reached", apierr.Params{"max": models.MaxPendingBackups},
+				"%v; wait for one to start, or cancel one", err))
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -479,7 +494,8 @@ func (s *Server) lookupBackup(w http.ResponseWriter, r *http.Request, perm strin
 		}
 		return nil, false
 	}
-	if b.ServerID != srv.ID {
+	// An import is one of the databases', under their permission.
+	if b.ServerID != srv.ID || b.Direction == models.DirDatabaseImport {
 		writeCode(w, http.StatusNotFound, "backup_not_found", "backup not found")
 		return nil, false
 	}

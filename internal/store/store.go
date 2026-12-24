@@ -1444,7 +1444,12 @@ func (s *Store) BackupSecrets(cfg *models.BackupConfig) (accessKey, secretKey, r
 
 // ---- Backups ----
 
-// CreateBackup inserts a backup/restore operation record.
+// ErrTooManyBackupsPending means MaxPendingBackups backups of the server
+// already wait.
+var ErrTooManyBackupsPending = fmt.Errorf("a server can have at most %d backups waiting", models.MaxPendingBackups)
+
+// CreateBackup inserts a backup/restore operation record, unless it is one more
+// backup to wait behind MaxPendingBackups of them.
 func (s *Store) CreateBackup(b *models.Backup) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		srv, err := lockServer(tx, b.ServerID)
@@ -1453,6 +1458,16 @@ func (s *Store) CreateBackup(b *models.Backup) error {
 		}
 		if srv.Transfer != nil {
 			return ErrTransferActive
+		}
+		if b.Direction == models.DirBackup && b.Phase == models.BackupPending {
+			var n int64
+			if err := tx.Model(&models.Backup{}).Where("server_id = ? AND direction = ? AND phase = ?",
+				b.ServerID, models.DirBackup, models.BackupPending).Count(&n).Error; err != nil {
+				return err
+			}
+			if n >= models.MaxPendingBackups {
+				return ErrTooManyBackupsPending
+			}
 		}
 		return tx.Create(b).Error
 	})
@@ -1506,6 +1521,18 @@ func (s *Store) createWhileStopped(b *models.Backup) error {
 func (s *Store) CancelPendingBackup(id uint) (bool, error) {
 	res := s.db.Where("id = ? AND phase = ?", id, models.BackupPending).Delete(&models.Backup{})
 	return res.RowsAffected == 1, res.Error
+}
+
+// SuspendedMessage is what an operation a suspension called off says.
+const SuspendedMessage = "it never started: the server was suspended first"
+
+// CallOffPendingOperations ends the backups, restores and imports of a server
+// that nothing has started, for its suspension: one that ran would change the
+// data it freezes, or push an older backup out. What an administrator asks for
+// afterwards runs.
+func (s *Store) CallOffPendingOperations(serverID uint) error {
+	return s.db.Model(&models.Backup{}).Where("server_id = ? AND phase = ?", serverID, models.BackupPending).
+		Updates(map[string]any{"phase": models.BackupFailed, "message": SuspendedMessage, "completed_at": time.Now()}).Error
 }
 
 // ClaimBackup moves a pending operation to Running under jobName -- and, for a

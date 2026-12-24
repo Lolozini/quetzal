@@ -214,6 +214,15 @@ CREATE TRIGGER t_port BEFORE INSERT ON servers FOR EACH ROW SET NEW.server_port 
 		t.Errorf("after the gzip import: %s", got)
 	}
 
+	// What a file's queries answer goes nowhere: the operation's log is the
+	// panel's.
+	if err := os.WriteFile(filepath.Join(data, "query.sql"), []byte("SELECT 'an answer';\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(importScript, importEnv("query.sql", "false"), data+":/data:ro"); err != nil || strings.Contains(out, "an answer") {
+		t.Errorf("a file with a query: %v, printed %q", err, out)
+	}
+
 	t.Run("untrusted SQL cannot run client commands or read local files", func(t *testing.T) {
 		output := mkdir(filepath.Join(dir, "client-security"))
 		if err := os.WriteFile(filepath.Join(output, "private"), []byte("private-marker\n"), 0o600); err != nil {

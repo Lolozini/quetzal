@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -399,6 +400,33 @@ func TestRestoreMarksTheDataInstalled(t *testing.T) {
 		t.Errorf("marker after restore = %q, want 3", b)
 	}
 
+	// Whatever the snapshot holds under the marker's name, a pipe included, the
+	// restore ends with the marker.
+	for name, put := range map[string]string{
+		"a pipe":      "rm -f M; mkfifo M",
+		"a directory": "rm -f M; mkdir -p M/x",
+		"a link":      "rm -f M; ln -s /nowhere/marker M",
+	} {
+		marker := filepath.Join(root, ".quetzal-installed")
+		if err := os.WriteFile(filepath.Join(bin, "restic"), []byte("#!/bin/sh\n"+strings.ReplaceAll(put, "M", marker)+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		cmd := exec.CommandContext(ctx, "sh", "-c", script)
+		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("%s: %v\n%s", name, err, out)
+		}
+		cancel()
+		if fi, err := os.Lstat(marker); err != nil || !fi.Mode().IsRegular() {
+			t.Errorf("%s: the marker is not a file: %v", name, err)
+			_ = os.RemoveAll(marker)
+			continue
+		}
+		if b, _ := os.ReadFile(marker); string(b) != "3" {
+			t.Errorf("%s: marker after restore = %q, want 3", name, b)
+		}
+	}
 	// A failed restore writes nothing (set -e stops before the marker).
 	if err := os.WriteFile(filepath.Join(bin, "restic"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)

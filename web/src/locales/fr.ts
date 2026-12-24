@@ -1017,6 +1017,7 @@ export const fr: Record<string, string> = {
   "endpoint and bucket are required": "Le point d’accès et le bucket sont obligatoires.",
   "accessKey, secretKey and repoPassword are required on first setup": "La configuration initiale nécessite la clé d’accès, la clé secrète et le mot de passe du dépôt.",
   "backups are not configured": "Les sauvegardes ne sont pas configurées.",
+  "{max} backups of this server are already waiting, the most it can have. Wait for one to start, or cancel one.": "{max} sauvegardes de ce serveur attendent déjà, le maximum. Attendez que l’une démarre, ou annulez-en une.",
   "can only restore from a succeeded backup": "Seule une sauvegarde terminée avec succès peut être restaurée.",
   "restoring the databases takes the databases permission": "La restauration des bases nécessite la permission bases de données.",
   "stop the server before restoring (a live restore would corrupt the data volume)": "Arrêtez le serveur avant la restauration pour éviter de corrompre ses données.",

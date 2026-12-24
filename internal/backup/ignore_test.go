@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -131,7 +132,9 @@ func TestABackupLeavesOutWhatTheServerLists(t *testing.T) {
 // backups.
 func TestAnUnusableIgnoreFileCopiesEverything(t *testing.T) {
 	for name, read := range map[string]func(context.Context, cluster.Clients, *models.Server, string) (string, error){
-		"refused": ignoreFile("logs/[abc"),
+		"refused":     ignoreFile("logs/[abc"),
+		"not text":    ignoreFile("logs\xff/"),
+		"a zero byte": ignoreFile("logs\x00/"),
 		"unreadable": func(context.Context, cluster.Clients, *models.Server, string) (string, error) {
 			return "", errors.New("it is a symbolic link")
 		},
@@ -265,5 +268,60 @@ func TestARestoreWithoutItsListRestoresNothing(t *testing.T) {
 	}
 	if jobs, _ := cs.BatchV1().Jobs(dbNS).List(context.Background(), metav1.ListOptions{}); len(jobs.Items) != 0 {
 		t.Errorf("a Job was created: %v", jobs.Items[0].Name)
+	}
+}
+
+// The read of an ignore file stops at the size a list may have, whatever the
+// file holds.
+func TestReadingAnIgnoreFileStopsAtItsSize(t *testing.T) {
+	stopped := 0
+	out := &cappedBuffer{max: maxIgnoreBytes, full: func() { stopped++ }}
+	n, err := io.Copy(out, io.LimitReader(zeros{}, 100*maxIgnoreBytes))
+	if err == nil || !out.over || stopped != 1 {
+		t.Errorf("copied %d bytes: err %v, over %v, stopped %d times", n, err, out.over, stopped)
+	}
+	if got := len(out.String()); got > maxIgnoreBytes {
+		t.Errorf("kept %d bytes, want %d at most", got, maxIgnoreBytes)
+	}
+	full := &cappedBuffer{max: maxIgnoreBytes, full: func() { t.Error("a list of the size allowed was refused") }}
+	if _, err := io.Copy(full, io.LimitReader(zeros{}, maxIgnoreBytes)); err != nil || len(full.String()) != maxIgnoreBytes {
+		t.Errorf("kept %d bytes, err %v", len(full.String()), err)
+	}
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+// Whatever a Job printed, an operation ends with it.
+func TestAnOperationEndsOnAnyMessage(t *testing.T) {
+	m, st, srv, _, _ := dbFixture(t, true)
+	b := &models.Backup{ServerID: srv.ID, Direction: models.DirBackup, Phase: models.BackupRunning}
+	if err := st.CreateBackup(b); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.finish(b, models.BackupFailed, 0, "near 'caf\xe9\x00'"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.GetBackup(b.ID); got.Phase != models.BackupFailed || got.Message != "near 'caf\uFFFD'" {
+		t.Errorf("backup = %s, message %q", got.Phase, got.Message)
+	}
+}
+
+// A pattern stays under the server's files: one that would leave them is
+// refused for a new backup, and still read for the restore of an older one.
+func TestAPatternStaysUnderTheServersFiles(t *testing.T) {
+	for _, p := range []string{"../dumps", "/../dumps", "!../dumps", "a/../../dumps", "..", "../", "a/.."} {
+		if got, err := ResticExcludes(p, mountPath); err == nil {
+			t.Errorf("%q became %q", p, got)
+		}
+		if _, err := ResticExcludes(p, ""); err != nil {
+			t.Errorf("restoring a backup that left out %q: %v", p, err)
+		}
+	}
+	for _, p := range []string{"..old", "a/...", "v1..2/"} {
+		if _, err := ResticExcludes(p, mountPath); err != nil {
+			t.Errorf("%q: %v", p, err)
+		}
 	}
 }

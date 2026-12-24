@@ -85,6 +85,13 @@ const (
 	excludesEnv  = "QUETZAL_EXCLUDES"
 )
 
+// literalEnv is an environment variable whose container reads value as it is
+// written here. Kubernetes expands $(NAME) in a variable's value and turns $$
+// into $, so text that is not the panel's own goes through this.
+func literalEnv(name, value string) corev1.EnvVar {
+	return corev1.EnvVar{Name: name, Value: strings.ReplaceAll(value, "$", "$$")}
+}
+
 // repoOnly reports whether the operation touches only the restic repository, and
 // so needs no data volume, no node placement and no co-location.
 func (p Params) repoOnly() bool { return p.Forget || p.Purge }
@@ -262,8 +269,9 @@ restic forget --host %q --tag %q --unsafe-allow-remove-all --prune
 		// older than the last reinstall carried an older generation, so the next
 		// start re-ran the install over the data that had just been restored
 		// (wiping it first, when that reinstall had asked for a wipe). The marker
-		// keeps the owner it was restored with; a new one goes to the owner of
-		// the volume's root, which is the server's user.
+		// is written anew, whatever the snapshot holds under its name -- a pipe
+		// would be waited on -- and goes to the owner of the volume's root, which
+		// is the server's user.
 		//
 		// A snapshot that left paths out (the server's ignore file) restores the
 		// volume's own folder instead, its paths read from there, so that the
@@ -279,6 +287,7 @@ restic forget --host %q --tag %q --unsafe-allow-remove-all --prune
 		script = fmt.Sprintf(`set -e
 %s
 marker=%s/.quetzal-installed
+rm -rf -- "$marker"
 printf '%%s' %q > "$marker"
 chown "$(stat -c %%u:%%g %s)" "$marker" 2>/dev/null || true
 `, restore, mountPath, strconv.Itoa(p.InstallGen), mountPath)
@@ -436,10 +445,12 @@ func podSpec(p Params, script string) corev1.PodSpec {
 				LocalObjectReference: corev1.LocalObjectReference{Name: SecretName(p)},
 			},
 		}},
+		Env:          resticEnv(),
 		VolumeMounts: mounts,
+		Resources:    jobResources(resticMemory, resticCPUs),
 	}
 	if p.Excludes != "" {
-		restic.Env = []corev1.EnvVar{{Name: excludesEnv, Value: p.Excludes}}
+		restic.Env = append(restic.Env, literalEnv(excludesEnv, p.Excludes))
 	}
 
 	switch {
@@ -462,9 +473,10 @@ func podSpec(p Params, script string) corev1.PodSpec {
 		restic.VolumeMounts = append(restic.VolumeMounts, corev1.VolumeMount{Name: dumpsVolume, MountPath: restorePath})
 		spec.InitContainers = append([]corev1.Container{restic}, loadContainers(p)...)
 		spec.Containers = []corev1.Container{{
-			Name:    "done",
-			Image:   p.Image,
-			Command: []string{"/bin/sh", "-c", "echo restored"},
+			Name:      "done",
+			Image:     p.Image,
+			Command:   []string{"/bin/sh", "-c", "echo restored"},
+			Resources: jobResources(databaseMemory, databaseCPUs),
 		}}
 	}
 	return spec
