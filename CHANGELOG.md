@@ -51,7 +51,7 @@ releases may include breaking changes).
   minutes with a few servers, to the servers, schedules and backups of the
   others. In the metrics, `quetzal_controller_ticks_total` counts the passes of
   all clusters, and the durations and timestamps are the slowest cluster's.
-- SFTP: an account has at most 10 connections and 10 sessions at once on a
+- SFTP: an account has at most 11 connections and 11 sessions at once on a
   server, and a server 16 in all; a session has at most 128 files open. A client
   that goes over is told so. The SFTP container's memory limit goes from 64 to
   128 MiB, so the data-manager pod of the servers with SFTP on restarts once.

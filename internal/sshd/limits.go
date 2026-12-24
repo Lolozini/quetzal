@@ -24,8 +24,9 @@ const (
 	maxPreAuthBytes = 128 << 10
 	// defaultMaxPerAccount bounds the connections of one account, and its
 	// sessions. A client transferring files side by side opens one for each:
-	// FileZilla goes up to ten.
-	defaultMaxPerAccount = 10
+	// FileZilla goes up to ten, beside the one it browses with; WinSCP to ten
+	// in all.
+	defaultMaxPerAccount = 11
 	// defaultMaxTotal bounds those of all accounts together.
 	defaultMaxTotal = 16
 	// maxOpenHandles bounds the files and directories one session has open.

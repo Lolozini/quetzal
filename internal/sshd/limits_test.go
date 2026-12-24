@@ -375,3 +375,33 @@ func TestOpenFilesAreBounded(t *testing.T) {
 		t.Errorf("after closing one: %v", err)
 	}
 }
+
+// FileZilla set to its most transfers side by side, ten, keeps the connection it
+// browses with beside them: eleven connections of one account, a session on
+// each. WinSCP's most is ten in all. The default limits let both in.
+func TestAClientAtItsMostTransfersIsLetIn(t *testing.T) {
+	_, dial := startLimited(t, Config{})
+	const fileZilla = 1 + 10
+	for i := range fileZilla {
+		c, err := dial("alice")
+		if err != nil {
+			t.Fatalf("connection %d: %v", i+1, err)
+		}
+		s, err := sftp.NewClient(c)
+		if err != nil {
+			t.Fatalf("connection %d is refused its session: %v", i+1, err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		if _, err := s.ReadDir("."); err != nil {
+			t.Fatalf("connection %d: list: %v", i+1, err)
+		}
+	}
+	// One more is told why it is refused.
+	over, err := dial("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := over.NewSession(); err == nil || !strings.Contains(err.Error(), "too many SFTP connections") {
+		t.Fatalf("connection %d: %v, want a refusal that says why", fileZilla+1, err)
+	}
+}

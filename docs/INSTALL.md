@@ -632,7 +632,7 @@ is asked again after a resync, then less and less often, up to every two minutes
 
 **SFTP drops a connection that does not authenticate**, within 15 seconds, and
 keeps at most 64 of them: one more takes the place of the oldest, of the address
-that has the most. Signed in, an account has at most 10 connections and 10
+that has the most. Signed in, an account has at most 11 connections and 11
 sessions on a server at once, and a server 16 in all; a client that goes over is
 told so. The SFTP server runs beside the file manager in the server's
 data-manager pod — the one that holds its volume whether the game runs or not —
