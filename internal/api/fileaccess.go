@@ -15,6 +15,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/lolozini/quetzal/internal/apierr"
+	"github.com/lolozini/quetzal/internal/fileops"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/store"
 )
@@ -154,6 +155,28 @@ func (s *Server) fileExec(ctx context.Context, r *http.Request, srv *models.Serv
 		return cause
 	}
 	return err
+}
+
+// download hands the client what fileDownload takes out of its frames.
+type download struct {
+	fileops.Unframer
+	out *countingWriter
+}
+
+func (d *download) interrupt() { d.out.interrupt() }
+
+// fileDownload is fileExec for a command whose output is a file the client
+// keeps: it fails when some of it did not come, which an exec does not say (see
+// fileops.Framed).
+func (s *Server) fileDownload(ctx context.Context, r *http.Request, srv *models.Server, cs kubernetes.Interface, cfg *rest.Config, pod string, cmd []string, out *countingWriter) error {
+	held, release := io.Pipe()
+	defer release.Close()
+	defer context.AfterFunc(ctx, func() { _ = release.Close() })()
+	d := &download{out: out, Unframer: fileops.Unframer{W: out, End: func() { _ = release.Close() }}}
+	if err := s.fileExec(ctx, r, srv, cs, cfg, pod, append(cmd, fileops.Framed), held, d); err != nil {
+		return err
+	}
+	return d.Err()
 }
 
 // bodyReader counts what a request's body delivered and keeps why it ended. The
