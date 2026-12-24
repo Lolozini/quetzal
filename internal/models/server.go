@@ -53,6 +53,13 @@ type Hibernation struct {
 	// BungeeCord proxy, a NAT or a DDoS filter all arrive from one address, so a
 	// server that has them wants it as high as the proxy's total (MaxProxyPerAddress).
 	MaxPerAddress int `json:"maxPerAddress,omitempty"`
+	// WakesPerAddress is how many times an hour TCP connections from one source
+	// address may wake the server; 0 is no limit. UDP is not counted: its source
+	// can be forged, and a player locked out by whoever writes their address. Off by default, since whoever
+	// shares an address shares the count, and that may be every player: behind a
+	// Velocity or BungeeCord proxy, a NAT, or a Service that does not keep the
+	// client's address.
+	WakesPerAddress int `json:"wakesPerAddress,omitempty"`
 	// ProxyProtocol, with Proxy, starts each TCP connection the proxy opens to
 	// the game with a PROXY protocol v2 header carrying the player's address:
 	// without it the game sees every player as the proxy, so its IP bans and
@@ -67,6 +74,10 @@ type Hibernation struct {
 // MaxProxyPerAddress is the highest per-address limit worth setting: the proxy
 // holds no more than this many TCP connections in all.
 const MaxProxyPerAddress = 256
+
+// MaxWakesPerAddress is the highest limit of wakes an hour for one address: a
+// server sleeps for a minute at least between two.
+const MaxWakesPerAddress = 60
 
 // WakesOnConnect reports whether a connection should wake this server, in either
 // activator mode (drop or proxy).

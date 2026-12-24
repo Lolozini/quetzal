@@ -108,7 +108,7 @@ func TestAPlayerWakesASleepingServerDuringAFlood(t *testing.T) {
 			ln, port := listen(t)
 			var wakes atomic.Int32
 			// The panel takes its time, as it does when it is busy.
-			w := &waker{cooldown: time.Hour, post: func() error { time.Sleep(300 * time.Millisecond); wakes.Add(1); return nil }}
+			w := &waker{cooldown: time.Hour, post: func(string) error { time.Sleep(300 * time.Millisecond); wakes.Add(1); return nil }}
 			serve(ln, port, w)
 			stop := make(chan struct{})
 			wg := flood(t, ln.Addr().String(), stop)

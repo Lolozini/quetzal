@@ -96,8 +96,11 @@ type Server struct {
 	TwoFactorAccountLimiter *ratelimit.Limiter
 	AuthIPLimiter           *ratelimit.Limiter
 	InternalLimiter         *ratelimit.Limiter
-	ForgotLimiter           *ratelimit.Limiter
-	InviteLimiter           *ratelimit.Limiter
+	// WakeLimiter counts, by server and source address, the wakes of a server
+	// that has a limit of them (models.Hibernation.WakesPerAddress).
+	WakeLimiter   *ratelimit.Limiter
+	ForgotLimiter *ratelimit.Limiter
+	InviteLimiter *ratelimit.Limiter
 	// SensitiveAuthLimiter bounds password changes and second-factor removal
 	// by account, regardless of the session or API key presenting the attempt.
 	SensitiveAuthLimiter *ratelimit.Limiter
@@ -195,6 +198,7 @@ func New(st *store.Store, cs kubernetes.Interface, cfg *rest.Config) *Server {
 		TwoFactorAccountLimiter: ratelimit.New(100, 30*24*time.Hour),
 		AuthIPLimiter:           ratelimit.New(60, 15*time.Minute),
 		InternalLimiter:         ratelimit.New(120, time.Minute),
+		WakeLimiter:             ratelimit.New(models.MaxWakesPerAddress, time.Hour),
 		SensitiveAuthLimiter:    ratelimit.New(10, 15*time.Minute),
 		// Password-reset requests: cap per identifier to avoid emailing-bombing a
 		// victim and to blunt account enumeration via repeated probing.
@@ -238,6 +242,7 @@ func (s *Server) GCRateLimiters() {
 	s.AuthIPLimiter.GC()
 	s.SensitiveAuthLimiter.GC()
 	s.InternalLimiter.GC()
+	s.WakeLimiter.GC()
 	s.ForgotLimiter.GC()
 	s.InviteLimiter.GC()
 	s.TestMailLimiter.GC()
@@ -569,6 +574,7 @@ func (s *Server) ShareLimits() {
 	s.TwoFactorLimiter.Share(s.Store, "2fa:")
 	s.TwoFactorAccountLimiter.Share(s.Store, "2fa-account:")
 	s.AuthIPLimiter.Share(s.Store, "ip:")
+	s.WakeLimiter.Share(s.Store, "wake:")
 	s.ForgotLimiter.Share(s.Store, "forgot-user:")
 	s.InviteLimiter.Share(s.Store, "invite:")
 	s.ChannelRecipientLimiter.Share(s.Store, "channel-to:")

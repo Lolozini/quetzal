@@ -22,11 +22,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -52,7 +55,7 @@ func runDrop() {
 	}
 	slug := os.Getenv("QUETZAL_WAKE_SLUG")
 	token := os.Getenv("QUETZAL_WAKE_TOKEN")
-	w := &waker{cooldown: 15 * time.Second, post: func() error { return postCallback(wakeURL, slug, token) }}
+	w := &waker{cooldown: 15 * time.Second, post: func(source string) error { return postCallback(wakeURL, slug, token, source) }}
 	gate := gateFromEnv()
 	for _, p := range ports {
 		ln, err := net.Listen("tcp", ":"+p)
@@ -237,45 +240,115 @@ func dropMinecraft(conn net.Conn, w *waker) {
 	_ = conn.Close()
 	// The name is whatever the client sent: quoted, so it cannot break the line.
 	log.Printf("activator: %q joining from %s wakes the server", name, conn.RemoteAddr())
-	w.trigger()
+	w.trigger(sourceIP(conn.RemoteAddr()))
 }
 
 // waker fires a callback, debounced to at most once per cooldown so a burst of
 // connection attempts produces a single call.
 type waker struct {
 	cooldown time.Duration
-	post     func() error
+	post     func(source string) error // source is whose TCP connection wakes (sourceIP), "" when nothing proves it
 	now      func() time.Time
 	mu       sync.Mutex
 	last     time.Time
+	// What the panel refuses is refused to one address (wakeLimited), and must
+	// not cost the others anything: refused holds the addresses not to ask for
+	// again before the time given, and missed those held back by a call under
+	// way, which are asked for in turn when it was refused.
+	refused map[string]time.Time
+	posting bool
+	missed  map[string]bool
 }
 
-func (w *waker) trigger() {
+// maxSources bounds what a waker keeps of refused and missed addresses.
+const maxSources = 1024
+
+// wakeLimited is the panel's answer that the address has woken the server as
+// often as it may for now (hibernation.wakesPerAddress).
+type wakeLimited struct{ wait time.Duration }
+
+func (e wakeLimited) Error() string {
+	return fmt.Sprintf("the address has woken the server as often as it may; next in %s", e.wait)
+}
+
+// trigger asks for a wake on behalf of source, and reports whether it may have
+// one: false when the panel said no more for now.
+func (w *waker) trigger(source string) bool {
 	now := time.Now
 	if w.now != nil {
 		now = w.now
 	}
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	t := now()
+	if t.Before(w.refused[source]) {
+		return false
+	}
 	if !w.last.IsZero() && t.Sub(w.last) < w.cooldown {
-		w.mu.Unlock()
-		return
+		if w.posting && len(w.missed) < maxSources {
+			if w.missed == nil {
+				w.missed = map[string]bool{}
+			}
+			w.missed[source] = true
+		}
+		return true
 	}
-	w.last = t
-	w.mu.Unlock()
-	if err := w.post(); err != nil {
-		log.Printf("activator: wake callback failed: %v", err)
-		// Don't let a failed wake suppress retries for the whole cooldown: clear
-		// the timestamp so the next connection tries again immediately.
+	asked := source
+	for {
+		w.last, w.posting = now(), true
+		w.mu.Unlock()
+		err := w.post(source)
 		w.mu.Lock()
+		w.posting = false
+		var limited wakeLimited
+		if !errors.As(err, &limited) {
+			clear(w.missed)
+			if err != nil {
+				log.Printf("activator: wake callback failed: %v", err)
+				// Don't let a failed wake suppress retries for the whole cooldown: clear
+				// the timestamp so the next connection tries again immediately.
+				w.last = time.Time{}
+			}
+			break
+		}
+		log.Printf("activator: %s does not wake the server: %v", source, err)
 		w.last = time.Time{}
-		w.mu.Unlock()
+		w.refuse(source, now(), limited.wait)
+		delete(w.missed, source)
+		var next bool
+		for source, next = range w.missed {
+			delete(w.missed, source)
+			break
+		}
+		if !next {
+			break
+		}
 	}
+	return !now().Before(w.refused[asked])
 }
 
-// postCallback POSTs {slug, token} to a control-plane callback URL.
-func postCallback(url, slug, token string) error {
-	body, _ := json.Marshal(map[string]string{"slug": slug, "token": token})
+// refuse keeps the panel's refusal of an address. w.mu must be held.
+func (w *waker) refuse(source string, now time.Time, wait time.Duration) {
+	if w.refused == nil {
+		w.refused = map[string]time.Time{}
+	}
+	if len(w.refused) >= maxSources {
+		maps.DeleteFunc(w.refused, func(_ string, until time.Time) bool { return !now.Before(until) })
+	}
+	if len(w.refused) >= maxSources {
+		return // the panel says it again next time
+	}
+	w.refused[source] = now.Add(wait)
+}
+
+// postCallback POSTs {slug, token} to a control-plane callback URL, and for a
+// wake the source whose connection it is.
+func postCallback(url, slug, token, source string) error {
+	msg := map[string]string{"slug": slug, "token": token}
+	if source != "" {
+		msg["source"] = source
+	}
+	body, _ := json.Marshal(msg)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
@@ -287,7 +360,16 @@ func postCallback(url, slug, token string) error {
 	if err != nil {
 		return err
 	}
-	_ = resp.Body.Close()
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		var said struct {
+			Code string `json:"code"`
+		}
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&said)
+		if wait, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && wait > 0 && said.Code == "wake_limit_reached" {
+			return wakeLimited{time.Duration(wait) * time.Second}
+		}
+	}
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("the panel answered %s", resp.Status)
 	}

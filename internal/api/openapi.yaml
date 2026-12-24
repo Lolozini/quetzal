@@ -2667,8 +2667,10 @@ paths:
       tags: [Internal]
       summary: Wake-on-connect callback (in-cluster activator)
       description: >
-        HMAC-token authenticated; always returns 204 to avoid leaking server
-        existence. Not for external callers.
+        HMAC-token authenticated; returns 204 to avoid leaking server
+        existence, and with a good token 429 `wake_limit_reached` when the source
+        is past the server's `hibernation.wakesPerAddress`. Not for external
+        callers.
       security: []
       requestBody:
         required: true
@@ -3089,6 +3091,7 @@ components:
         - files_unreachable
         - forbidden
         - hibernation_address_limit_invalid
+        - hibernation_wake_limit_invalid
         - if_exists_invalid
         - image_not_offered
         - image_required
@@ -3289,6 +3292,7 @@ components:
         - variable_unknown
         - variables_too_large
         - volume_too_large
+        - wake_limit_reached
         - wake_protocol_invalid
     Credentials:
       type: object
@@ -3433,6 +3437,15 @@ components:
           minimum: 0
           maximum: 256
           description: Connections and UDP flows the proxy takes from one source address; 0 is its default, all of them.
+        wakesPerAddress:
+          type: integer
+          minimum: 0
+          maximum: 60
+          description: >
+            Times an hour TCP connections from one source address (one /64 for
+            IPv6) may wake the server; 0, the default, is no limit. Everyone who
+            shares an address shares the count. UDP packets are neither counted
+            nor held back: their source address can be forged.
         proxyProtocol:
           type: boolean
           description: >
@@ -4146,3 +4159,6 @@ components:
       properties:
         slug: { type: string }
         token: { type: string }
+        source:
+          type: string
+          description: For a wake, the address (IPv6 /64) whose TCP connection asks for it

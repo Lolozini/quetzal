@@ -25,6 +25,11 @@ releases may include breaking changes).
   minute in a namespace of their own;
   `networkPolicyCheck: false` in the chart turns it off. The prerequisite is now
   written in [INSTALL.md](docs/INSTALL.md#prerequisites).
+- A server can limit how many times an hour one address may wake it (`wakesPerAddress`
+  in `hibernation`, *Settings → Sleep* in the panel): a scanner that keeps coming
+  back otherwise keeps it up. TCP only, as the source of a UDP packet can be
+  forged. Off by default, since players behind one
+  proxy, NAT or node share an address. See [LIMITS.md](docs/LIMITS.md#wake-on-connect-and-the-proxy).
 
 ### Changed
 

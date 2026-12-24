@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, Cluster, endpointLines, PROXY_MAX_PER_ADDRESS, EventEntry, ExposeType, hasAdminPerm, InstallLog, OFFLINE_PHASES, PowerAction, Server, ServerStats, User, wakesOnMinecraftLogin, errorMessage } from "../api";
+import { api, Cluster, endpointLines, MAX_WAKES_PER_ADDRESS, PROXY_MAX_PER_ADDRESS, EventEntry, ExposeType, hasAdminPerm, InstallLog, OFFLINE_PHASES, PowerAction, Server, ServerStats, User, wakesOnMinecraftLogin, errorMessage } from "../api";
 import { useT, formatWhen } from "../i18n";
 import { noteText } from "../notes";
 import { Access } from "./Access";
@@ -207,6 +207,7 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
   const [busy, setBusy] = useState("");
   const [idleDraft, setIdleDraft] = useState<string | null>(null);
   const [perAddressDraft, setPerAddressDraft] = useState<string | null>(null);
+  const [wakesDraft, setWakesDraft] = useState<string | null>(null);
   const [hibBusy, setHibBusy] = useState(false);
   const hibSaving = useRef(false);
   const hibRevision = useRef(0);
@@ -300,6 +301,7 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
         wakeOnConnect: cur?.wakeOnConnect ?? false,
         proxy: cur?.proxy ?? false,
         maxPerAddress: cur?.maxPerAddress ?? 0,
+        wakesPerAddress: cur?.wakesPerAddress ?? 0,
         proxyProtocol: cur?.proxyProtocol ?? false,
         ...patch,
       });
@@ -307,6 +309,7 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
       setSrv(saved);
       if (patch.idleMinutes !== undefined) setIdleDraft(null);
       if (patch.maxPerAddress !== undefined) setPerAddressDraft(null);
+      if (patch.wakesPerAddress !== undefined) setWakesDraft(null);
     } catch (err) {
       setError(err);
     } finally {
@@ -436,6 +439,7 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
   tabs.push({ key: "settings", label: t("Settings") }, { key: "activity", label: t("Activity") });
   // An address for a tab this user does not have lands on the first one.
   const current = tabs.find((x) => x.key === tab)?.key ?? tabs[0].key;
+  const wakesValid = wakesDraft !== null && wakesDraft !== "" && Number.isSafeInteger(Number(wakesDraft)) && Number(wakesDraft) >= 0 && Number(wakesDraft) <= MAX_WAKES_PER_ADDRESS;
   // While it installs, or once the install failed, the setup log is what
   // explains the server; the console has nothing to say yet.
   const setupFirst = phase === "Installing" || phase === "Error";
@@ -764,6 +768,34 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
                         <div className="error" style={{ fontSize: 12 }}>
                           {t("UDP servers need the transparent proxy to auto-sleep.")}
                         </div>
+                      )}
+                      {(srv.hibernation?.wakeOnConnect || srv.hibernation?.proxy) && (
+                        <>
+                          <form className="row" style={{ marginTop: 4 }} onSubmit={(e) => {
+                            e.preventDefault();
+                            if (wakesValid) void saveHib({ wakesPerAddress: Number(wakesDraft) });
+                          }}>
+                            <span>{t("wakes an hour per address (0: no limit)")}</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={MAX_WAKES_PER_ADDRESS}
+                              step={1}
+                              required
+                              aria-label={t("Wakes an hour per address (0: no limit)")}
+                              style={{ width: 90 }}
+                              value={wakesDraft ?? String(srv.hibernation?.wakesPerAddress ?? 0)}
+                              onChange={(e) => setWakesDraft(e.target.value)}
+                              disabled={hibBusy}
+                            />
+                            <button disabled={hibBusy || !wakesValid}>
+                              {hibBusy ? t("Saving…") : t("Save")}
+                            </button>
+                          </form>
+                          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                            {t("Stops one address from waking the server over and over. Leave 0 if players reach it through a Velocity or BungeeCord proxy, a NAT, or a cluster that hides their address: they would all share the count. TCP only: the address of a UDP packet can be forged.")}
+                          </div>
+                        </>
                       )}
                       {mcWake && (srv.hibernation?.wakeOnConnect || srv.hibernation?.proxy) && (
                         <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>

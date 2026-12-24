@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -146,4 +147,12 @@ func TestLongKeysAreKeptBounded(t *testing.T) {
 		}
 	}
 	shared.mu.Unlock()
+}
+
+func TestAllowUpToHoldsAKeyToItsOwnLimit(t *testing.T) {
+	l := New(60, time.Minute)
+	got := []bool{l.AllowUpTo("a", 1), l.AllowUpTo("a", 1), l.AllowUpTo("b", 2), l.AllowUpTo("b", 2), l.AllowUpTo("b", 2), l.AllowUpTo("c", 0)}
+	if want := []bool{true, false, true, true, false, true}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
 }

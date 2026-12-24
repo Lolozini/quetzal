@@ -1268,6 +1268,10 @@ func hibernationProblem(h models.Hibernation) error {
 		return apierr.Newf("hibernation_address_limit_invalid", apierr.Params{"max": models.MaxProxyPerAddress},
 			"hibernation.maxPerAddress must be between 0 (the default) and %d", models.MaxProxyPerAddress)
 	}
+	if h.WakesPerAddress < 0 || h.WakesPerAddress > models.MaxWakesPerAddress {
+		return apierr.Newf("hibernation_wake_limit_invalid", apierr.Params{"max": models.MaxWakesPerAddress},
+			"hibernation.wakesPerAddress must be between 0 (no limit) and %d", models.MaxWakesPerAddress)
+	}
 	// A game set to read the header takes the address it is given: with the
 	// proxy out of the way players reach the game themselves, and tell it any
 	// address they like.
@@ -2257,6 +2261,10 @@ func writePowerError(w http.ResponseWriter, err error) {
 type wakeRequest struct {
 	Slug  string `json:"slug"`
 	Token string `json:"token"`
+	// Source is the address, or IPv6 /64, whose TCP connection wakes the server.
+	// Left out for UDP, where it proves nothing, and by an activator from before
+	// it was sent.
+	Source string `json:"source"`
 }
 
 // callbackServer reads an activator's callback and returns the server it is
@@ -2267,11 +2275,11 @@ type wakeRequest struct {
 // The token is checked before anything is counted or read. Calls with a good
 // one count for their server; the others for their address, which activators
 // may share with whoever sends them.
-func (s *Server) callbackServer(w http.ResponseWriter, r *http.Request, what string) *models.Server {
+func (s *Server) callbackServer(w http.ResponseWriter, r *http.Request, what string) (srv *models.Server, source string) {
 	var req wakeRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
-		return nil
+		return nil, ""
 	}
 	good := hmac.Equal([]byte(req.Token), []byte(crypto.WakeToken(s.WakeKey, req.Slug)))
 	key := "server:" + req.Slug
@@ -2280,29 +2288,39 @@ func (s *Server) callbackServer(w http.ResponseWriter, r *http.Request, what str
 	}
 	if !s.InternalLimiter.Allow(key) {
 		tooManyRequests(w, s.InternalLimiter.RetryAfter(key))
-		return nil
+		return nil, ""
 	}
 	if !good {
 		log.Printf("%s: invalid token for %.63q", what, req.Slug)
 		w.WriteHeader(http.StatusNoContent)
-		return nil
+		return nil, ""
 	}
 	srv, err := s.Store.GetServerBySlug(req.Slug)
 	if err != nil {
 		w.WriteHeader(http.StatusNoContent)
-		return nil
+		return nil, ""
 	}
-	return srv
+	return srv, req.Source
 }
 
 // handleWake is the wake-on-connect callback from a server's activator: a valid
 // per-server token wakes a hibernated, wake-on-connect server.
 func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
-	srv := s.callbackServer(w, r, "wake")
+	srv, source := s.callbackServer(w, r, "wake")
 	if srv == nil {
 		return
 	}
 	if srv.Hibernation.WakesOnConnect() && srv.Hibernated {
+		// Only what does wake the server counts. The activator takes this answer
+		// for that address alone, and goes on for the others.
+		if source != "" {
+			key := strconv.FormatUint(uint64(srv.ID), 10) + " " + source
+			if !s.WakeLimiter.AllowUpTo(key, srv.Hibernation.WakesPerAddress) {
+				w.Header().Set("Retry-After", strconv.Itoa(max(1, s.WakeLimiter.RetryAfter(key))))
+				writeCode(w, http.StatusTooManyRequests, "wake_limit_reached", "this address has woken the server as often as it may in an hour")
+				return
+			}
+		}
 		if err := s.Store.Wake(srv.ID, time.Now()); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -2316,7 +2334,7 @@ func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
 // server's idle timer (LastActiveAt). This is how UDP activity is measured —
 // /proc/net/tcp can't see it.
 func (s *Server) handleActive(w http.ResponseWriter, r *http.Request) {
-	srv := s.callbackServer(w, r, "active")
+	srv, _ := s.callbackServer(w, r, "active")
 	if srv == nil {
 		return
 	}

@@ -138,10 +138,19 @@ A server's channels more than 30 minutes behind skip to the present, and say so.
 |---|---|
 | TCP connections through the proxy | 256; for one address, **setting** of the server |
 | UDP flows through the proxy | 2048; for one address, **setting** of the server |
+| Wakes one address may cause in an hour, over TCP | none; **setting** of the server, up to 60 |
 | Pings answered for a sleeping Bedrock server | 20 a second for an address, 200 in all |
 
 A full proxy lets a newcomer in at the expense of a connection the game is not
 talking to, never of a player it is.
+
+The limit of wakes counts the times a TCP connection from an address, or from an
+IPv6 /64, did wake the server. Past it that address wakes nothing until its hour
+is over; the others, and the panel's Start button, still do. Set it only where
+the server sees who connects (*Preserve client IP*, or a node that keeps the
+address): players behind one proxy, NAT or node share one count. It does nothing
+for a game's UDP ports: the source of a datagram can be forged, and counting it
+would let anyone lock a player out by writing their address.
 
 ## Requests
 
