@@ -332,6 +332,13 @@ func pipe(client, server net.Conn, act *activity, tc *tcpConn) {
 	if act == nil {
 		served = nil
 	}
+	// A connection that gives its place ends on both sides: a copy blocked
+	// on a server that reads nothing would outlive the client's side.
+	stop := context.AfterFunc(tc.ctx, func() {
+		_ = client.Close()
+		_ = server.Close()
+	})
+	defer stop()
 	a, b := client, server
 	done := make(chan struct{}, 2)
 	cp := func(dst, src net.Conn, served *tcpConn) {

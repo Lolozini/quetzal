@@ -262,3 +262,59 @@ func TestAnAddressAtItsLimitTakesNoOtherPlace(t *testing.T) {
 		t.Fatal("another address's connection was cut")
 	}
 }
+
+// A connection that gives its place frees what it holds even when the server
+// reads nothing of what its client sends: the copy to the server is blocked,
+// and closing the client's side alone would leave it so.
+func TestAConnectionThatGivesWayLetsGoOfABlockedServer(t *testing.T) {
+	be, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = be.Close() })
+	go func() {
+		var kept []net.Conn // open, never read
+		for {
+			c, err := be.Accept()
+			if err != nil {
+				for _, k := range kept {
+					_ = k.Close()
+				}
+				return
+			}
+			kept = append(kept, c)
+		}
+	}()
+	p := tcpProxy(1)
+	front := startFront(t, p, be.Addr().String())
+	stuck := dialFrom(t, "127.0.0.1", front)
+	chunk := make([]byte, 1<<20)
+	for { // until every buffer on the way is full
+		_ = stuck.SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
+		if _, err := stuck.Write(chunk); err != nil {
+			break
+		}
+	}
+	silent(t, "127.0.0.1", front, 1) // takes its place
+	held := func() int {
+		p.tcpByIP.mu.Lock()
+		defer p.tcpByIP.mu.Unlock()
+		return p.tcpByIP.n["127.0.0.1"]
+	}
+	if !waitFor(func() bool { return held() == 2 }, time.Second) && held() != 1 {
+		t.Fatalf("the address counts %d connections", held())
+	}
+	if !waitFor(func() bool { return held() == 1 }, 2*time.Second) {
+		t.Error("the connection that gave its place is still held")
+	}
+	p.tcp.mu.Lock()
+	defer p.tcp.mu.Unlock()
+	if len(p.tcp.conns) != 1 {
+		t.Errorf("%d connections carried, want the newcomer's alone", len(p.tcp.conns))
+	}
+	for c := range p.tcp.conns {
+		if c.client.RemoteAddr().String() == stuck.LocalAddr().String() {
+			t.Error("the blocked connection kept its place")
+		}
+	}
+}
