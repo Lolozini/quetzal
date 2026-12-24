@@ -1978,7 +1978,7 @@ func (s *Server) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
 	}
 	cs, _, err := s.clientsFor(srv)
 	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("cluster_unavailable", "target cluster unavailable", err))
+		writeErr(w, http.StatusServiceUnavailable, kubeError("cluster_unavailable", "target cluster unavailable", err))
 		return
 	}
 	// Work out what purging the server's snapshots would take while its rows are
@@ -2237,7 +2237,7 @@ func (s *Server) callbackServer(w http.ResponseWriter, r *http.Request, what str
 	srv, err := s.Store.GetServerBySlug(req.Slug)
 	if err != nil {
 		w.WriteHeader(http.StatusNoContent)
-		return
+		return nil
 	}
 	return srv
 }
@@ -2261,15 +2261,13 @@ func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
 
 // handleActive is the proxy's activity heartbeat: a valid token bumps the
 // server's idle timer (LastActiveAt). This is how UDP activity is measured —
-// /proc/net/tcp can't see it. Always 204 (no existence leak).
+// /proc/net/tcp can't see it.
 func (s *Server) handleActive(w http.ResponseWriter, r *http.Request) {
 	srv := s.callbackServer(w, r, "active")
 	if srv == nil {
 		return
 	}
-	if hmac.Equal([]byte(req.Token), []byte(crypto.WakeToken(s.WakeKey, srv.Slug))) {
-		_ = s.Store.UpdateLastActive(srv.ID, time.Now())
-	}
+	_ = s.Store.UpdateLastActive(srv.ID, time.Now())
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -2341,7 +2339,7 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 	}
 	cs, cfg, err := s.clientsFor(srv)
 	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("cluster_unavailable", "target cluster unavailable", err))
+		writeErr(w, http.StatusServiceUnavailable, kubeError("cluster_unavailable", "target cluster unavailable", err))
 		return
 	}
 	conn, err := s.upgrader.Upgrade(w, r, nil)
@@ -2386,7 +2384,7 @@ func (s *Server) handleInstallLog(w http.ResponseWriter, r *http.Request) {
 	}
 	cs, _, err := s.clientsFor(srv)
 	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("cluster_unavailable", "target cluster unavailable", err))
+		writeErr(w, http.StatusServiceUnavailable, kubeError("cluster_unavailable", "target cluster unavailable", err))
 		return
 	}
 	kept, err := s.Store.GetInstallLog(srv.ID)
@@ -2492,7 +2490,7 @@ func (s *Server) handleServerStats(w http.ResponseWriter, r *http.Request) {
 	}
 	cs, cfg, err := s.clientsFor(srv)
 	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("cluster_unavailable", "target cluster unavailable", err))
+		writeErr(w, http.StatusServiceUnavailable, kubeError("cluster_unavailable", "target cluster unavailable", err))
 		return
 	}
 	// A server with nothing to measure -- stopped, installing, just started, or
@@ -2512,7 +2510,7 @@ func (s *Server) handleServerStats(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, resp)
 		return
 	case err != nil:
-		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("pod_unreadable", "could not read the server's pods", err))
+		writeErr(w, http.StatusServiceUnavailable, kubeError("pod_unreadable", "could not read the server's pods", err))
 		return
 	}
 	u, err := stats.PodUsage(r.Context(), cs, srv.Namespace, pod)
@@ -2544,20 +2542,6 @@ type ioSample struct {
 	diskRead bool
 }
 
-	used, fresh := s.cachedDiskUsage(srv.ID)
-	script := `cat /proc/net/dev 2>/dev/null`
-	if !fresh {
-		script += `; echo "@@DU@@"; du -sk "$1" 2>/dev/null`
-	}
-	out := &cappedText{max: maxIOStats}
-	if err := s.podExec(ctx, cs, cfg, srv.Namespace, pod, []string{"sh", "-c", script, "_", s.dataRoot(srv)}, nil, out); err != nil {
-		return ioSample{}
-	}
-	netPart, duPart, hasDU := strings.Cut(out.String(), "@@DU@@")
-	got := ioSample{ok: true, disk: used, diskRead: fresh}
-	got.rx, got.tx = stats.ParseNetDev([]byte(netPart))
-	if !fresh && hasDU {
-		if u := stats.ParseDuUsed([]byte(duPart)); u >= 0 {
 // ioReading is a reading under way: done is closed once sample is there.
 type ioReading struct {
 	done   chan struct{}
@@ -2609,7 +2593,21 @@ func (s *Server) readIO(ctx context.Context, cs kubernetes.Interface, cfg *rest.
 // diskUsageTTL (cached), so the 4s stats poll stays cheap; net counters are
 // still read every poll.
 func (s *Server) sampleIO(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, srv *models.Server, pod string) ioSample {
-			used, fresh = u, true
+	used, fresh := s.cachedDiskUsage(srv.ID)
+	script := `cat /proc/net/dev 2>/dev/null`
+	if !fresh {
+		script += `; echo "@@DU@@"; du -sk "$1" 2>/dev/null`
+	}
+	out := &cappedText{max: maxIOStats}
+	if err := s.podExec(ctx, cs, cfg, srv.Namespace, pod, []string{"sh", "-c", script, "_", s.dataRoot(srv)}, nil, out); err != nil {
+		return ioSample{}
+	}
+	netPart, duPart, hasDU := strings.Cut(out.String(), "@@DU@@")
+	got := ioSample{ok: true, disk: used, diskRead: fresh}
+	got.rx, got.tx = stats.ParseNetDev([]byte(netPart))
+	if !fresh && hasDU {
+		if u := stats.ParseDuUsed([]byte(duPart)); u >= 0 {
+			got.disk, got.diskRead = u, true
 			s.setDiskUsage(srv.ID, u)
 		}
 	}

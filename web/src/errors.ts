@@ -128,6 +128,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   kubeconfig_invalid: (t, p) => withDetail(t, t("invalid kubeconfig"), p),
   last_admin_delete: (t) => t("cannot delete the last admin"),
   last_admin_demote: (t) => t("cannot demote the last admin"),
+  limits_owner_only: (t) => t("Only an administrator can raise or remove the memory and CPU limits of an administrator's server."),
   load_balancer_admin_only: (t) => t("only an administrator can expose a server through a load balancer"),
   mail_address_refused: (t, p) => withDetail(t, t("the mail server refused this address"), p),
   mail_not_configured: (t) => t("the panel cannot send mail: an administrator has to set up email and the panel's public URL"),

@@ -111,7 +111,7 @@ func (s *Server) fileContext(w http.ResponseWriter, r *http.Request) (srv *model
 	root = s.dataRoot(srv)
 	cs, cfg, err := s.clientsFor(srv)
 	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, apierr.Detail("cluster_unavailable", "target cluster unavailable", err))
+		writeErr(w, http.StatusServiceUnavailable, kubeError("cluster_unavailable", "target cluster unavailable", err))
 		return nil, "", nil, nil, "", false
 	}
 	pod, err = s.dataPodName(r.Context(), cs, srv.Namespace, srv.Slug)
