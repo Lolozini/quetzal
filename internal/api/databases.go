@@ -513,15 +513,15 @@ func (s *Server) handleCreateServerDatabase(w http.ResponseWriter, r *http.Reque
 		defer cleanupCancel()
 		cleanupErr := deprovisionDatabase(cleanupCtx, conn, d.DatabaseName, d.Username, d.Remote)
 		if cleanupErr != nil {
-			writeErr(w, http.StatusBadGateway, apierr.Newf("database_provision_failed", apierr.Params{"detail": err.Error()},
-				"could not provision database: %v; cleanup failed: %v; database reservation %d retained", err, cleanupErr, d.ID))
+			writeErr(w, http.StatusBadGateway, databaseHostError(r, apierr.New("database_provision_failed", "could not provision database"),
+				fmt.Errorf("%w; cleanup failed: %v; database reservation %d retained", err, cleanupErr, d.ID)))
 			return
 		}
 		if cleanupErr := s.Store.DeleteServerDatabase(d.ID); cleanupErr != nil {
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("could not release database reservation %d: %v", d.ID, cleanupErr))
 			return
 		}
-		writeErr(w, http.StatusBadGateway, apierr.Detail("database_provision_failed", "could not provision database", err))
+		writeErr(w, http.StatusBadGateway, databaseHostError(r, apierr.New("database_provision_failed", "could not provision database"), err))
 		return
 	}
 	s.audit(r, srv.ID, "database.create", d.DatabaseName)
@@ -589,7 +589,7 @@ func (s *Server) handleRotateServerDatabase(w http.ResponseWriter, r *http.Reque
 		if errors.Is(err, store.ErrDatabaseRotationActive) {
 			writeErr(w, http.StatusConflict, err)
 		} else if errors.Is(err, store.ErrDatabaseRotationRemote) {
-			writeErr(w, http.StatusBadGateway, err)
+			writeErr(w, http.StatusBadGateway, databaseHostError(r, apierr.New("database_rotation_failed", "could not rotate database password"), err))
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}
@@ -655,6 +655,18 @@ func (s *Server) databaseCleaner() *dbprovision.Cleaner {
 }
 
 // ---- helpers ----
+
+// databaseHostError is said, with what a database host answered when it failed
+// after it for the administrators of database hosts alone: that names its
+// administration address and account. The log has it.
+func databaseHostError(r *http.Request, said *apierr.Error, err error) error {
+	detail := strings.TrimPrefix(err.Error(), said.Message+": ")
+	log.Printf("%s: %s", said.Message, detail)
+	if userFrom(r.Context()).HasAdminPerm(models.AdminPermDatabaseHosts) {
+		return &apierr.Error{Code: said.Code, Message: said.Message + ": " + detail, Params: apierr.Params{"detail": detail}}
+	}
+	return said
+}
 
 // adminConn builds an admin connection to a host, decrypting its password.
 func (s *Server) adminConn(h *models.DatabaseHost) (dbprovision.Conn, error) {

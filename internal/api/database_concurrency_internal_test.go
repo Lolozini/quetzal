@@ -289,6 +289,55 @@ func TestAServersDatabaseLimitIsSaid(t *testing.T) {
 	}
 }
 
+// What a database host says when it fails names its administration address and
+// account: that is for those who administer the hosts.
+func TestAHostsFailureIsDetailedToItsAdministratorsAlone(t *testing.T) {
+	s, owner, srv, h := databaseOperationFixture(t)
+	d := &models.ServerDatabase{ServerID: srv.ID, HostID: h.ID, DatabaseName: "database", Username: "dbuser", Remote: "%"}
+	if err := s.Store.CreateServerDatabase(d, "oldpassword"); err != nil {
+		t.Fatal(err)
+	}
+	h2 := &models.DatabaseHost{Name: "second", Kind: models.DBHostExternal, Host: "unused", Port: 3306, AdminUser: "root"}
+	if err := s.Store.CreateDatabaseHost(h2, "adminpass"); err != nil {
+		t.Fatal(err)
+	}
+	p, dp, rt := provisionDatabase, deprovisionDatabase, rotateDatabasePassword
+	t.Cleanup(func() { provisionDatabase, deprovisionDatabase, rotateDatabasePassword = p, dp, rt })
+	said := fmt.Errorf("dial tcp 10.9.8.7:3306: refused for 'dbroot'")
+	cleanup := error(nil)
+	provisionDatabase = func(context.Context, dbprovision.Conn, string, string, string, string) error { return said }
+	deprovisionDatabase = func(context.Context, dbprovision.Conn, string, string, string) error { return cleanup }
+	rotateDatabasePassword = func(context.Context, dbprovision.Conn, string, string, string) error { return said }
+	admin := &models.User{Username: "root", IsAdmin: true}
+	if err := s.Store.CreateUser(admin); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []*models.User{owner, admin} {
+		for name, call := range map[string]func(http.ResponseWriter){
+			"create": func(w http.ResponseWriter) {
+				cleanup = nil
+				s.handleCreateServerDatabase(w, databaseOperationRequest(u, srv.ID, 0, fmt.Sprintf(`{"hostId":%d}`, h2.ID)))
+			},
+			"create, cleanup failing": func(w http.ResponseWriter) {
+				cleanup = said
+				s.handleCreateServerDatabase(w, databaseOperationRequest(u, srv.ID, 0, fmt.Sprintf(`{"hostId":%d}`, h2.ID)))
+			},
+			"rotate": func(w http.ResponseWriter) {
+				s.handleRotateServerDatabase(w, databaseOperationRequest(u, srv.ID, d.ID, ""))
+			},
+		} {
+			rr := httptest.NewRecorder()
+			call(rr)
+			if rr.Code != http.StatusBadGateway {
+				t.Errorf("%s by %s = %d %s", name, u.Username, rr.Code, rr.Body)
+			}
+			if told := strings.Contains(rr.Body.String(), "10.9.8.7") || strings.Contains(rr.Body.String(), "dbroot"); told != u.IsAdmin {
+				t.Errorf("%s by %s answered %s", name, u.Username, rr.Body)
+			}
+		}
+	}
+}
+
 // The password is changed even when the host would not close the connections
 // opened with the old one, and the answer says so.
 func TestARotationSaysWhichConnectionsItLeft(t *testing.T) {

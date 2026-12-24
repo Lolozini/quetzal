@@ -804,6 +804,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ServerDatabase" }
         "409": { description: The password is already being changed }
+        "502": { description: The database host did not make the change }
 
   /api/me/sshkeys:
     get:

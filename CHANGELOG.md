@@ -121,6 +121,9 @@ releases may include breaking changes).
     that the host did not allow it (`connectionsKept`). Nothing else of the
     panel waits for the host meanwhile, and a second change of the same password
     is refused (`database_rotation_active`).
+  - What a host says when it fails is shown to administrators of database hosts
+    and written in the log; others are told that it failed. It named the host's
+    administration address and account.
   - The panel connects to an external host at a private or in-cluster address
     only once a superadmin set or approved it, as the servers do.
 
