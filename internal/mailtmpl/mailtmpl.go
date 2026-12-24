@@ -322,7 +322,9 @@ func Invitation(lang, from, server string, perms []string, link string, expires 
 		how = l.say("Accept it from your account on this panel.", "Acceptez-la depuis votre compte sur ce panneau.")
 	}
 	return render(l, content{
-		Subject:   l.sayf("Invitation to %s on Quetzal", "Invitation à %s sur Quetzal", server),
+		// Whoever named the server is not who a subject seems to come from: the
+		// name stays in the body, under the account that sends it.
+		Subject:   l.say("Invitation to a game server on Quetzal", "Invitation à rejoindre un serveur de jeu sur Quetzal"),
 		Preheader: l.sayf("%s invited you to the game server %s.", "%s vous invite sur le serveur de jeu %s.", from, server),
 		Heading:   l.sayf("You are invited to %s", "Invitation à rejoindre %s", server),
 		Intro: []string{
