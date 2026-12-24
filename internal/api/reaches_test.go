@@ -176,6 +176,14 @@ func TestALinkEndsWithTheAccessItTook(t *testing.T) {
 	if linked(carols) {
 		t.Error("a link nobody could make any more stands")
 	}
+	// Nor because bob gave alice, who may change hers, a hand on his.
+	grant("alice", "bob", backend, "view", "settings")
+	link("bob", bobs)
+	grant("bob", "alice", bobs, "view", "settings")
+	revoke()
+	if linked(bobs) {
+		t.Error("bob keeps his link by inviting alice")
+	}
 	// An administrator's own link ends with the role that allowed it.
 	r := post(t, admin, ts.URL+"/api/admin-roles", map[string]any{"name": "ops", "permissions": []string{"servers"}})
 	var role struct{ ID uint }
@@ -185,6 +193,12 @@ func TestALinkEndsWithTheAccessItTook(t *testing.T) {
 	setUserRole(t, admin, ts.URL, bobs.OwnerID, nil)
 	if linked(bobs) {
 		t.Error("the link of a former administrator stands")
+	}
+	setUserRole(t, admin, ts.URL, bobs.OwnerID, &role.ID)
+	link("bob", bobs)
+	doPut(t, admin, ts.URL+"/api/admin-roles/"+itoa(role.ID), map[string]any{"name": "ops", "permissions": []string{"audit"}})
+	if linked(bobs) {
+		t.Error("the link stands once the role loses the servers")
 	}
 	// And with the account.
 	grant("alice", "bob", backend, "view", "settings")

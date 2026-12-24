@@ -188,8 +188,11 @@ releases may include breaking changes).
 - The data manager, the pod behind the file manager and SFTP, is replaced by
   an upgrade instead of keeping the version it started with, and has a CPU
   limit: 2 for files, 1 for SFTP. Games are not restarted.
-- A link between servers (*Reachable servers*) ends when the access it was
-  made with does, and both servers' activity says when one is made or ended.
+- A link between servers (*Reachable servers*) is looked at again when an
+  access to either is revoked or loses `settings`: it ends unless the owner of
+  the server that reaches may change the other. One an administrator made for
+  owners who could not goes too, and is theirs to make again. Both servers'
+  activity says when a link is made or ended.
 - A server is created within the quota its owner has at the moment it is
   written.
 - A managed database host refuses an existing namespace that Quetzal did not

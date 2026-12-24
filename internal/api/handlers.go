@@ -1424,11 +1424,7 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 		// An access that ended between the check and the write did not see
 		// these links.
 		if u, err := s.resolveCurrentUser(r, false); err != nil || !s.mayReach(u, slugs) {
-			for _, slug := range slugs {
-				if target, err := s.Store.GetServerBySlug(slug); err == nil {
-					s.closeReaches(r, target)
-				}
-			}
+			s.closeLinksFrom(r, srv)
 			if again, err := s.Store.GetServer(srv.ID); err == nil {
 				srv.Reaches = again.Reaches
 			}

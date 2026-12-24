@@ -63,72 +63,60 @@ func (s *Server) mayReach(u *models.User, slugs []string) bool {
 	return true
 }
 
-// closeReaches ends the links to target that nobody could make any more, once
-// an access that may have made one is gone: a link stands as long as the owner
-// of the server that reaches, or someone given its settings, may change target
-// too. Who made one is not recorded, so a link an administrator made between
-// two servers with no one in common goes at that moment as well, and is theirs
-// to make again.
-func (s *Server) closeReaches(r *http.Request, target *models.Server) {
-	from, err := s.Store.ServersReaching(target.Slug)
-	if err != nil {
-		log.Printf("server %s: list the servers that reach it, after an access ended: %v", target.Slug, err)
+// A link stands while the owner of the server that reaches may change the other
+// one: their subusers do not count, whom they choose themselves. It is looked at
+// again whenever an access that may have made it shrinks. Who made a link is not
+// recorded, so one that an administrator or a subuser made for an owner who
+// could not goes at that moment, and is theirs to make again.
+func (s *Server) linkStands(srv, target *models.Server) bool {
+	owner, err := s.Store.GetUser(srv.OwnerID)
+	return err == nil && s.can(owner, target, models.PermSettings)
+}
+
+// closeLink ends the link from srv to target unless it stands.
+func (s *Server) closeLink(r *http.Request, srv, target *models.Server) {
+	if s.linkStands(srv, target) {
 		return
 	}
-	for i := range from {
-		srv := &from[i]
-		if s.linkStands(srv, target) {
-			continue
-		}
-		if err := s.Store.StopReaching(srv.ID, target.Slug); err != nil {
-			log.Printf("server %s: stop it from reaching %s, after an access ended: %v", srv.Slug, target.Slug, err)
-			continue
-		}
-		s.audit(r, srv.ID, "server.reaches", "no longer "+target.Slug)
-		s.audit(r, target.ID, "server.reaches", "no longer reached by "+srv.Slug)
+	if err := s.Store.StopReaching(srv.ID, target.Slug); err != nil {
+		log.Printf("server %s: stop it from reaching %s, after an access ended: %v", srv.Slug, target.Slug, err)
+		return
 	}
+	s.audit(r, srv.ID, "server.reaches", "no longer "+target.Slug)
+	s.audit(r, target.ID, "server.reaches", "no longer reached by "+srv.Slug)
 }
 
-// linkStands reports whether someone who may change srv may change target.
-func (s *Server) linkStands(srv, target *models.Server) bool {
-	who := []uint{srv.OwnerID}
-	subusers, err := s.Store.ListAccessForServer(srv.ID)
+// closeLinks looks again at the links to srv and from it, once an access to it
+// has ended or lost its settings.
+func (s *Server) closeLinks(r *http.Request, srv *models.Server) {
+	to, err := s.Store.ServersReaching(srv.Slug)
 	if err != nil {
-		log.Printf("server %s: list its subusers: %v", srv.Slug, err)
+		log.Printf("server %s: list the servers that reach it, after an access ended: %v", srv.Slug, err)
 	}
-	for i := range subusers {
-		if subusers[i].Has(models.PermSettings) {
-			who = append(who, subusers[i].UserID)
-		}
+	for i := range to {
+		s.closeLink(r, &to[i], srv)
 	}
-	for _, id := range who {
-		if u, err := s.Store.GetUser(id); err == nil && s.can(u, target, models.PermSettings) {
-			return true
-		}
-	}
-	return false
+	s.closeLinksFrom(r, srv)
 }
 
-// linksOf notes the servers that a link user uid may have made leads to, and
-// returns what looks at those links again once the account has changed: it is
-// deleted, or no longer an administrator.
-func (s *Server) linksOf(uid uint) func(*http.Request) {
+func (s *Server) closeLinksFrom(r *http.Request, srv *models.Server) {
+	for _, slug := range srv.Reaches {
+		if target, err := s.Store.GetServerBySlug(slug); err == nil {
+			s.closeLink(r, srv, target)
+		}
+	}
+}
+
+// closeLinksOf looks again at the links from the servers an account owns, once
+// it is no longer an administrator of the others.
+func (s *Server) closeLinksOf(r *http.Request, uid uint) {
 	srvs, err := s.Store.SearchAccessibleServers(uid, "")
 	if err != nil {
-		log.Printf("user %d: list their servers: %v", uid, err)
+		log.Printf("user %d: list their servers, to look at their links again: %v", uid, err)
 	}
-	slugs := map[string]bool{}
 	for i := range srvs {
-		slugs[srvs[i].Slug] = true
-		for _, slug := range srvs[i].Reaches {
-			slugs[slug] = true
-		}
-	}
-	return func(r *http.Request) {
-		for slug := range slugs {
-			if target, err := s.Store.GetServerBySlug(slug); err == nil {
-				s.closeReaches(r, target)
-			}
+		if srvs[i].OwnerID == uid {
+			s.closeLinksFrom(r, &srvs[i])
 		}
 	}
 }

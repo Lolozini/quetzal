@@ -2,7 +2,9 @@ package api
 
 import (
 	"errors"
+	"log"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/lolozini/quetzal/internal/apierr"
@@ -147,6 +149,17 @@ func (s *Server) handleUpdateAdminRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, 0, "adminrole.update", name)
+	if slices.Contains(role.Permissions, models.AdminPermServers) && !slices.Contains(perms, models.AdminPermServers) {
+		us, err := s.Store.ListUsers()
+		if err != nil {
+			log.Printf("role %s: list its accounts, to look at their servers' links again: %v", name, err)
+		}
+		for i := range us {
+			if us[i].AdminRoleID != nil && *us[i].AdminRoleID == role.ID {
+				s.closeLinksOf(r, us[i].ID)
+			}
+		}
+	}
 	updated, _ := s.Store.GetAdminRole(role.ID)
 	writeJSON(w, http.StatusOK, updated)
 }
@@ -210,7 +223,7 @@ func (s *Server) handleSetUserAdminRole(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.audit(r, 0, "user.adminrole", detail)
-	s.linksOf(target.ID)(r)
+	s.closeLinksOf(r, target.ID)
 	updated, _ := s.Store.GetUser(target.ID)
 	writeJSON(w, http.StatusOK, updated)
 }
