@@ -7,6 +7,13 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- The chart can back up the panel's own database, which Quetzal's backups do not
+  hold: `databaseBackup.enabled` adds a CronJob that copies it every night, SQLite
+  or PostgreSQL, to a claim you make and keeps the last seven. Off by default.
+  It also takes the copy to make before an upgrade.
+
 ## [0.22.0] - 2026-12-24
 
 This release bounds what an account, a server or a request may take, and leaves to

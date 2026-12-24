@@ -63,6 +63,7 @@ instead of being ignored. The ones most installs set:
 | `db.existingSecret`, `db.existingSecretKey` | — | Read that DSN from your own Secret instead (SOPS, External Secrets); `db.dsn` is then ignored. |
 | `persistence.size`, `persistence.storageClass` | 1Gi, the default class | The volume that holds the SQLite database. |
 | `persistence.existingClaim` | none | Mount a claim you made instead. |
+| `databaseBackup.enabled` | `false` | Copy the panel's own database every night to the claim named in `databaseBackup.existingClaim` (required), and keep the last `databaseBackup.keep` (7). |
 | `secretKey.existingSecret` | generated | The key that encrypts stored credentials. Generated on first install and kept on upgrade; point it at your own Secret to manage it with SOPS or an external secret operator. |
 | `nodePort.min`, `nodePort.max` | the cluster's range | The node ports Quetzal hands out to game servers. Narrow it to a block reserved for Quetzal and open on your firewall. |
 | `service.externalTrafficPolicy` | `""` | For a panel published by a NodePort or a LoadBalancer: `Local` keeps the visitors' addresses, which sign-in attempts are counted by. Only the node running the panel then answers. |

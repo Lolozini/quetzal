@@ -165,6 +165,7 @@ Common ones:
 | `image.tag` | Image version to run (pin a release). |
 | `ingress.enabled` / `ingress.host` | Expose the panel over an Ingress. |
 | `persistence.*` | PVC for the SQLite database (the source of truth). |
+| `databaseBackup.*` | A nightly copy of the panel's own database, off by default: see [Backing up the panel's database](#backing-up-the-panels-database). |
 | `persistence.existingClaim` | Mount a claim you made yourself instead (a pre-provisioned volume, or an existing install you are moving onto this chart). |
 | `secretKey.existingSecret` | Take the encryption key from your own Secret rather than one the chart generates. |
 | `db.host`, `db.port`, `db.name`, `db.user` | PostgreSQL field by field: see *Database* below. |
@@ -390,6 +391,69 @@ copies every file, and says why in its message. Each backup records the list it 
 other files the backup's and leaves the paths it left out as they are, so the
 game stays in place; on a server that no longer has them, a reinstall brings
 the game back. A transfer to another cluster always copies every file.
+
+## Backing up the panel's database
+
+The panel's accounts, servers and settings are in its own database, which the
+backups above do not hold. The chart can copy it every night to a volume of its
+own and keep the last seven (`databaseBackup.schedule`, `.keep`). The panel goes on
+running meanwhile. Make a claim for the copies:
+
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: quetzal-db-backup
+  namespace: quetzal
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+```
+
+then set `databaseBackup.enabled=true` and
+`databaseBackup.existingClaim=quetzal-db-backup`. Most storage classes leave the
+claim `Pending` until the first copy. To take that one now:
+
+```sh
+kubectl -n quetzal create job --from=cronjob/quetzal-db-backup db-first
+```
+
+- **SQLite** is copied by the panel's image, to a `.db` file. The pod runs on
+  the panel's node, where the volume is attached, so not while the panel is
+  stopped.
+- **PostgreSQL** is dumped by `pg_dump`, to a `.dump` file. `pg_dump` refuses a
+  server of a later major version than its own: on such a server, name a newer
+  image in `databaseBackup.postgresImage`. The connection has to be given field by
+  field (`db.host`), not as a DSN, which `pg_dump` would show on its command line,
+  password included.
+
+A claim of the default storage class is often on the disk the database is on. To
+survive the loss of that disk, make it on other storage, such as an NFS share, or
+copy the files elsewhere. What fails shows
+as a failed Job (`kubectl -n quetzal get jobs`), not in the panel.
+
+**Keep the encryption key too**, somewhere else: the S3 keys, passwords and 2FA
+secrets in a copy cannot be read without it. It is the `quetzal-secretkey`
+Secret, or the one `secretKey.existingSecret` names. The copies still hold
+password hashes, addresses and names: treat them as private.
+
+To restore, stop the panel (`kubectl -n quetzal scale deploy/quetzal
+--replicas=0`), then:
+
+- SQLite: in a pod that mounts both claims as uid 65532 (the one in
+  [UPGRADE.md](UPGRADE.md#before-you-upgrade) shows how, here with `quetzal-data`
+  writable and `quetzal-db-backup` beside it), delete `/data/quetzal.db-wal` and
+  `/data/quetzal.db-shm`, then copy the chosen file over `/data/quetzal.db`. The
+  two files belong to the old database, and would damage the restored one.
+- PostgreSQL: `pg_restore --clean --if-exists --no-owner --dbname=<DSN> <file>`,
+  as the panel's own account.
+
+Start the panel again on the version the copy was taken with, or a later one.
+It then brings the cluster to what the copy says: a server deleted since comes
+back, without its files, and one created since is unknown to it. The namespace of
+the latter is kept, files included, and the controller's log names it.
 
 ## Registering another cluster
 

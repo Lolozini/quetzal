@@ -18,6 +18,12 @@ app.kubernetes.io/name: {{ include "quetzal.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
+{{/* The pods that copy the panel's database (databasebackup.yaml). */}}
+{{- define "quetzal.dbBackupLabels" -}}
+app.kubernetes.io/name: {{ include "quetzal.name" . }}-db-backup
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
 {{- define "quetzal.serviceAccountName" -}}
 {{- if .Values.serviceAccount.create -}}
 {{- default (include "quetzal.fullname" .) .Values.serviceAccount.name -}}

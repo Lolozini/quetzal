@@ -94,6 +94,21 @@ jobs:
           echo "$byo" | grep -q 'name: "my-db"'  || fail db.existingSecret
           echo "$byo" | grep -q 'key: "my-dsn"'  || fail db.existingSecretKey
           ! echo "$byo" | grep -q 'quetzal-db$'  || fail "DSN Secret generated anyway"
+          # The backup of the panel's database reads the same Secrets, and its pod
+          # is not one the panel's Service sends visitors to.
+          bk="$(helm template quetzal deploy/quetzal --set databaseBackup.enabled=true \
+            --set persistence.enabled=false --set db.driver=postgres --set db.host=pg --set db.password=hunter2 \
+            --set databaseBackup.existingClaim=my-dumps --show-only templates/databasebackup.yaml)"
+          echo "$bk" | grep -q 'claimName: "my-dumps"' || fail databaseBackup.existingClaim
+          ! echo "$bk" | grep -q hunter2 || fail "the password is in the CronJob"
+          [ "$(echo "$bk" | grep -c 'app.kubernetes.io/name: quetzal$')" = 1 ] || fail "the backup's pod carries the panel's labels"
+          ! helm template quetzal deploy/quetzal --set databaseBackup.enabled=true >/dev/null 2>&1 \
+            || fail "databaseBackup accepted with no claim to write to"
+          ! helm template quetzal deploy/quetzal --set databaseBackup.enabled=true --set databaseBackup.existingClaim=c \
+            --set persistence.enabled=false >/dev/null 2>&1 || fail "databaseBackup accepted with no SQLite volume"
+          ! helm template quetzal deploy/quetzal --set databaseBackup.enabled=true --set databaseBackup.existingClaim=c --set persistence.enabled=false \
+            --set db.driver=postgres --set db.existingSecret=my-db >/dev/null 2>&1 \
+            || fail "databaseBackup accepted with a DSN, which pg_dump would show on its command line"
           # PostgreSQL field by field: no DSN at all, the password from a Secret,
           # and the server's CA mounted where QUETZAL_DB_SSLROOTCERT points.
           fl="$(helm template quetzal deploy/quetzal --set persistence.enabled=false \
@@ -363,6 +378,7 @@ jobs:
           kubectl create namespace "$ns"
           for args in "" \
               "--set ingress.enabled=true --set ingress.host=panel.example.test" \
+              "--set databaseBackup.enabled=true --set databaseBackup.existingClaim=c --set databaseBackup.timeZone=Europe/Paris --set networkPolicy.enabled=true" \
               "--set replicaCount=2 --set db.driver=postgres --set db.host=db --set persistence.enabled=false" \
               "--set db.driver=postgres --set db.host=db --set db.password=pw --set db.sslMode=verify-full --set db.sslRootCertSecret=db-ca --set persistence.enabled=false"; do
             echo "== helm template $args"
@@ -384,13 +400,29 @@ jobs:
           ns=chart-restricted
           kubectl create namespace "$ns"
           kubectl label namespace "$ns" pod-security.kubernetes.io/enforce=restricted
+          # Bound by the first copy only, which must not hold the install back.
+          kubectl -n "$ns" apply -f - <<'EOF'
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata: {name: db-copies}
+          spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}
+          EOF
           if ! helm install quetzal deploy/quetzal -n "$ns" \
               --set image.repository=quetzal --set image.tag=e2e --set image.pullPolicy=Never \
+              --set databaseBackup.enabled=true --set databaseBackup.existingClaim=db-copies \
               --wait --timeout 5m; then
             kubectl -n "$ns" get events --sort-by=.lastTimestamp | tail -20
             kubectl -n "$ns" logs deploy/quetzal --all-containers --tail=50 || true
             exit 1
           fi
+          # A copy of the panel's database, taken while it runs.
+          kubectl -n "$ns" create job --from=cronjob/quetzal-db-backup db-now
+          if ! kubectl -n "$ns" wait --for=condition=Complete --timeout=3m job/db-now; then
+            kubectl -n "$ns" describe pods -l job-name=db-now | tail -30
+            kubectl -n "$ns" logs job/db-now || true
+            exit 1
+          fi
+          kubectl -n "$ns" logs job/db-now
           kubectl -n "$ns" get pods
           helm uninstall quetzal -n "$ns" --wait
           kubectl delete namespace "$ns" --wait=false

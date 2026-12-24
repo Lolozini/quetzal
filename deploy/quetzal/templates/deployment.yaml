@@ -202,7 +202,8 @@ spec:
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-{{- define "quetzal.commonEnv" -}}
+{{/* The panel's own database, for whatever opens it. */}}
+{{- define "quetzal.dbEnv" -}}
 - name: QUETZAL_DB_DRIVER
   value: {{ .Values.db.driver | quote }}
 {{- if .Values.db.host }}
@@ -253,6 +254,10 @@ spec:
       key: dsn
 {{- end }}
 {{- end }}
+{{- end -}}
+
+{{- define "quetzal.commonEnv" -}}
+{{ include "quetzal.dbEnv" . }}
 - name: POD_NAMESPACE
   valueFrom:
     fieldRef:

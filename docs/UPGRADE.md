@@ -8,9 +8,17 @@ automatically on startup.
 
 1. **Check the [CHANGELOG](../CHANGELOG.md)** for the target version (breaking
    changes, new required settings).
-2. **Back up the panel database** — it is the source of truth, and Quetzal does
-   not back it up itself: its backups hold the game servers' data, not the
-   panel's. For PostgreSQL, take a normal dump. For SQLite, snapshot the volume
+2. **Back up the panel database** — it is the source of truth, and the backups
+   of the panel hold the game servers' data, not the panel's own. With the
+   chart's `databaseBackup.enabled`, take a copy now, whichever the database, and
+   wait for it ([where it goes, and how to restore it](INSTALL.md#backing-up-the-panels-database)):
+
+   ```sh
+   kubectl -n quetzal create job --from=cronjob/quetzal-db-backup db-before-upgrade
+   kubectl -n quetzal wait --for=condition=Complete --timeout=10m job/db-before-upgrade
+   ```
+
+   Without it, for PostgreSQL, take a normal dump. For SQLite, snapshot the volume
    if your storage can (a `VolumeSnapshot`), or copy it out with the panel
    stopped — the database runs in WAL mode, so a copy of a live file can miss
    what the log still holds, and the panel's image has no shell or `tar` for
