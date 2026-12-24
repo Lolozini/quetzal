@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,10 +14,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"time"
 
+	"gorm.io/gorm"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
@@ -291,5 +294,62 @@ func TestADownloadStopsWithTheAccess(t *testing.T) {
 	case <-ended:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the download goes on after the suspension")
+	}
+}
+
+// A database that stops answering for the time of a restart cuts nothing; one
+// that stays silent ends the operation, without saying that the access is gone.
+func TestAStreamedBodyOutlivesASilentDatabase(t *testing.T) {
+	for name, tc := range map[string]struct {
+		patience time.Duration
+		status   int
+		code     string
+	}{
+		"back in time": {time.Minute, http.StatusNoContent, ""},
+		"silent":       {100 * time.Millisecond, http.StatusServiceUnavailable, "file_access_unchecked"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			watchOften(t)
+			was := fileWatchPatience
+			fileWatchPatience = tc.patience
+			t.Cleanup(func() { fileWatchPatience = was })
+			h, c := newUploadHarness(t)
+			var silent atomic.Bool
+			var unanswered atomic.Int32
+			if err := h.st.DB().Callback().Query().Before("gorm:query").Register("test:silent", func(tx *gorm.DB) {
+				if silent.Load() {
+					unanswered.Add(1)
+					_ = tx.AddError(errors.New("connection refused"))
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			streaming := make(chan struct{}, 1)
+			exec := h.s.execHook
+			h.s.execHook = func(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, ns, pod string, cmd []string, in io.Reader, out io.Writer) error {
+				if in != nil {
+					select {
+					case streaming <- struct{}{}:
+					default:
+					}
+				}
+				return exec(ctx, cs, cfg, ns, pod, cmd, in, out)
+			}
+			code, out := sendHeld(t, c, streaming, http.MethodPut, h.files("/content?path=f.txt"), []byte("whole"), -1, func() {
+				silent.Store(true)
+				time.Sleep(400 * time.Millisecond)
+				silent.Store(false)
+			})
+			if n := unanswered.Load(); n < 4 {
+				t.Fatalf("%d checks went unanswered, want several", n)
+			}
+			got, _ := out["code"].(string)
+			if code != tc.status || got != tc.code {
+				t.Errorf("answer = %d %v, want %d %q", code, out, tc.status, tc.code)
+			}
+			if b, _ := os.ReadFile(filepath.Join(h.data, "f.txt")); tc.status == http.StatusNoContent && string(b) != "whole" {
+				t.Errorf("f.txt = %q", b)
+			}
+		})
 	}
 }

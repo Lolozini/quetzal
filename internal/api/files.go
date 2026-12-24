@@ -239,6 +239,9 @@ func writeFileOpError(w http.ResponseWriter, what string, err error) {
 	case errors.Is(err, errFileAccessChanged):
 		writeErr(w, http.StatusConflict, errFileAccessChanged)
 		return
+	case errors.Is(err, errFileAccessUnchecked):
+		writeErr(w, http.StatusServiceUnavailable, errFileAccessUnchecked)
+		return
 	case errors.Is(err, errBodyCutShort):
 		writeErr(w, http.StatusBadRequest, errBodyCutShort)
 		return
