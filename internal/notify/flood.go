@@ -329,6 +329,6 @@ func (d *Dispatcher) sendHeld(ctx context.Context, term uint64, c *models.Notifi
 	if errors.Is(err, errLeaseLost) || ctx.Err() != nil {
 		return false
 	}
-	d.record(c.ID, 0, describe(err))
+	d.record(c.ID, 0, d.describe(c, err))
 	return true
 }

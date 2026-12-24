@@ -294,7 +294,7 @@ func (d *Dispatcher) serve(ctx context.Context, term uint64, c *models.Notificat
 				// cursor: whoever reads it next delivers it.
 				return false
 			}
-			msg := describe(err)
+			msg := d.describe(c, err)
 			if !refusesOneEvent(err) {
 				tripped = msg
 			}

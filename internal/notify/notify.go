@@ -23,9 +23,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/textproto"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -377,41 +377,22 @@ func retryable(err error) bool {
 	if errors.As(err, &ce) {
 		return false
 	}
+	// A name that does not exist is a setting to correct.
+	var de *net.DNSError
+	if errors.As(err, &de) && de.IsNotFound {
+		return false
+	}
 	// Anything else is the network: a refused or reset connection, a timeout.
 	return true
 }
 
-// describe renders a delivery error for the panel. A transport error from
-// net/http carries the request URL, and for a Discord or webhook channel the URL
-// is the secret -- the API masks it everywhere else -- so it is cut out here.
-//
-// The rest may be what a mail server answered, over several lines if it likes:
-// it is one line, in the log as in the panel.
-func describe(err error) string {
-	return clip(oneLine(withoutURL(err)), maxErrorText)
-}
-
-func withoutURL(err error) string {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		msg := ue.Err.Error()
-		// Keep the "(after N attempts)" the retry loop wrapped around it.
-		if full, inner := err.Error(), ue.Error(); len(full) > len(inner) && full[:len(inner)] == inner {
-			msg += full[len(inner):]
-		}
-		return msg
-	}
-	return err.Error()
-}
-
 // DeliverTo sends one event to a single channel, once. Exposed so the API can
 // send a test event: that is interactive, so it gets no retries and its error
-// comes back to the person who pressed the button. The error is already
-// stripped of the channel's URL (see describe).
+// comes back to the person who pressed the button. It reads as describe has it.
 func (d *Dispatcher) DeliverTo(ctx context.Context, c *models.NotificationChannel, cfg map[string]string, e models.Event) error {
 	name, slug := d.serverIdentity(e.ServerID)
 	if err := d.deliverTo(ctx, c, cfg, e, name, slug); err != nil {
-		return errors.New(describe(err))
+		return deliveryError{d.describe(c, err), err}
 	}
 	return nil
 }
@@ -459,7 +440,7 @@ func (d *Dispatcher) mailConfig(serverID uint, cfg map[string]string) (map[strin
 }
 
 // memberRecipients keeps the addresses of to that belong to the server's
-// owner or subusers. One that no longer does, an account since gone or its
+// owner or subusers, once each. One that no longer does, an account since gone or its
 // address changed, is left out rather than failing the rest.
 func (d *Dispatcher) memberRecipients(serverID uint, to string) ([]string, error) {
 	members, err := d.Store.ServerMemberEmails(serverID)
@@ -468,7 +449,8 @@ func (d *Dispatcher) memberRecipients(serverID uint, to string) ([]string, error
 	}
 	var kept []string
 	for _, addr := range Recipients(to) {
-		if slices.Contains(members, strings.ToLower(addr)) {
+		if slices.Contains(members, strings.ToLower(addr)) &&
+			!slices.ContainsFunc(kept, func(k string) bool { return strings.EqualFold(k, addr) }) {
 			kept = append(kept, addr)
 		}
 	}
@@ -492,7 +474,13 @@ func (d *Dispatcher) deliverTo(ctx context.Context, c *models.NotificationChanne
 		if err != nil {
 			return err
 		}
-		return deliverEmail(ctx, mail, trusted, e, name, slug)
+		if err := deliverEmail(ctx, mail, trusted, e, name, slug); err != nil {
+			if trusted && c.ServerID != 0 {
+				return relayError{err}
+			}
+			return err
+		}
+		return nil
 	default:
 		return errUnknownType(c.Type)
 	}

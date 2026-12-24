@@ -101,6 +101,10 @@ releases may include breaking changes).
 - The text of an event is shown as it is in Discord and in mails: on one line,
   and with no Markdown read in it. A file named `my_big_map` lost its
   underscores in Discord.
+- A failed delivery of a server's channel says what the server's owner can mend;
+  the whole reason, with the addresses, is in the apiserver's log. A global
+  channel shows it as before. A webhook or mail server whose name does not exist
+  is not tried again.
 
 ### Security
 

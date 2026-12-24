@@ -160,7 +160,7 @@ func TestTheSummaryKeepsItsLines(t *testing.T) {
 func TestAFailureIsDescribedOnOneLine(t *testing.T) {
 	reply := "no\n2026/12/24 10:00:00 another line\r\n" + strings.Repeat("x", 2000)
 	for _, err := range []error{&textproto.Error{Code: 550, Msg: reply}, errors.New("550 " + reply)} {
-		got := describe(err)
+		got := New(&fakeStore{}).describe(&models.NotificationChannel{}, err)
 		if strings.ContainsAny(got, "\r\n") || units(got) > maxErrorText || !strings.HasPrefix(got, "550 ") {
 			t.Errorf("described as %q", got)
 		}
