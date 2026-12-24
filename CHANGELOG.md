@@ -85,8 +85,11 @@ releases may include breaking changes).
   variable.
 - Reading a server's `.quetzalignore` stops at the 32 KiB it may have, where the
   controller read a larger file whole before refusing it. A pipe or a directory
-  of that name is not waited on nor taken for a missing list: the backup copies
-  every file and says why.
+  of that name is not waited on nor taken for a missing list, and a list that is
+  not UTF-8 text no longer keeps the server's backups waiting on PostgreSQL: the
+  backup copies every file and says why.
+- A backup, a restore or an import whose error holds bytes that are not text
+  ends as failed; on PostgreSQL it stayed running.
 
 ### Security
 

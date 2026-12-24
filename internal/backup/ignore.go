@@ -8,6 +8,7 @@ import (
 	"path"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -51,9 +52,15 @@ const (
 //
 // It refuses what Wings refuses -- a list over 32 KiB, over 256 patterns, a
 // pattern with more than 16 wildcards -- and a pattern restic could not read.
+// A new backup's list must also be text; one already applied to a backup reads
+// as it did then, or that backup could not be restored.
 func ResticExcludes(list, root string) (string, error) {
 	if len(list) > maxIgnoreBytes {
 		return "", fmt.Errorf("it is larger than %d KiB", maxIgnoreBytes/1024)
+	}
+	// Neither the database nor a container's environment takes anything else.
+	if root != "" && (!utf8.ValidString(list) || strings.Contains(list, "\x00")) {
+		return "", errors.New("it is not UTF-8 text")
 	}
 	var out []string
 	n := 0

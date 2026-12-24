@@ -945,6 +945,13 @@ func containerFailure(pod *corev1.Pod) string {
 	return strings.TrimSpace(pod.Status.Reason + " " + pod.Status.Message)
 }
 
+// plainText is a message as PostgreSQL stores one. A message quotes what a Job
+// printed, a database client's words on the bytes of a file included, and one
+// the database refused would leave its operation running for good.
+func plainText(msg string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(msg, "\uFFFD"), "\x00", "")
+}
+
 func (m *Manager) finish(b *models.Backup, phase models.BackupPhase, size int64, msg string) error {
 	return m.complete(b, phase, size, msg, 0)
 }
@@ -954,7 +961,7 @@ func (m *Manager) complete(b *models.Backup, phase models.BackupPhase, size int6
 	from := b.Phase
 	b.Phase = phase
 	b.SizeBytes = size
-	b.Message = msg
+	b.Message = plainText(msg)
 	b.CompletedAt = &now
 	if err := m.Store.CompleteBackup(b, from, keepLast); err != nil {
 		log.Printf("backup: finish %d: %v", b.ID, err)

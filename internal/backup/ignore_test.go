@@ -137,7 +137,9 @@ func TestABackupLeavesOutWhatTheServerLists(t *testing.T) {
 // backups.
 func TestAnUnusableIgnoreFileCopiesEverything(t *testing.T) {
 	for name, read := range map[string]func(context.Context, cluster.Clients, *models.Server, string) (string, error){
-		"refused": ignoreFile("logs/[abc"),
+		"refused":     ignoreFile("logs/[abc"),
+		"not text":    ignoreFile("logs\xff/"),
+		"a zero byte": ignoreFile("logs\x00/"),
 		"unreadable": func(context.Context, cluster.Clients, *models.Server, string) (string, error) {
 			return "", errors.New("it is a symbolic link")
 		},
@@ -349,5 +351,20 @@ func TestReadingAnIgnoreFile(t *testing.T) {
 				t.Errorf("exit %d, output %q; want %d, %q", got, out, c.code, c.out)
 			}
 		})
+	}
+}
+
+// Whatever a Job printed, an operation ends with it.
+func TestAnOperationEndsOnAnyMessage(t *testing.T) {
+	m, st, srv, _, _ := dbFixture(t, true)
+	b := &models.Backup{ServerID: srv.ID, Direction: models.DirBackup, Phase: models.BackupRunning}
+	if err := st.CreateBackup(b); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.finish(b, models.BackupFailed, 0, "near 'caf\xe9\x00'"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.GetBackup(b.ID); got.Phase != models.BackupFailed || got.Message != "near 'caf\uFFFD'" {
+		t.Errorf("backup = %s, message %q", got.Phase, got.Message)
 	}
 }
