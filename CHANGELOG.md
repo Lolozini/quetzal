@@ -153,6 +153,9 @@ releases may include breaking changes).
   of the password, new browsers are refused for that account
   (`two_factor_locked`). A browser that signed in before has a count of its
   own. Each wrong code is in the audit log (`2fa.failed`).
+- The API documentation page (`/api/docs`) runs the viewer the panel ships, a
+  fixed version of Redoc, and nothing from elsewhere. It works without
+  internet access.
 
 ## [0.21.5] - 2026-12-12
 

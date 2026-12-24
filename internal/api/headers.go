@@ -24,7 +24,7 @@ const contentSecurityPolicy = "default-src 'self'; " +
 // from the same origin as the session cookie.
 //
 // A handler is free to override any of these before it writes (the docs viewer
-// does, for the CDN it loads).
+// does, for the styles it writes).
 func (s *Server) SecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()

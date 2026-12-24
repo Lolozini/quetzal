@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -61,8 +62,9 @@ func TestHSTSOnlyWhenSecure(t *testing.T) {
 	}
 }
 
-// The docs viewer loads Redoc from a CDN, so it relaxes the policy for itself —
-// without opening the rest of the panel and without becoming frameable.
+// The docs viewer styles itself, so it relaxes the policy for itself — without
+// running anything from elsewhere, without opening the rest of the panel and
+// without becoming frameable.
 func TestDocsPageHasItsOwnPolicy(t *testing.T) {
 	srv, c := newTestServer(t)
 	resp, err := c.Get(srv.URL + "/api/docs")
@@ -71,14 +73,18 @@ func TestDocsPageHasItsOwnPolicy(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	csp := resp.Header.Get("Content-Security-Policy")
-	if !strings.Contains(csp, "cdn.jsdelivr.net") {
-		t.Errorf("docs CSP should allow the Redoc CDN: %q", csp)
+	if !strings.Contains(csp, "script-src 'self';") || strings.Contains(csp, "http") {
+		t.Errorf("docs CSP lets something from elsewhere in: %q", csp)
+	}
+	page, _ := io.ReadAll(resp.Body)
+	if strings.Contains(string(page), "//") {
+		t.Errorf("the docs page loads something from elsewhere: %s", page)
 	}
 	if !strings.Contains(csp, "frame-ancestors 'none'") {
 		t.Errorf("docs CSP should still refuse framing: %q", csp)
 	}
 	// The relaxation must not leak to any other page.
-	if other := headersFor(t, false, "/").Get("Content-Security-Policy"); strings.Contains(other, "jsdelivr") {
+	if other := headersFor(t, false, "/").Get("Content-Security-Policy"); strings.Contains(other, "unsafe-inline") {
 		t.Errorf("panel CSP picked up the docs exception: %q", other)
 	}
 }

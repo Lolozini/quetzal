@@ -301,6 +301,7 @@ func (s *Server) Handler() http.Handler {
 	// Public API documentation: the machine-readable spec and a rendered viewer.
 	mux.HandleFunc("GET /api/openapi.yaml", s.handleOpenAPISpec)
 	mux.HandleFunc("GET /api/docs", s.handleDocs)
+	mux.HandleFunc("GET /api/docs/redoc.js", s.handleDocsScript)
 
 	// Protected.
 	mux.Handle("GET /api/me", s.auth(s.handleMe))
