@@ -112,6 +112,8 @@ releases may include breaking changes).
   are to be shortened the next time they are edited.
 - A memory or CPU limit made of spaces is stored as no limit, and one stored so
   earlier is read as none.
+- When the setting that requires a second factor cannot be read, an account
+  without one is refused, and SFTP keys stay as they were.
 - An SSH key is added only while the session that adds it lasts: a password
   reset, which ends the sessions and deletes the keys, leaves none behind it.
 - An account holds at most 50 SSH keys (`ssh_key_limit`), each of 4 KiB at most

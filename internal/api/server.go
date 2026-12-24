@@ -559,7 +559,15 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request, recordUse bool) (
 	// A panel that requires a second factor must not be usable without one.
 	// The session stays valid so the account can enrol; everything else is
 	// refused with a code the UI turns into an enrolment prompt.
-	if s.twoFactorMissing(user) && !twoFactorExempt(r.URL.Path) {
+	if twoFactorExempt(r.URL.Path) {
+		return user, true
+	}
+	owed, err := s.twoFactorOwed(user)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not read the panel's two-factor policy")
+		return nil, false
+	}
+	if owed {
 		writeCode(w, http.StatusForbidden, "two_factor_enrollment_required", "this panel requires two-factor authentication — enable it in Account to continue")
 		return nil, false
 	}

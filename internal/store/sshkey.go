@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -159,7 +160,10 @@ func (s *Store) ListAuthorizedSSHKeys(serverID uint) ([]models.SSHKey, error) {
 	// first factor with nothing after it: the policy stopped the panel and left
 	// SFTP open. A key comes back with the enrolment, on the controller's next
 	// pass.
-	policy := s.Require2FAPolicy()
+	policy, err := s.Require2FAPolicy()
+	if err != nil {
+		return nil, err
+	}
 	allowed := make([]uint, 0, len(users))
 	for i := range users {
 		u := &users[i]
@@ -180,16 +184,20 @@ func (s *Store) ListAuthorizedSSHKeys(serverID uint) ([]models.SSHKey, error) {
 }
 
 // Require2FAPolicy reads the panel-wide second-factor policy; anything but a
-// known value is off.
-func (s *Store) Require2FAPolicy() string {
-	v, _ := s.GetSetting(SettingRequire2FA)
+// known value is off. A policy that cannot be read is an error, not an absent
+// one.
+func (s *Store) Require2FAPolicy() (string, error) {
+	v, err := s.GetSetting(SettingRequire2FA)
+	if err != nil {
+		return "", fmt.Errorf("read the two-factor policy: %w", err)
+	}
 	switch strings.TrimSpace(v) {
 	case Require2FAAdmins:
-		return Require2FAAdmins
+		return Require2FAAdmins, nil
 	case Require2FAAll:
-		return Require2FAAll
+		return Require2FAAll, nil
 	}
-	return Require2FAOff
+	return Require2FAOff, nil
 }
 
 // Require2FACovers reports whether a two-factor policy applies to u. u's admin
