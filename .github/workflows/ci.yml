@@ -424,6 +424,9 @@ jobs:
           fi
           kubectl -n "$ns" logs job/db-now
           kubectl -n "$ns" get pods
+          # The controller's check of NetworkPolicies, which an uninstall would
+          # cut short: it ends by removing its namespace.
+          kubectl wait --for=delete namespace/quetzal-srv--network-check --timeout=3m
           helm uninstall quetzal -n "$ns" --wait
           kubectl delete namespace "$ns" --wait=false
       # The backup tests bring up an S3 server (VersityGW, since MinIO stopped
