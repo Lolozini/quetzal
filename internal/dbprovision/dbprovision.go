@@ -301,8 +301,13 @@ func accountOptions(password string) string {
 // with the old one may still be there.
 var ErrSessionsOpen = errors.New("the password was changed, but the connections already open could not be closed")
 
+// seesEveryConnection counts the PROCESS privilege among those the account
+// connected holds itself; one that has it through a role reads as without.
+const seesEveryConnection = "SELECT COUNT(*) FROM information_schema.USER_PRIVILEGES WHERE PRIVILEGE_TYPE = 'PROCESS'" +
+	" AND GRANTEE = CONCAT('''', REPLACE(CURRENT_USER(), '@', '''@'''), '''')"
+
 // endSessions closes the connections an account has open: the server checks a
-// password at login only.
+// password at login only. It fails when it cannot tell whether there are any.
 func endSessions(ctx context.Context, db *sql.DB, user string) error {
 	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT ID FROM information_schema.PROCESSLIST WHERE USER = '%s'", user))
 	if err != nil {
@@ -319,6 +324,17 @@ func endSessions(ctx context.Context, db *sql.DB, user string) error {
 	}
 	if err := rows.Err(); err != nil {
 		return err
+	}
+	if len(ids) == 0 {
+		// An account without PROCESS is shown its own connections and no error:
+		// an empty list then says nothing of what the others have open.
+		var sees int
+		if err := db.QueryRowContext(ctx, seesEveryConnection).Scan(&sees); err != nil {
+			return err
+		}
+		if sees == 0 {
+			return errors.New("the administrator account is not shown the connections of the others (PROCESS privilege)")
+		}
 	}
 	var firstErr error
 	for _, id := range ids {

@@ -128,10 +128,52 @@ func (s *statementServer) serve(c net.Conn) {
 	}
 }
 
+// seesAll answers as a host whose administrator holds PROCESS, and where no
+// account has a connection open.
+func seesAll(q string) ([]string, bool) {
+	switch {
+	case strings.Contains(q, "USER_PRIVILEGES"):
+		return []string{"1"}, true
+	case strings.Contains(q, "PROCESSLIST"):
+		return nil, true
+	}
+	return nil, false
+}
+
+// An administrator without PROCESS is shown its own connections only, and no
+// error: a rotation then says that the others may still be open.
+func TestARotationThatSeesNoConnectionSaysSo(t *testing.T) {
+	s := newStatementServer(t)
+	s.answer = func(q string) ([]string, bool) {
+		switch {
+		case strings.Contains(q, "USER_PRIVILEGES") && strings.Contains(q, "'PROCESS'"):
+			return []string{"0"}, true
+		case strings.Contains(q, "PROCESSLIST"):
+			return nil, true
+		}
+		return nil, false
+	}
+	ctx := context.Background()
+	if err := RotatePassword(ctx, s.conn, "u1_abc", "%", "password2"); !errors.Is(err, ErrSessionsOpen) {
+		t.Errorf("a rotation that cannot see the connections = %v, want ErrSessionsOpen", err)
+	}
+	if got := s.has("ALTER USER"); len(got) != 1 {
+		t.Errorf("the password was changed %d times, want once", len(got))
+	}
+	if err := Deprovision(ctx, s.conn, "s1_abc", "u1_abc", "%"); err != nil {
+		t.Errorf("a drop that cannot see them = %v", err)
+	}
+	s.answer = seesAll
+	if err := RotatePassword(ctx, s.conn, "u1_abc", "%", "password3"); err != nil {
+		t.Errorf("a rotation that sees them, and finds none = %v", err)
+	}
+}
+
 // The accounts of a host share its connections: each may hold a part of them,
 // from the start, and from its next rotation when it was made before.
 func TestAnAccountHasAConnectionLimit(t *testing.T) {
 	s := newStatementServer(t)
+	s.answer = seesAll
 	ctx := context.Background()
 	if err := Provision(ctx, s.conn, "s1_abc", "u1_abc", "%", "password1"); err != nil {
 		t.Fatal(err)
