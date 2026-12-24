@@ -93,6 +93,40 @@ releases may include breaking changes).
   most 18 either way; anything beyond is refused with `quantity_out_of_range`
   before it is computed with. One stored earlier counts as `1Pi`, so its server
   can be stopped and edited, and its managed database host is still reconciled.
+  can be stopped and edited.
+- Stopping, suspending or putting a server to sleep takes its game down by a
+  write of its own, before the rest of the pass, whatever else of the server is
+  still to be applied. A game that could not be stopped is said to be possibly
+  still running.
+- A suspension ends when an administrator lifts it, and no other way: a start or
+  a stop, from a request or a schedule, is decided on the server's state at the
+  moment it is written.
+- What a request may do is decided once its body has arrived, for every route
+  but those that stream a file: the account, its rights and the server are read
+  then. A reinstall, a restore and a database import also check, in the
+  transaction that queues them, that the server was not suspended meanwhile.
+- A server that was suspended stays so for its owner and subusers while it is
+  transferred to another cluster.
+- A server's variable holds at most 32 KiB, and all of them 128 KiB together
+  (`variable_too_large`, `variables_too_large`): beyond, its pod no longer fits
+  in what Kubernetes stores. A server already over keeps running; its variables
+  are to be shortened the next time they are edited.
+- A memory or CPU limit made of spaces is stored as no limit, and one stored so
+  earlier is read as none.
+- When the setting that requires a second factor cannot be read, an account
+  without one is refused, and SFTP keys stay as they were.
+- An SSH key is added only while the session that adds it lasts: a password
+  reset, which ends the sessions and deletes the keys, leaves none behind it.
+- An account holds at most 50 SSH keys (`ssh_key_limit`), each of 4 KiB at most
+  (`ssh_key_too_large`). Keys already there stay. The keys a server lets in are
+  held to what a ConfigMap takes, every account's first before any account's
+  second.
+- A server whose SFTP finds no node port left in the panel's range is kept up to
+  date all the same, and says what is missing. While a
+  server is suspended, its SFTP lets no key in and draws no port.
+- A node port the cluster refuses because another of the panel's servers has not
+  let go of it yet goes back to the pool. One held by a Service outside Quetzal
+  is set aside, and so stay those set aside before the upgrade.
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)

@@ -69,8 +69,12 @@ func (s *Server) handleImportDatabase(w http.ResponseWriter, r *http.Request) {
 	b := &models.Backup{
 		ServerID: srv.ID, Direction: models.DirDatabaseImport, Phase: models.BackupPending,
 		DatabaseID: d.ID, Path: rel, Wipe: wipe,
+		EvenSuspended: userFrom(r.Context()).HasAdminPerm(models.AdminPermServers),
 	}
 	switch err := s.Store.CreateDatabaseImport(b); {
+	case errors.Is(err, store.ErrServerSuspended), errors.Is(err, store.ErrTransferActive):
+		writePowerError(w, err)
+		return
 	case errors.Is(err, store.ErrServerRunning):
 		writeCode(w, http.StatusConflict, "server_running_import", "stop the server before importing: the game would write to the database while the file replaces it")
 		return

@@ -23,6 +23,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -262,6 +263,24 @@ func (r *Reconciler) ensureObjects(ctx context.Context, srv *models.Server, tmpl
 	// Before anything else in there: every step below needs the access this
 	// grants, and on an upgrade the namespace already exists without it.
 	r.ensureRoleBinding(ctx, srv.Namespace)
+	// A restart is a stop, its stop command included, and a start once the
+	// game's pod is gone. It used to delete the pod: the game got SIGTERM and
+	// nothing else, and the Deployment's next pod could start on the volume
+	// while the old one was still saving to it.
+	if srv.RestartRequestedAt != nil && r.restartDone(ctx, srv, tmpl) {
+		if err := r.Store.FinishRestart(srv.ID); err != nil {
+			log.Printf("server %s: finish restart: %v", srv.Slug, err)
+		} else {
+			srv.RestartRequestedAt = nil
+		}
+	}
+	// Before every step that renders something from the server's settings:
+	// stopping it depends on none of them.
+	if srv.Replicas() == 0 {
+		if err := r.scaleDown(ctx, srv, tmpl); err != nil {
+			return failed(stepStop, err)
+		}
+	}
 	// The network policy is what keeps the game's code -- a tenant's mods and
 	// plugins -- off the cluster network, so nothing that runs that code may
 	// exist without it. It used to come last, after the Service: a Service the
@@ -285,6 +304,14 @@ func (r *Reconciler) ensureObjects(ctx context.Context, srv *models.Server, tmpl
 	if err := r.ensureSFTP(ctx, srv); err != nil {
 		return failed("SFTP access", err)
 	}
+	// Its port is another matter: nothing below needs it, so a pool with none
+	// left keeps SFTP from being reached and the rest of the server up to date.
+	// It is reported once the pass is through.
+	sftpErr := r.ensureSFTPService(ctx, srv)
+	if sftpErr != nil {
+		sftpErr = failed("SFTP access", sftpErr)
+		log.Printf("server %s: %v", srv.Slug, sftpErr)
+	}
 	if pvc := BuildPVC(srv); pvc != nil {
 		if err := r.ensurePVC(ctx, pvc); err != nil {
 			return failed("data volume", err)
@@ -306,32 +333,6 @@ func (r *Reconciler) ensureObjects(ctx context.Context, srv *models.Server, tmpl
 	for k := range secretEnv {
 		secretKeys = append(secretKeys, k)
 	}
-	// A restart is a stop, its stop command included, and a start once the
-	// game's pod is gone. It used to delete the pod: the game got SIGTERM and
-	// nothing else, and the Deployment's next pod could start on the volume
-	// while the old one was still saving to it.
-	if srv.RestartRequestedAt != nil && r.restartDone(ctx, srv, tmpl) {
-		if err := r.Store.FinishRestart(srv.ID); err != nil {
-			log.Printf("server %s: finish restart: %v", srv.Slug, err)
-		} else {
-			srv.RestartRequestedAt = nil
-		}
-	}
-	// Graceful stop: when a server that is up is about to be scaled to zero --
-	// stopped, suspended, or put to sleep by hibernation -- and the template
-	// defines a stop command, deliver it first (SIGTERM + the termination grace
-	// period follow). Hibernation used to be left out, because a hibernated
-	// server is still desired Running: its game only got the SIGTERM, which a
-	// startup wrapped in a shell never passes on, so the world went down with
-	// whatever it had not saved.
-	if needsGracefulStop(srv, tmpl) && r.OnStop != nil {
-		if running, _ := r.deploymentRunning(ctx, srv.Namespace); running {
-			if err := r.OnStop(ctx, srv.Namespace, srv.Slug, tmpl.StopCommand); err != nil {
-				log.Printf("graceful stop for %s (continuing to scale down): %v", srv.Slug, err)
-			}
-		}
-	}
-
 	// The data-manager pod (files + SFTP) mounts the data volume permanently; the
 	// game pod is co-located with it via podAffinity. Ensure it before the game
 	// Deployment so the game pod has a node to anchor to.
@@ -380,7 +381,39 @@ func (r *Reconciler) ensureObjects(ctx context.Context, srv *models.Server, tmpl
 			return failed("Service", err)
 		}
 	}
-	return nil
+	return sftpErr
+}
+
+// stepStop is the step that takes a server's game down.
+const stepStop = "stop"
+
+// scaleDown takes the game of a server that must not run -- stopped,
+// suspended, asleep, or stopping for a restart -- to zero replicas, by a write
+// of its own: the replica count alone, on the Deployment as it is. It depends
+// on nothing else the pass applies.
+//
+// Graceful stop: the template's stop command is delivered first, if it has one
+// (SIGTERM + the termination grace period follow). Hibernation used to be left
+// out, because a hibernated server is still desired Running: its game only got
+// the SIGTERM, which a startup wrapped in a shell never passes on, so the world
+// went down with whatever it had not saved.
+func (r *Reconciler) scaleDown(ctx context.Context, srv *models.Server, tmpl *models.Template) error {
+	dep := &appsv1.Deployment{}
+	if err := r.Client.Get(ctx, client.ObjectKey{Namespace: srv.Namespace, Name: workloadName}, dep); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if !scaledUp(dep) {
+		return nil
+	}
+	if r.OnStop != nil && needsGracefulStop(srv, tmpl) {
+		if err := r.OnStop(ctx, srv.Namespace, srv.Slug, tmpl.StopCommand); err != nil {
+			log.Printf("graceful stop for %s (continuing to scale down): %v", srv.Slug, err)
+		}
+	}
+	// What was last applied no longer holds: the same Deployment, sent again
+	// when the server starts, must not be taken for one already in place.
+	r.Memo.forget(memoKey(dep))
+	return r.Client.Patch(ctx, dep, client.RawPatch(types.MergePatchType, []byte(`{"spec":{"replicas":0}}`)), client.FieldOwner(fieldOwner))
 }
 
 // restartLimit bounds the stopping half of a restart, past the template's
@@ -427,8 +460,17 @@ func failureNotice(err error) string {
 	var status apierrors.APIStatus
 	if errors.As(err, &status) {
 		if msg := status.Status().Message; msg != "" {
+			if step == stepStop {
+				return "Kubernetes refused to stop this server's game, which may still be running: " + msg
+			}
 			return fmt.Sprintf("Kubernetes refused this server's %s: %s", step, msg)
 		}
+	}
+	if step == stepStop {
+		return "this server's game could not be stopped and may still be running; the controller retries and logs why"
+	}
+	if errors.Is(err, store.ErrNoFreeNodePort) {
+		return fmt.Sprintf("no node port is left for this server's %s; an administrator can widen the panel's range, or free some", step)
 	}
 	return fmt.Sprintf("this server's %s could not be put in place; the controller retries and logs why", step)
 }
@@ -735,14 +777,15 @@ func (r *Reconciler) ensureSFTP(ctx context.Context, s *models.Server) error {
 	}
 	// Existing SFTP connections re-check this ConfigMap; no source session
 	// remains authorized during a transfer. Pod termination is the hard
-	// snapshot barrier even if ConfigMap projection is delayed.
-	if s.Transfer != nil {
+	// snapshot barrier even if ConfigMap projection is delayed. Nor does any
+	// while the server is suspended, whether or not its sidecar is gone yet.
+	if s.Transfer != nil || s.Suspended() {
 		keys = nil
 	}
 	// Each key with the account it belongs to: SFTP lets a key in under its
 	// account's name only, and its log says who did what.
 	names := map[uint]string{}
-	lines := make([]string, 0, len(keys))
+	lines := make([]accountLine, 0, len(keys))
 	for _, k := range keys {
 		name, ok := names[k.UserID]
 		if !ok {
@@ -753,11 +796,24 @@ func (r *Reconciler) ensureSFTP(ctx context.Context, s *models.Server) error {
 			name, names[k.UserID] = u.Username, u.Username
 		}
 		if line := authkeys.Line(k.PublicKey, []string{name}); line != "" {
-			lines = append(lines, line)
+			lines = append(lines, accountLine{account: k.UserID, line: line})
 		}
 	}
-	if err := r.apply(ctx, BuildSFTPAuthKeysConfigMap(s, lines)); err != nil {
+	kept, left := fitAuthorizedKeys(lines, s.OwnerID, maxAuthorizedKeysBytes)
+	if left > 0 {
+		r.warnOnce("authorized keys "+s.Slug, "server %s: %d SSH keys do not fit in what Kubernetes stores and are left out of its SFTP access", s.Slug, left)
+	}
+	if err := r.apply(ctx, BuildSFTPAuthKeysConfigMap(s, kept)); err != nil {
 		return fmt.Errorf("sftp configmap: %w", err)
+	}
+	return nil
+}
+
+// ensureSFTPService publishes the SFTP sidecar. A suspended server has none:
+// it keeps the port it had and draws no new one.
+func (r *Reconciler) ensureSFTPService(ctx context.Context, s *models.Server) error {
+	if !s.SFTP.Enabled || r.ActivatorImage == "" || s.Suspended() {
+		return nil
 	}
 	// Draw the SFTP NodePort from the same pool as the game ports (stable per
 	// server, no collision with Kubernetes' own auto-assignment).
@@ -768,7 +824,7 @@ func (r *Reconciler) ensureSFTP(ctx context.Context, s *models.Server) error {
 	err = r.applyNodePortService(ctx,
 		func() *corev1.Service { return BuildSFTPService(s, nodePort) },
 		func(taken int32) error {
-			np, err := r.moveSFTPPort(s, taken)
+			np, err := r.moveSFTPPort(ctx, s, taken)
 			if err == nil {
 				nodePort = np
 			}
@@ -778,6 +834,56 @@ func (r *Reconciler) ensureSFTP(ctx context.Context, s *models.Server) error {
 		return fmt.Errorf("sftp service: %w", err)
 	}
 	return nil
+}
+
+// maxAuthorizedKeysBytes bounds a server's authorized_keys: Kubernetes refuses
+// a ConfigMap over 1 MiB, its metadata included.
+const maxAuthorizedKeysBytes = 900 << 10
+
+// accountLine is a line of authorized_keys and the account it lets in.
+type accountLine struct {
+	account uint
+	line    string
+}
+
+// fitAuthorizedKeys returns the lines that fit in max bytes together, and how
+// many do not. Every account's first key goes in before any account's second,
+// the owner's before the others', so that nobody's keys crowd out another's.
+func fitAuthorizedKeys(lines []accountLine, owner uint, max int) (kept []string, left int) {
+	total := 0
+	for _, l := range lines {
+		total += len(l.line) + 1
+	}
+	if total > max {
+		rank, seen := make([]int, len(lines)), map[uint]int{}
+		order := make([]int, len(lines))
+		for i, l := range lines {
+			order[i], rank[i] = i, seen[l.account]
+			seen[l.account]++
+		}
+		sort.SliceStable(order, func(a, b int) bool {
+			i, j := order[a], order[b]
+			if rank[i] != rank[j] {
+				return rank[i] < rank[j]
+			}
+			return lines[i].account == owner && lines[j].account != owner
+		})
+		sorted := make([]accountLine, len(lines))
+		for n, i := range order {
+			sorted[n] = lines[i]
+		}
+		lines = sorted
+	}
+	size := 0
+	for _, l := range lines {
+		if size+len(l.line)+1 > max {
+			left++
+			continue
+		}
+		size += len(l.line) + 1
+		kept = append(kept, l.line)
+	}
+	return kept, left
 }
 
 // ensureSFTPHostKey creates a stable SSH host key Secret if absent.
@@ -917,7 +1023,7 @@ func (r *Reconciler) ensureDeployment(ctx context.Context, s *models.Server, t *
 func (r *Reconciler) ensureService(ctx context.Context, s *models.Server, t *models.Template, activator bool) error {
 	return r.applyNodePortService(ctx,
 		func() *corev1.Service { return BuildService(s, t, activator) },
-		func(taken int32) error { return r.moveGamePort(s, taken) })
+		func(taken int32) error { return r.moveGamePort(ctx, s, taken) })
 }
 
 // proxyActive reports whether the always-in-path proxy should front this server

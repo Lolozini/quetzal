@@ -38,3 +38,28 @@ func TestExecutorBackupCarriesTheSchedulesRetention(t *testing.T) {
 		}
 	}
 }
+
+// A task runs on the server as it is, not as it was when the scheduler read it.
+func TestExecutorLeavesASuspensionAlone(t *testing.T) {
+	st, err := store.Open(store.Config{Driver: store.Driver(testdb.Driver()), DSN: testdb.DSN(t, "suspended.db"), Silent: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	srv := &models.Server{Slug: "s", Namespace: "s", DesiredState: models.StateRunning}
+	if err := st.CreateServer(srv); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SuspendServer(srv.ID); err != nil {
+		t.Fatal(err)
+	}
+	e := &executor{st: st}
+	for name, run := range map[string]func(context.Context, *models.Server) error{"start": e.Start, "stop": e.Stop, "restart": e.Restart} {
+		_ = run(context.Background(), srv)
+		if got, _ := st.GetServer(srv.ID); got.DesiredState != models.StateSuspended || got.RestartRequestedAt != nil {
+			t.Errorf("after a %s: %s, restart %v", name, got.DesiredState, got.RestartRequestedAt)
+		}
+	}
+}

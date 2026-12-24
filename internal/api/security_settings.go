@@ -21,8 +21,13 @@ func (s *Server) handleGetSecuritySettings(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	policy, err := s.Store.Require2FAPolicy()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"requireTwoFactor": s.requireTwoFactorPolicy(),
+		"requireTwoFactor": policy,
 		"options":          []string{store.Require2FAOff, store.Require2FAAdmins, store.Require2FAAll},
 		"impact":           impact,
 		"inviteSignup":     s.inviteSignupAllowed(),
@@ -126,18 +131,31 @@ func (s *Server) handleSetSecuritySettings(w http.ResponseWriter, r *http.Reques
 		}
 		s.audit(r, 0, "settings.require-2fa", policy)
 	}
+	current, err := s.Store.Require2FAPolicy()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"requireTwoFactor": s.requireTwoFactorPolicy(), "inviteSignup": s.inviteSignupAllowed(),
+		"requireTwoFactor": current, "inviteSignup": s.inviteSignupAllowed(),
 	})
 }
 
-// requireTwoFactorPolicy reads the policy, defaulting to off.
-func (s *Server) requireTwoFactorPolicy() string { return s.Store.Require2FAPolicy() }
+// twoFactorOwed reports whether the policy applies to this user and they have
+// not enrolled yet. It fails when the policy cannot be read.
+func (s *Server) twoFactorOwed(u *models.User) (bool, error) {
+	if u == nil || u.TOTPEnabled {
+		return false, nil
+	}
+	policy, err := s.Store.Require2FAPolicy()
+	return err == nil && policyCovers(policy, u), err
+}
 
-// twoFactorMissing reports whether the policy applies to this user and they have
-// not enrolled yet.
+// twoFactorMissing is twoFactorOwed where there is only yes or no to answer: a
+// policy that cannot be read holds.
 func (s *Server) twoFactorMissing(u *models.User) bool {
-	return u != nil && !u.TOTPEnabled && policyCovers(s.requireTwoFactorPolicy(), u)
+	owed, err := s.twoFactorOwed(u)
+	return owed || err != nil
 }
 
 // policyCovers reports whether a two-factor policy applies to u.

@@ -388,7 +388,7 @@ func result(err error) (bool, string) {
 // and each backup's retention pushes out a snapshot from before it (skipped,
 // not a failure).
 func (s *Scheduler) runTask(ctx context.Context, srv *models.Server, sc *models.Schedule, t models.ScheduleTask, backupRequested func(uint) error) (bool, string) {
-	if srv.DesiredState == models.StateSuspended {
+	if srv.Suspended() {
 		return true, "skipped (server suspended)"
 	}
 	// Starting a server mid-transfer puts a pod back on the volume the transfer

@@ -1086,6 +1086,11 @@ func TestQuotaMigrationRunsOnce(t *testing.T) {
 // creating it over the duplicates would have failed the migration.
 func TestMigrationDropsDuplicateSSHKeys(t *testing.T) {
 	st := newTestStore(t)
+	for _, name := range []string{"one", "two"} {
+		if err := st.CreateUser(&models.User{Username: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := st.db.Migrator().DropIndex(&models.SSHKey{}, models.SSHKeyUniqueIndex); err != nil {
 		t.Fatal(err)
 	}

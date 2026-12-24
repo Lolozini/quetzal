@@ -35,6 +35,12 @@ var ErrDuplicate = errors.New("duplicate")
 // ErrNoFreeNodePort means the node-port range is used up.
 var ErrNoFreeNodePort = errors.New("no free node port")
 
+// ErrServerSuspended is a server whose power an administrator has frozen.
+var ErrServerSuspended = errors.New("server is suspended by an administrator")
+
+// ErrServerNotSuspended is a suspension to lift that is not there.
+var ErrServerNotSuspended = errors.New("server is not suspended")
+
 // ErrRestoreActive is a server that cannot be started, or given another
 // restore, because a restore is waiting for its data volume or writing it.
 var ErrRestoreActive = errors.New("a restore of this server's data is waiting or running")
@@ -600,10 +606,65 @@ func (s *Store) UpdateServer(srv *models.Server) error {
 }
 
 // SetDesiredState updates only the power state, avoiding a full-row Save that
-// could clobber the controller-written status.
+// could clobber the controller-written status. It looks at nothing first: a
+// request goes through StartServer, StopServer, SuspendServer or
+// UnsuspendServer, which decide on the row as it is when they write it.
 func (s *Store) SetDesiredState(id uint, state models.DesiredState) error {
 	return s.db.Model(&models.Server{}).Where("id = ?", id).
 		Update("desired_state", string(state)).Error
+}
+
+// changeDesiredState sets the power state if check approves of the server's
+// row, locked for the write.
+func (s *Store) changeDesiredState(id uint, state models.DesiredState, check func(*models.Server) error) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		srv, err := lockServer(tx, id)
+		if err != nil {
+			return err
+		}
+		if err := check(srv); err != nil {
+			return err
+		}
+		return tx.Model(&models.Server{}).Where("id = ?", id).
+			Update("desired_state", string(state)).Error
+	})
+}
+
+// StopServer powers a server off: ErrServerSuspended when it is suspended,
+// which a stop does not replace.
+func (s *Store) StopServer(id uint) error {
+	return s.changeDesiredState(id, models.StateStopped, func(srv *models.Server) error {
+		if srv.DesiredState == models.StateSuspended {
+			return ErrServerSuspended
+		}
+		return nil
+	})
+}
+
+// SuspendServer freezes a server until UnsuspendServer. Neither goes through
+// during a transfer (ErrTransferActive), which sets the power state aside and
+// puts it back when it ends.
+func (s *Store) SuspendServer(id uint) error {
+	return s.changeDesiredState(id, models.StateSuspended, func(srv *models.Server) error {
+		if srv.Transfer != nil {
+			return ErrTransferActive
+		}
+		return nil
+	})
+}
+
+// UnsuspendServer lifts a suspension (ErrServerNotSuspended without one); the
+// server is left stopped.
+func (s *Store) UnsuspendServer(id uint) error {
+	return s.changeDesiredState(id, models.StateStopped, func(srv *models.Server) error {
+		switch {
+		case srv.Transfer != nil:
+			return ErrTransferActive
+		case srv.DesiredState != models.StateSuspended:
+			return ErrServerNotSuspended
+		}
+		return nil
+	})
 }
 
 // HibernateIfUnchanged commits an idle decision only for the observed server
@@ -657,11 +718,19 @@ func (s *Store) Wake(id uint, when time.Time) error {
 // start under it used to be accepted: the restore waited -- days, if need be --
 // and rolled the world back the next time the server stopped. The server's row
 // is locked as CreateRestore locks it, so the two cannot both go through. A
-// database import holds it down the same way (ErrDatabaseImportActive).
+// database import holds it down the same way (ErrDatabaseImportActive), and so
+// do a suspension (ErrServerSuspended) and a transfer (ErrTransferActive).
 func (s *Store) StartServer(id uint, when time.Time) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		if _, err := lockServer(tx, id); err != nil {
+		srv, err := lockServer(tx, id)
+		if err != nil {
 			return err
+		}
+		if srv.DesiredState == models.StateSuspended {
+			return ErrServerSuspended
+		}
+		if srv.Transfer != nil {
+			return ErrTransferActive
 		}
 		if err := offlineOperationActive(tx, id); err != nil {
 			return err
@@ -844,6 +913,9 @@ type ServerReinstall struct {
 	Keep []string
 	// DropStartup takes the server back to its template's startup command.
 	DropStartup bool
+	// EvenSuspended lets the reinstall through on a suspended server, for an
+	// administrator (ErrServerSuspended otherwise).
+	EvenSuspended bool
 }
 
 // ReinstallServer applies a reinstall in one transaction. The controller must
@@ -851,6 +923,16 @@ type ServerReinstall struct {
 // the new game on files nobody installed for it -- nor the reverse.
 func (s *Store) ReinstallServer(id uint, r ServerReinstall) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		srv, err := lockServer(tx, id)
+		if err != nil {
+			return err
+		}
+		if srv.DesiredState == models.StateSuspended && !r.EvenSuspended {
+			return ErrServerSuspended
+		}
+		if srv.Transfer != nil {
+			return ErrTransferActive
+		}
 		// Struct-shaped, with the columns named, so Env goes through its JSON
 		// serializer and a false InstallWipe is still written.
 		wipe := r.Install && r.Wipe
@@ -1135,27 +1217,49 @@ const TakenNodePort = "taken-outside"
 // A port the pool gave to another of its servers, or to another port of this
 // one, is theirs, and is left to them.
 func (s *Store) SetAsideNodePort(serverID uint, key string, taken, min, max int32) (int32, error) {
+	return s.replaceNodePort(serverID, key, taken, min, max, true)
+}
+
+// RedrawNodePort gives the server's port named key another node port than
+// taken, which the cluster refused because a Service of one of Quetzal's own
+// servers still holds it: the pool takes a port back as soon as its server no
+// longer has it, and the Service lets go of it on the controller's next pass.
+// Unlike SetAsideNodePort, taken stays in the pool.
+func (s *Store) RedrawNodePort(serverID uint, key string, taken, min, max int32) (int32, error) {
+	return s.replaceNodePort(serverID, key, taken, min, max, false)
+}
+
+func (s *Store) replaceNodePort(serverID uint, key string, taken, min, max int32, setAside bool) (int32, error) {
 	var port int32
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := lockNodePorts(tx); err != nil {
 			return err
 		}
+		// Set aside while the other is drawn, at least, so that it is not it.
 		var held models.PortAllocation
+		mine := false
 		err := tx.Where("node_port = ?", taken).First(&held).Error
 		switch {
 		case errors.Is(err, gorm.ErrRecordNotFound):
-			if err := tx.Create(&models.PortAllocation{NodePort: taken, PortName: TakenNodePort}).Error; err != nil {
+			held, mine = models.PortAllocation{NodePort: taken, PortName: TakenNodePort}, true
+			if err := tx.Create(&held).Error; err != nil {
 				return err
 			}
 		case err != nil:
 			return err
 		case held.ServerID == serverID && held.PortName == key:
+			mine = true
 			if err := tx.Model(&held).Updates(map[string]any{"server_id": 0, "port_name": TakenNodePort}).Error; err != nil {
 				return err
 			}
 		}
-		port, err = allocateNodePort(tx, serverID, key, min, max)
-		return err
+		if port, err = allocateNodePort(tx, serverID, key, min, max); err != nil {
+			return err
+		}
+		if !setAside && mine {
+			return tx.Delete(&models.PortAllocation{}, held.ID).Error
+		}
+		return nil
 	})
 	if err != nil {
 		return 0, err
@@ -1360,7 +1464,8 @@ func (s *Store) CreateBackup(b *models.Backup) error {
 // already waiting or running is ErrRestoreActive: a second one would only
 // replace the first, whichever finished last. A database import waiting or
 // running is ErrDatabaseImportActive: the restore would load the same
-// database under it.
+// database under it. A suspended server is ErrServerSuspended, unless the
+// operation says otherwise (models.Backup.EvenSuspended).
 func (s *Store) CreateRestore(b *models.Backup) error {
 	return s.createWhileStopped(b)
 }
@@ -1381,6 +1486,12 @@ func (s *Store) createWhileStopped(b *models.Backup) error {
 		}
 		if srv.DesiredState == models.StateRunning {
 			return ErrServerRunning
+		}
+		if srv.DesiredState == models.StateSuspended && !b.EvenSuspended {
+			return ErrServerSuspended
+		}
+		if srv.Transfer != nil {
+			return ErrTransferActive
 		}
 		if err := offlineOperationActive(tx, b.ServerID); err != nil {
 			return err

@@ -2,17 +2,65 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/lolozini/quetzal/internal/models"
 )
 
+// MaxSSHKeysPerUser is how many SSH keys an account holds: far more than one
+// per machine its owner works from, while the keys of everyone with access to a
+// server's files go in one ConfigMap.
+const MaxSSHKeysPerUser = 50
+
+// ErrTooManySSHKeys is an account that holds MaxSSHKeysPerUser keys already.
+var ErrTooManySSHKeys = errors.New("too many SSH keys on this account")
+
 // AddSSHKey stores a user's SSH public key: ErrDuplicate when they already hold
-// it.
-func (s *Store) AddSSHKey(k *models.SSHKey) error {
-	err := s.db.Create(k).Error
+// it, ErrTooManySSHKeys when they have no room for another. The account is
+// locked, so that keys sent together are counted one after the other.
+func (s *Store) AddSSHKey(k *models.SSHKey) error { return s.addSSHKey(k, nil) }
+
+// AddSSHKeyFrom is AddSSHKey for the holder of a session, by its stored token:
+// ErrCredentialsChanged once that session has ended. A password reset ends them
+// all and deletes the account's keys, under the same lock, so none is added
+// after it on the strength of a session from before.
+func (s *Store) AddSSHKeyFrom(session string, k *models.SSHKey) error {
+	return s.addSSHKey(k, func(tx *gorm.DB) error {
+		var live int64
+		if err := tx.Model(&models.Session{}).
+			Where("token = ? AND user_id = ? AND expires_at > ?", session, k.UserID, time.Now()).Count(&live).Error; err != nil {
+			return err
+		}
+		if live == 0 {
+			return ErrCredentialsChanged
+		}
+		return nil
+	})
+}
+
+func (s *Store) addSSHKey(k *models.SSHKey, allowed func(*gorm.DB) error) error {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if _, err := lockUser(tx, k.UserID); err != nil {
+			return err
+		}
+		if allowed != nil {
+			if err := allowed(tx); err != nil {
+				return err
+			}
+		}
+		var held int64
+		if err := tx.Model(&models.SSHKey{}).Where("user_id = ?", k.UserID).Count(&held).Error; err != nil {
+			return err
+		}
+		if held >= MaxSSHKeysPerUser {
+			return ErrTooManySSHKeys
+		}
+		return tx.Create(k).Error
+	})
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
 		return ErrDuplicate
 	}
@@ -112,7 +160,10 @@ func (s *Store) ListAuthorizedSSHKeys(serverID uint) ([]models.SSHKey, error) {
 	// first factor with nothing after it: the policy stopped the panel and left
 	// SFTP open. A key comes back with the enrolment, on the controller's next
 	// pass.
-	policy := s.Require2FAPolicy()
+	policy, err := s.Require2FAPolicy()
+	if err != nil {
+		return nil, err
+	}
 	allowed := make([]uint, 0, len(users))
 	for i := range users {
 		u := &users[i]
@@ -126,23 +177,27 @@ func (s *Store) ListAuthorizedSSHKeys(serverID uint) ([]models.SSHKey, error) {
 		return nil, nil
 	}
 	var keys []models.SSHKey
-	if err := s.db.Where("user_id IN ?", allowed).Find(&keys).Error; err != nil {
+	if err := s.db.Where("user_id IN ?", allowed).Order("id asc").Find(&keys).Error; err != nil {
 		return nil, err
 	}
 	return keys, nil
 }
 
 // Require2FAPolicy reads the panel-wide second-factor policy; anything but a
-// known value is off.
-func (s *Store) Require2FAPolicy() string {
-	v, _ := s.GetSetting(SettingRequire2FA)
+// known value is off. A policy that cannot be read is an error, not an absent
+// one.
+func (s *Store) Require2FAPolicy() (string, error) {
+	v, err := s.GetSetting(SettingRequire2FA)
+	if err != nil {
+		return "", fmt.Errorf("read the two-factor policy: %w", err)
+	}
 	switch strings.TrimSpace(v) {
 	case Require2FAAdmins:
-		return Require2FAAdmins
+		return Require2FAAdmins, nil
 	case Require2FAAll:
-		return Require2FAAll
+		return Require2FAAll, nil
 	}
-	return Require2FAOff
+	return Require2FAOff, nil
 }
 
 // Require2FACovers reports whether a two-factor policy applies to u. u's admin

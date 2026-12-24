@@ -502,6 +502,8 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Stored as checked: a blank limit is none.
+	req.Memory, req.CPU = strings.TrimSpace(req.Memory), strings.TrimSpace(req.CPU)
 	if err := validateResources(models.Resources{Memory: req.Memory, CPU: req.CPU}); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -615,6 +617,38 @@ func (s *Server) resolveCluster(slug string) (uint, error) {
 	return c.ID, nil
 }
 
+// What a server's variables may hold. Each is copied into every container of
+// its pod, and the whole pod has to fit in one Kubernetes object (1.5 MiB) and
+// one variable in what Linux passes to a process (128 KiB). A setting takes a
+// few hundred bytes; this leaves room for a certificate or a long mod list.
+const (
+	maxVariableBytes  = 32 << 10
+	maxVariablesBytes = 128 << 10
+)
+
+// checkVariableSize refuses a value a request sets beyond maxVariableBytes.
+func checkVariableSize(name, val string) error {
+	if len(val) > maxVariableBytes {
+		return apierr.Newf("variable_too_large", apierr.Params{"variable": name, "size": (len(val) + 1023) >> 10, "max": maxVariableBytes >> 10},
+			"variable %q is too long: %d KiB, at most %d", name, (len(val)+1023)>>10, maxVariableBytes>>10)
+	}
+	return nil
+}
+
+// checkVariablesSize refuses variables that go beyond maxVariablesBytes
+// together, names included.
+func checkVariablesSize(env map[string]string) error {
+	total := 0
+	for k, v := range env {
+		total += len(k) + len(v)
+	}
+	if total > maxVariablesBytes {
+		return apierr.Newf("variables_too_large", apierr.Params{"size": (total + 1023) >> 10, "max": maxVariablesBytes >> 10},
+			"the server's variables are too long together: %d KiB, at most %d", (total+1023)>>10, maxVariablesBytes>>10)
+	}
+	return nil
+}
+
 // resolveEnv merges template defaults with user-supplied values, enforcing the
 // template's variable contract: only editable variables may be set, unknown keys
 // are rejected (no arbitrary env injection into the container — e.g. LD_PRELOAD,
@@ -645,6 +679,9 @@ func resolveEnv(tmpl *models.Template, reqEnv map[string]string) (map[string]str
 		if v.Type == models.VarEnum && len(v.Options) > 0 && !slices.Contains(v.Options, val) {
 			return nil, apierr.Newf("variable_not_an_option", apierr.Params{"variable": k, "options": strings.Join(v.Options, ", ")}, "variable %q must be one of %v", k, v.Options)
 		}
+		if err := checkVariableSize(k, val); err != nil {
+			return nil, err
+		}
 		if err := v.Validate(val); err != nil {
 			return nil, err
 		}
@@ -654,6 +691,9 @@ func resolveEnv(tmpl *models.Template, reqEnv map[string]string) (map[string]str
 		if v.Required && strings.TrimSpace(env[v.EnvVariable]) == "" {
 			return nil, apierr.Newf("variable_required", apierr.Params{"variable": v.EnvVariable}, "variable %q is required", v.EnvVariable)
 		}
+	}
+	if err := checkVariablesSize(env); err != nil {
+		return nil, err
 	}
 	return env, nil
 }
@@ -977,6 +1017,9 @@ func resolveEnvUpdate(tmpl *models.Template, current, reqEnv map[string]string) 
 		if v.Type == models.VarEnum && len(v.Options) > 0 && !slices.Contains(v.Options, val) {
 			return nil, apierr.Newf("variable_not_an_option", apierr.Params{"variable": k, "options": strings.Join(v.Options, ", ")}, "variable %q must be one of %v", k, v.Options)
 		}
+		if err := checkVariableSize(k, val); err != nil {
+			return nil, err
+		}
 		if err := v.Validate(val); err != nil {
 			return nil, err
 		}
@@ -986,6 +1029,9 @@ func resolveEnvUpdate(tmpl *models.Template, current, reqEnv map[string]string) 
 		if v.Required && strings.TrimSpace(env[v.EnvVariable]) == "" {
 			return nil, apierr.Newf("variable_required", apierr.Params{"variable": v.EnvVariable}, "variable %q is required", v.EnvVariable)
 		}
+	}
+	if err := checkVariablesSize(env); err != nil {
+		return nil, err
 	}
 	return env, nil
 }
@@ -1067,6 +1113,8 @@ func (s *Server) updateServerStartup(r *http.Request, srv *models.Server, startu
 // updateServerResources validates and persists new CPU/memory limits, enforcing
 // the owner's quota (admins bypass).
 func (s *Server) updateServerResources(r *http.Request, srv *models.Server, rsc models.Resources) *httpErr {
+	// Stored as checked: a blank limit is none.
+	rsc.Memory, rsc.CPU = strings.TrimSpace(rsc.Memory), strings.TrimSpace(rsc.CPU)
 	if err := validateResources(rsc); err != nil {
 		return &httpErr{http.StatusBadRequest, err}
 	}
@@ -1528,9 +1576,9 @@ func (s *Server) handleReinstallServer(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.ReinstallServer(srv.ID, store.ServerReinstall{
 		TemplateID: target.ID, TemplateVersion: target.Version, Image: image,
 		Env: env, SecretEnvEnc: secretEnc, Install: installs, Wipe: req.WipeData, Keep: keep,
-		DropStartup: dropStartup,
+		DropStartup: dropStartup, EvenSuspended: u.HasAdminPerm(models.AdminPermServers),
 	}); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writePowerError(w, err)
 		return
 	}
 	detail := fmt.Sprintf("wipeData=%v", req.WipeData)
@@ -2001,7 +2049,7 @@ func (s *Server) handlePower(w http.ResponseWriter, r *http.Request) {
 	}
 	// A suspended server is frozen by an admin; ordinary power actions are blocked
 	// until an admin lifts the suspension.
-	if srv.DesiredState == models.StateSuspended {
+	if srv.Suspended() {
 		writeCode(w, http.StatusConflict, "server_suspended", "server is suspended by an administrator")
 		return
 	}
@@ -2025,12 +2073,12 @@ func (s *Server) handlePower(w http.ResponseWriter, r *http.Request) {
 				writeCode(w, http.StatusConflict, "database_import_running", databaseImportActiveMessage)
 				return
 			}
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writePowerError(w, err)
 			return
 		}
 	case "stop":
-		if err := s.Store.SetDesiredState(srv.ID, models.StateStopped); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+		if err := s.Store.StopServer(srv.ID); err != nil {
+			writePowerError(w, err)
 			return
 		}
 	case "restart":
@@ -2055,6 +2103,23 @@ func (s *Server) handlePower(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, srv.ID, "server.power", req.Action)
 	writeJSON(w, http.StatusOK, map[string]string{"action": req.Action, "result": "accepted"})
+}
+
+// writePowerError answers a change the server's power state or a transfer did
+// not allow: its row is read again when the change is written.
+func writePowerError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeCode(w, http.StatusNotFound, "server_not_found", "server not found")
+	case errors.Is(err, store.ErrServerSuspended):
+		writeCode(w, http.StatusConflict, "server_suspended", "server is suspended by an administrator")
+	case errors.Is(err, store.ErrServerNotSuspended):
+		writeCode(w, http.StatusConflict, "server_not_suspended", "server is not suspended")
+	case errors.Is(err, store.ErrTransferActive):
+		writeCode(w, http.StatusConflict, "transfer_active", "a cluster transfer is in progress for this server")
+	default:
+		writeError(w, http.StatusInternalServerError, err.Error())
+	}
 }
 
 type wakeRequest struct {
@@ -2136,8 +2201,8 @@ func (s *Server) handleSuspend(w http.ResponseWriter, r *http.Request) {
 	if transferInProgress(w, srv) {
 		return
 	}
-	if err := s.Store.SetDesiredState(srv.ID, models.StateSuspended); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.Store.SuspendServer(srv.ID); err != nil {
+		writePowerError(w, err)
 		return
 	}
 	s.audit(r, srv.ID, "server.suspend", "")
@@ -2155,12 +2220,8 @@ func (s *Server) handleUnsuspend(w http.ResponseWriter, r *http.Request) {
 	if transferInProgress(w, srv) {
 		return
 	}
-	if srv.DesiredState != models.StateSuspended {
-		writeCode(w, http.StatusConflict, "server_not_suspended", "server is not suspended")
-		return
-	}
-	if err := s.Store.SetDesiredState(srv.ID, models.StateStopped); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.Store.UnsuspendServer(srv.ID); err != nil {
+		writePowerError(w, err)
 		return
 	}
 	s.audit(r, srv.ID, "server.unsuspend", "")

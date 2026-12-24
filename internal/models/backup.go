@@ -112,6 +112,9 @@ type Backup struct {
 	// WithDatabases is a restore asked to load the snapshot's databases back,
 	// and not only its files.
 	WithDatabases bool `json:"withDatabases,omitempty"`
+	// EvenSuspended lets a restore or an import an administrator asks for be
+	// queued on a suspended server. It is not stored.
+	EvenSuspended bool `gorm:"-" json:"-"`
 
 	// Ignored is, for a backup, the server's .quetzalignore as it read when
 	// the backup started: the paths its snapshot left out. A restore of it
