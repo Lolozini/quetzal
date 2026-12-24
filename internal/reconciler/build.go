@@ -230,7 +230,7 @@ func BuildDeployment(s *models.Server, t *models.Template, systemImage string, s
 		// not on the volume) makes that lookup fail and segfaults the game.
 		Env:       homeEnv(gameEnv(s, t, secretKeys), dataPath),
 		Ports:     buildContainerPorts(serverPorts(s, t)),
-		Resources: buildResources(s.Resources),
+		Resources: withScratchLimit(buildResources(s.Resources)),
 		VolumeMounts: append([]corev1.VolumeMount{
 			{Name: dataVolume, MountPath: dataPath},
 		}, passwdMounts(t)...),
@@ -1213,6 +1213,53 @@ func installResources(r models.Resources) corev1.ResourceRequirements {
 	return out
 }
 
+// DefaultScratchLimit is what a game or an install may write outside the
+// server's volume, unless SetScratchLimit says otherwise.
+const DefaultScratchLimit = "10Gi"
+
+// minScratchLimit is the least a limit may be: a console's log alone, which
+// counts, takes up to some 50 MiB.
+const minScratchLimit = 100 << 20
+
+var scratchLimit = resource.MustParse(DefaultScratchLimit)
+
+// SetScratchLimit bounds what each game and each install writes outside its
+// server's volume -- /tmp, the image's own directories, the console's log --
+// all of it on the node's disk. Zero sets no bound, empty the default. It is
+// set once, before anything is reconciled.
+func SetScratchLimit(size string) error {
+	if size = strings.TrimSpace(size); size == "" {
+		size = DefaultScratchLimit
+	}
+	q, err := quantity.Parse(size)
+	if err != nil {
+		return err
+	}
+	if !q.IsZero() && q.CmpInt64(minScratchLimit) < 0 {
+		return errors.New("too small for a game to run, is a unit missing?")
+	}
+	scratchLimit = q
+	return nil
+}
+
+// withScratchLimit adds scratchLimit to what a container may use. It requests
+// none of it: left out, the request would be the limit, and the node would have
+// to have that much to spare for every server.
+func withScratchLimit(r corev1.ResourceRequirements) corev1.ResourceRequirements {
+	if scratchLimit.IsZero() {
+		return r
+	}
+	if r.Limits == nil {
+		r.Limits = corev1.ResourceList{}
+	}
+	if r.Requests == nil {
+		r.Requests = corev1.ResourceList{}
+	}
+	r.Limits[corev1.ResourceEphemeralStorage] = scratchLimit
+	r.Requests[corev1.ResourceEphemeralStorage] = *resource.NewQuantity(0, resource.BinarySI)
+	return r
+}
+
 // helperResources bounds the short-lived helpers that copy and run Quetzal's
 // own binaries before a server starts (render-copy, render-config, sftp-copy),
 // which ran with none.
@@ -1958,7 +2005,7 @@ func installInitContainers(s *models.Server, t *models.Template, secretKeys []st
 		Command:         []string{"/bin/sh", "-c", installShellPicker},
 		Env:             env,
 		VolumeMounts:    []corev1.VolumeMount{{Name: dataVolume, MountPath: installMountPath}},
-		Resources:       installResources(s.Resources),
+		Resources:       withScratchLimit(installResources(s.Resources)),
 		// Run as root even though the pod defaults to non-root: the container-level
 		// settings override the pod's runAsNonRoot so apt/apk and writes to
 		// root-owned paths in the installer image succeed.

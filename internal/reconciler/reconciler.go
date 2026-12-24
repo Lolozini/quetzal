@@ -1308,8 +1308,14 @@ func (r *Reconciler) writeStatus(ctx context.Context, s *models.Server, t *model
 			if st.Message == "" {
 				st.Message = r.replicaFailure(ctx, s.Namespace)
 			}
+			if st.Message == "" && time.Since(h.scratchFull) < scratchFullRecent {
+				st.Message = scratchFullMessage()
+			}
 		}
 		r.emitRestartEvents(s, s.Status, h, st.CrashCount)
+		if time.Since(h.scratchFull) < scratchFullRecent && r.Memo != nil && r.Memo.warnOnce("scratch|"+h.scratchFullPod) {
+			r.emitEvent(s, models.EventServerCrashed, scratchFullMessage())
+		}
 	}
 
 	// Surface the silent no-op: enabling SFTP needs a system image (the SFTP
@@ -1586,7 +1592,37 @@ type podHealth struct {
 
 	// unscheduled is why no node can take the game pod, while it cannot.
 	unscheduled string
+
+	// scratchFull is when Kubernetes last removed a pod of the server for
+	// writing too much outside its files, and scratchFullPod which.
+	scratchFull    time.Time
+	scratchFullPod string
 }
+
+// scratchFullMessage is what a server is told of it.
+func scratchFullMessage() string {
+	return fmt.Sprintf("Kubernetes stopped the game: it wrote more than %s outside the server's files (/tmp, for one); an administrator can change this limit", scratchLimit.String())
+}
+
+// scratchFull reports whether the kubelet removed a pod for going past
+// withScratchLimit, and when. The kubelet says so in words alone.
+func scratchFull(p *corev1.Pod) (time.Time, bool) {
+	if p.Status.Phase != corev1.PodFailed || p.Status.Reason != "Evicted" || !strings.Contains(p.Status.Message, "ephemeral") ||
+		!strings.Contains(p.Status.Message, "limit") {
+		return time.Time{}, false
+	}
+	at := p.CreationTimestamp.Time
+	for _, c := range p.Status.Conditions {
+		if c.LastTransitionTime.After(at) {
+			at = c.LastTransitionTime.Time
+		}
+	}
+	return at, true
+}
+
+// scratchFullRecent is how long a removal stays in a starting server's status,
+// and how late its event may come: the removed pod itself stays for days.
+const scratchFullRecent = 10 * time.Minute
 
 // inspectPods sums container restarts, detects CrashLoopBackOff, and records the
 // most recent termination (reason + exit code) — including OOMKilled, which
@@ -1622,6 +1658,9 @@ func (r *Reconciler) inspectPods(ctx context.Context, ns, slug string) podHealth
 					h.stuck = msg
 				}
 			}
+		}
+		if at, full := scratchFull(p); full && at.After(h.scratchFull) {
+			h.scratchFull, h.scratchFullPod = at, string(p.UID)
 		}
 		for _, cs := range p.Status.ContainerStatuses {
 			h.restarts += int(cs.RestartCount)

@@ -142,6 +142,12 @@ releases may include breaking changes).
   permission; others read `hasDefault` and `hasInstall`, and a variable left
   blank keeps the value it has. The owner of a server no longer reads the
   value of a variable its template marks as not viewable.
+- What a game and an install write outside the server's volume (`/tmp`, the
+  image's own directories, the console's log) is held to 10Gi each by
+  Kubernetes; it was not bounded, on the disk of the node. The new value
+  `scratchLimit` of the chart changes the limit, or removes it. A game stopped
+  for it says so in its status and its activity. A running server gets the
+  limit at its next start.
 
 ## [0.21.5] - 2026-12-12
 

@@ -27,6 +27,8 @@ Ingress.
   trust, use a storage class that enforces the size (block devices, LVM, a
   ZFS or Ceph provisioner), or keep the node's volumes on a filesystem of their
   own so that a full one stops only the servers.
+  What a game writes outside its volume, in `/tmp` for one, is on the node's
+  disk too, and held to the chart's `scratchLimit` (10Gi) by Kubernetes.
 - For per-server CPU/RAM graphs: [metrics-server](https://github.com/kubernetes-sigs/metrics-server)
   (optional; the panel degrades gracefully without it).
 

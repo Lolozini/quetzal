@@ -108,6 +108,9 @@ what its holders set: the clusters (the audit log's `cluster.create` and
   before; an edit of them, or a change of template, is refused until they fit.
 - An account holds 50 SSH keys at most, each of 4 KiB at most. Keys already
   there stay, beyond the limit too; no other can be added until there are fewer.
+- A game, and an install, writes 10Gi at most outside its server's volume, from
+  its next start on. If a game of yours keeps more than that in `/tmp`, raise
+  the chart's `scratchLimit` with the upgrade.
 
 A script that starts a suspended server through the API gets a 409, as it did,
 and so does one whose request the suspension overtakes. `qctl set-state` still

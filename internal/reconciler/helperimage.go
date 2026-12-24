@@ -102,8 +102,21 @@ func activatorTakesNewHelpers(s *models.Server) bool {
 // each such change restarts every running server with the upgrade that brings
 // it, players and all.
 var renderingChanges = []func(*appsv1.Deployment){
+	undoScratchLimit,
 	undoTimeZone,
 	undoResources07,
+}
+
+// undoScratchLimit is a pod as 0.21 rendered it: with no bound on what it writes
+// outside the server's volume.
+func undoScratchLimit(d *appsv1.Deployment) {
+	spec := &d.Spec.Template.Spec
+	for _, cs := range [][]corev1.Container{spec.InitContainers, spec.Containers} {
+		for i := range cs {
+			delete(cs[i].Resources.Limits, corev1.ResourceEphemeralStorage)
+			delete(cs[i].Resources.Requests, corev1.ResourceEphemeralStorage)
+		}
+	}
 }
 
 // undoTimeZone is a pod as 0.10 and earlier rendered it: in UTC, whatever the
@@ -148,13 +161,20 @@ func undoResources07(d *appsv1.Deployment) {
 }
 
 // renderings returns want as this release renders it, then as each earlier one
-// did, newest first.
+// did, newest first; each of them in UTC too, the panel's zone being a setting
+// that may change under any release.
 func renderings(want *appsv1.Deployment) []*appsv1.Deployment {
-	out := []*appsv1.Deployment{want.DeepCopy()}
+	var out []*appsv1.Deployment
+	add := func(d *appsv1.Deployment) {
+		utc := d.DeepCopy()
+		undoTimeZone(utc)
+		out = append(out, d.DeepCopy(), utc)
+	}
+	add(want)
 	earlier := want.DeepCopy()
 	for _, undo := range renderingChanges {
 		undo(earlier)
-		out = append(out, earlier.DeepCopy())
+		add(earlier)
 	}
 	return out
 }

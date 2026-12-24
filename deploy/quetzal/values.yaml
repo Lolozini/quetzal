@@ -97,6 +97,13 @@ nodePort:
 # still write past it: see docs/INSTALL.md.
 maxVolumeSize: ""
 
+# How much each game, and each install, may write outside its server's volume
+# (/tmp, the image's own directories, its console log), which is on the node's
+# disk (a Kubernetes quantity; empty = 10Gi, "0" = no limit). Kubernetes stops a
+# server that goes past it, and starts it afresh. Changing it restarts the
+# running servers.
+scratchLimit: ""
+
 ingress:
   enabled: false
   className: ""
