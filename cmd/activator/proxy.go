@@ -371,8 +371,10 @@ type tcpConn struct {
 	// lastServer is when the server last sent on it (Unix nanoseconds), 0
 	// until it has.
 	lastServer atomic.Int64
-	// gaveWay is set when it gave its place to a newcomer, which took its slot.
-	gaveWay bool
+	// gaveWay is set when it gave its place to a newcomer, which took its slot;
+	// gaveCount when the newcomer took its address's count as well.
+	gaveWay   bool
+	gaveCount bool
 }
 
 // tcpTable is the TCP connections the proxy carries.
@@ -404,36 +406,41 @@ func (p *proxy) tcpLiveFor() time.Duration {
 // one it has said nothing on for the live window, from the source holding
 // the most connections first. A connection the server is talking to is never
 // taken, and nothing changes while there is room.
+//
+// An address at its own limit is held to the same rule: the newcomer takes
+// the place of that address's own silent connection. By default an address may
+// hold every slot, so refusing it first left players who share one (a load
+// balancer, a filter, a NAT) out while silent connections kept theirs.
 func (p *proxy) admitTCP(c net.Conn, ip string, now time.Time) *tcpConn {
 	perIP := p.tcpPerIPLimit
 	if perIP <= 0 {
 		perIP = maxTCPPerIP
 	}
-	if !p.tcpByIP.acquire(ip, perIP) {
-		return nil
-	}
-	tc := &tcpConn{client: c, ip: ip, opened: now}
-	tc.ctx, tc.cancel = context.WithCancel(context.Background())
 	t := &p.tcp
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.conns == nil {
-		t.conns = map[*tcpConn]struct{}{}
-	}
-	if !p.takeTCPSlot() {
-		victim := p.tcpVictimLocked(now, ip)
+	counted := p.tcpByIP.acquire(ip, perIP)
+	if !counted || !p.takeTCPSlot() {
+		victim := p.tcpVictimLocked(now, ip, !counted)
 		if victim == nil {
-			p.tcpByIP.release(ip)
-			tc.cancel()
+			if counted {
+				p.tcpByIP.release(ip)
+			}
 			return nil
 		}
-		// The newcomer takes the victim's slot: the victim's own release
-		// gives back its address's count, not the slot.
+		// The newcomer takes the victim's slot, and its address's count when
+		// the address has none left: the victim's own release gives back
+		// only what the newcomer did not take.
 		delete(t.conns, victim)
-		victim.gaveWay = true
+		victim.gaveWay, victim.gaveCount = true, !counted
 		victim.cancel()
 		_ = victim.client.Close()
 		p.gaveWayTCP(victim.ip)
+	}
+	tc := &tcpConn{client: c, ip: ip, opened: now}
+	tc.ctx, tc.cancel = context.WithCancel(context.Background())
+	if t.conns == nil {
+		t.conns = map[*tcpConn]struct{}{}
 	}
 	t.conns[tc] = struct{}{}
 	return tc
@@ -463,8 +470,9 @@ func (p *proxy) takeTCPSlot() bool {
 // one -- gives way: one address that takes the proxy loses connections to a
 // newcomer, while many addresses holding a connection each turn it away
 // rather than cut a player off. Within those, the source holding the most
-// gives way first.
-func (p *proxy) tcpVictimLocked(now time.Time, ip string) *tcpConn {
+// gives way first. With own set, only the newcomer's source gives way: it is
+// at its own limit, and another's connection would not make room for it.
+func (p *proxy) tcpVictimLocked(now time.Time, ip string, own bool) *tcpConn {
 	held := map[string]int{}
 	for c := range p.tcp.conns {
 		held[c.ip]++
@@ -481,7 +489,7 @@ func (p *proxy) tcpVictimLocked(now time.Time, ip string) *tcpConn {
 	window := p.tcpLiveFor().Nanoseconds()
 	var victim *tcpConn
 	for c := range p.tcp.conns {
-		if held[c.ip] <= fair && c.ip != ip {
+		if c.ip != ip && (own || held[c.ip] <= fair) {
 			continue
 		}
 		last := c.lastServer.Load()
@@ -512,14 +520,16 @@ func staler(a, b *tcpConn) bool {
 }
 
 // releaseConn gives back what tc holds once its handler is done: its
-// address's count, and its slot unless it gave the slot to a newcomer.
+// address's count and its slot, unless it gave them to a newcomer.
 func (p *proxy) releaseConn(tc *tcpConn) {
 	tc.cancel()
 	p.tcp.mu.Lock()
 	delete(p.tcp.conns, tc)
-	gave := tc.gaveWay
+	gave, gaveCount := tc.gaveWay, tc.gaveCount
 	p.tcp.mu.Unlock()
-	p.tcpByIP.release(tc.ip)
+	if !gaveCount {
+		p.tcpByIP.release(tc.ip)
+	}
 	if !gave {
 		p.tcpConns.Add(-1)
 	}
@@ -531,7 +541,7 @@ func (p *proxy) gaveWayTCP(ip string) {
 	now := time.Now().Unix()
 	last := p.evictedLogged.Load()
 	if now-last >= 30 && p.evictedLogged.CompareAndSwap(last, now) {
-		log.Printf("activator: the TCP connections are all taken; connections the server is not talking to give their place to new ones (the latest from %s)", ip)
+		log.Printf("activator: the TCP connections are all taken, or all those of an address; connections the server is not talking to give their place to new ones (the latest from %s)", ip)
 	}
 }
 
@@ -724,20 +734,23 @@ func (p *proxy) liveWindow() time.Duration {
 // nothing changes while there is room. To keep newcomers out, a spoofer has
 // to make the server itself answer a game datagram on each of the table's
 // flows every liveWindow.
-func (p *proxy) room(now time.Time) (ok bool, victim *udpFlow) {
+//
+// atLimit says that the newcomer's address, ip, holds all it may: the flow
+// that gives its place is then one of its own, chosen the same way.
+func (p *proxy) room(now time.Time, ip string, atLimit bool) (ok bool, victim *udpFlow) {
 	t := &p.udp
-	if len(t.flows) < p.udpLimit() {
+	if !atLimit && len(t.flows) < p.udpLimit() {
 		return true, nil
 	}
-	if e := t.queries.Front(); e != nil {
-		return true, e.Value.(*udpFlow)
-	}
-	if e := t.pending.Front(); e != nil {
-		return true, e.Value.(*udpFlow)
-	}
-	if e := t.live.Front(); e != nil {
-		if f := e.Value.(*udpFlow); now.Sub(f.lastLive) > p.liveWindow() {
-			return true, f
+	for _, l := range []*list.List{&t.queries, &t.pending, &t.live} {
+		for e := l.Front(); e != nil; e = e.Next() {
+			f := e.Value.(*udpFlow)
+			if l == &t.live && now.Sub(f.lastLive) <= p.liveWindow() {
+				break // and so are those after it: the server is talking to them
+			}
+			if !atLimit || f.ip == ip {
+				return true, f
+			}
 		}
 	}
 	return false, nil
@@ -755,24 +768,29 @@ func (p *proxy) openFlowLocked(key udpKey, caddr *net.UDPAddr, raddr *net.UDPAdd
 	if perIP <= 0 {
 		perIP = maxUDPPerIP
 	}
-	if !p.udpByIP.acquire(ip, perIP) {
-		p.refused("udp", ip)
-		return nil
+	counted := p.udpByIP.acquire(ip, perIP)
+	uncount := func() {
+		if counted {
+			p.udpByIP.release(ip)
+		}
 	}
-	ok, victim := p.room(now)
+	ok, victim := p.room(now, ip, !counted)
 	if !ok {
-		p.udpByIP.release(ip)
+		uncount()
 		p.refused("udp", ip)
 		return nil
 	}
 	be, err := net.DialUDP("udp", nil, raddr)
 	if err != nil {
-		p.udpByIP.release(ip)
+		uncount()
 		return nil
 	}
 	if victim != nil {
 		p.dropLocked(victim)
 		p.gaveWay(victim.ip)
+	}
+	if !counted {
+		p.udpByIP.acquire(ip, perIP) // the place the victim, of the same address, just gave
 	}
 	f := &udpFlow{pc: key.pc, caddr: caddr, ip: ip, backend: be, lastSeen: now, in: &t.queries}
 	f.elem = t.queries.PushBack(f)
@@ -813,7 +831,7 @@ func (p *proxy) gaveWay(ip string) {
 	now := time.Now().Unix()
 	last := p.evictedLogged.Load()
 	if now-last >= 30 && p.evictedLogged.CompareAndSwap(last, now) {
-		log.Printf("activator: the UDP flows are all taken; flows the server is not answering give their place to new ones (the latest from %s)", ip)
+		log.Printf("activator: the UDP flows are all taken, or all those of an address; flows the server is not answering give their place to new ones (the latest from %s)", ip)
 	}
 }
 

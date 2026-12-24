@@ -198,3 +198,67 @@ func TestAConnectionThatGivesWayStopsWaiting(t *testing.T) {
 		t.Fatalf("the address still counts %d connections: the one that gave its place kept waiting for the server", held())
 	}
 }
+
+// Players who share an address with silent connections (a load balancer, a
+// filter, a NAT) get in as others do: by default that address may hold every
+// slot, and once it did its newcomers were refused before any silent
+// connection could give its place.
+func TestSilentConnectionsGiveWayToAPlayerOfTheirOwnAddress(t *testing.T) {
+	for name, limits := range map[string]struct{ total, perIP int32 }{
+		"the address holds every slot":       {4, 4},
+		"the address is at its own limit":    {100, 4},
+		"the limit the proxy has by default": {maxTCPConns, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := tcpProxy(limits.total)
+			p.tcpPerIPLimit = int(limits.perIP)
+			front := startFront(t, p, startEcho(t).Addr().String())
+			held := min(limits.total, limits.perIP)
+			if held == 0 {
+				held = limits.total
+			}
+			all := silent(t, "127.0.0.1", front, int(held))
+			if !waitTCPHeld(p, held) {
+				t.Fatalf("held = %d, want %d", p.tcpConns.Load(), held)
+			}
+			player := dialFrom(t, "127.0.0.1", front)
+			if !served(player) {
+				t.Fatal("silent connections kept out a player of the same address")
+			}
+			if got := p.tcpConns.Load(); got != held {
+				t.Errorf("held = %d, want %d", got, held)
+			}
+			for _, c := range append(all, player) {
+				_ = c.Close()
+			}
+			count := func() int {
+				p.tcpByIP.mu.Lock()
+				defer p.tcpByIP.mu.Unlock()
+				return p.tcpByIP.n["127.0.0.1"]
+			}
+			if !waitTCPHeld(p, 0) || !waitFor(func() bool { return count() == 0 }, 2*time.Second) {
+				t.Errorf("once all closed: %d slots and %d of the address still held", p.tcpConns.Load(), count())
+			}
+		})
+	}
+}
+
+// An address at its limit makes room among its own connections only.
+func TestAnAddressAtItsLimitTakesNoOtherPlace(t *testing.T) {
+	p := tcpProxy(100)
+	p.tcpPerIPLimit = 1
+	front := startFront(t, p, startEcho(t).Addr().String())
+	other := silent(t, "127.0.0.2", front, 1)[0]
+	if !waitTCPHeld(p, 1) {
+		t.Fatal("the other address's connection was not carried")
+	}
+	if !served(dialFrom(t, "127.0.0.1", front)) {
+		t.Fatal("the first connection of the address was refused")
+	}
+	if served(dialFrom(t, "127.0.0.1", front)) {
+		t.Fatal("an address went past its limit")
+	}
+	if !served(other) {
+		t.Fatal("another address's connection was cut")
+	}
+}

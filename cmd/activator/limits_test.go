@@ -243,7 +243,11 @@ func TestIPv6SourcesAreCountedByTheirSlash64(t *testing.T) {
 	for i, a := range same {
 		c, peer := net.Pipe()
 		t.Cleanup(func() { _ = c.Close(); _ = peer.Close() })
-		ok := p.admitTCP(c, sourceIP(a), time.Now()) != nil
+		tc := p.admitTCP(c, sourceIP(a), time.Now())
+		ok := tc != nil
+		if ok {
+			tc.lastServer.Store(time.Now().UnixNano()) // the server talks to it: it keeps its place
+		}
 		if i < 2 && !ok {
 			t.Fatalf("connection %d from the /64 was refused under its limit of 2", i+1)
 		}

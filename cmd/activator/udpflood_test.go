@@ -458,3 +458,36 @@ func TestAHandshakeAnsweredLateProvesNoGame(t *testing.T) {
 		t.Fatal("handshakes answered late kept a player out")
 	}
 }
+
+// The same as TestSpoofedJunkCannotKeepAPlayerOut, with the junk and the player
+// behind one address, which by default may hold the whole table.
+func TestUnansweredFlowsGiveWayToAPlayerOfTheirOwnAddress(t *testing.T) {
+	for name, limits := range map[string]struct{ total, perIP int }{
+		"the address holds the whole table": {8, 8},
+		"the address is at its own limit":   {100, 8},
+	} {
+		t.Run(name, func(t *testing.T) {
+			be := udpBackend(t, func(b []byte) bool { return bytes.HasPrefix(b, []byte("join")) })
+			p := floodProxy(int32(limits.total))
+			p.udpPerIPLimit = limits.perIP
+			front := udpFront(t, p, be)
+			for range limits.perIP * 2 {
+				if _, err := udpClient(t, front).Write([]byte("junk")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			full := int32(limits.perIP)
+			if !waitFor(func() bool { return p.udpFlows.Load() == full }, 2*time.Second) {
+				t.Fatalf("flows = %d, want %d", p.udpFlows.Load(), full)
+			}
+			if !carried(udpClient(t, front), "join", 2*time.Second) {
+				t.Fatal("flows the server never answered kept out a player of the same address")
+			}
+			p.udpByIP.mu.Lock()
+			defer p.udpByIP.mu.Unlock()
+			if got, n := p.udpFlows.Load(), p.udpByIP.n["127.0.0.1"]; got != full || n != limits.perIP {
+				t.Errorf("flows = %d, counted for the address = %d, want %d", got, n, full)
+			}
+		})
+	}
+}
