@@ -83,7 +83,15 @@ on, named by `QUETZAL_TEST_POSTGRES`; the Makefile shows a one-line one in
 Docker. `make test-mariadb` needs Docker: it starts a MariaDB and runs the
 scripts in the same image (`MARIADB=mariadb:11.4 MARIADB_CLIENT=mariadb:12.3 make test-mariadb` for
 an older server dumped with the panel's client). `make e2e` runs the end-to-end suite against the cluster in your
-kubeconfig (the CI uses kind).
+kubeconfig (the CI uses kind). The test that transfers a server is skipped
+without a second cluster, which `QUETZAL_E2E_SECOND_KUBECONFIG` names:
+
+```sh
+kind create cluster --name quetzal-e2e-second --image "$(make -s kind-node-image)" --kubeconfig /tmp/second.kubeconfig
+kind load docker-image quetzal:dev --name quetzal-e2e-second
+QUETZAL_E2E_IMAGE=quetzal:dev QUETZAL_E2E_SECOND_KUBECONFIG=/tmp/second.kubeconfig \
+  go test -tags e2e -v -run TestE2ETransferBetweenClusters ./test/e2e/
+```
 
 For changes to backup scripts, also run the real restic checks locally
 (verified with restic 0.19.1; these optional checks are not enabled in CI):

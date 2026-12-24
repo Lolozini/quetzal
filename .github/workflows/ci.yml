@@ -457,6 +457,13 @@ jobs:
           [ -n "$all" ] || { echo "no e2e test found"; exit 1; }
           mine=$(echo "$all" | awk -v n="$SHARDS" -v k="$SHARD" '(NR - 1) % n == k' | paste -sd'|' -)
           echo "shard $((SHARD + 1)) of $SHARDS runs: ${mine//|/ }"
+          # The transfer test needs a second cluster: only its shard makes one.
+          if [[ "|$mine|" == *"|TestE2ETransferBetweenClusters|"* ]]; then
+            export QUETZAL_E2E_SECOND_KUBECONFIG="$RUNNER_TEMP/second.kubeconfig"
+            kind create cluster --name quetzal-e2e-second --image "$(make -s kind-node-image)" \
+              --kubeconfig "$QUETZAL_E2E_SECOND_KUBECONFIG" --wait 2m
+            kind load docker-image quetzal:e2e --name quetzal-e2e-second
+          fi
           go test -tags e2e -v -timeout 20m -run "^(${mine})\$" ./test/e2e/...
 
   e2e:
