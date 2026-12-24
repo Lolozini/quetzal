@@ -84,7 +84,9 @@ releases may include breaking changes).
   character of the file's name. Kubernetes and restic took it for the start of a
   variable.
 - Reading a server's `.quetzalignore` stops at the 32 KiB it may have, where the
-  controller read a larger file whole before refusing it.
+  controller read a larger file whole before refusing it. A pipe or a directory
+  of that name is not waited on nor taken for a missing list: the backup copies
+  every file and says why.
 
 ### Security
 

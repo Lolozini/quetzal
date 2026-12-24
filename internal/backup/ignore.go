@@ -164,6 +164,19 @@ var errNoDataManager = errors.New("the server's files are not available")
 // Past it, the backup copies everything, and says why.
 const ignoreWait = 2 * time.Minute
 
+// ignoreReadTimeout bounds the read of an ignore file, 32 KiB at most: the
+// cluster's other servers wait for it.
+const ignoreReadTimeout = 10 * time.Second
+
+// readIgnoreScript prints the ignore file $2 of the data directory $1. The file
+// helper reads it, as it does for the file manager: it opens the file once,
+// never waits on a pipe, and never leaves the directory. It exits with 4 for
+// something that is not a file, 5 without a data directory, 6 without a file.
+//
+// A link is refused, as the file manager refuses to read one.
+const readIgnoreScript = `[ -L "$1/$2" ] && { echo "it is a symbolic link" >&2; exit 4; }
+exec /quetzal-bin/sftp fileop "$1" read "$1/$2"`
+
 // readIgnore reads a server's ignore file through its data manager, as the
 // file manager reads a file: "" when it has none.
 func readIgnore(ctx context.Context, c cluster.Clients, srv *models.Server, root string) (string, error) {
@@ -185,16 +198,10 @@ func readIgnore(ctx context.Context, c cluster.Clients, srv *models.Server, root
 	if pod == "" {
 		return "", errNoDataManager
 	}
-	// A link is refused, as the file manager refuses to read one: it could
-	// point anywhere, a file of another server's included.
-	script := `cd "$1" 2>/dev/null || exit 5
-[ -L "$2" ] && { echo "it is a symbolic link" >&2; exit 4; }
-[ -f "$2" ] || exit 0
-exec cat -- "$2"`
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, ignoreReadTimeout)
 	defer cancel()
 	out := &cappedBuffer{max: maxIgnoreBytes, full: cancel}
-	err = console.Exec(ctx, c.Clientset, c.Config, srv.Namespace, pod, []string{"sh", "-c", script, "sh", root, IgnoreFile}, nil, out)
+	err = console.Exec(ctx, c.Clientset, c.Config, srv.Namespace, pod, []string{"sh", "-c", readIgnoreScript, "sh", root, IgnoreFile}, nil, out)
 	if out.over {
 		return "", fmt.Errorf("it is larger than %d KiB", maxIgnoreBytes/1024)
 	}
@@ -204,6 +211,8 @@ exec cat -- "$2"`
 		return "", errors.New(exit.Stderr)
 	case errors.As(err, &exit) && exit.Code() == 5:
 		return "", errNoDataManager
+	case errors.As(err, &exit) && exit.Code() == 6:
+		return "", nil // no ignore file
 	case err != nil:
 		return "", fmt.Errorf("it could not be read: %v", err)
 	}
