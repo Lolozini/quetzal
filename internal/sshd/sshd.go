@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -607,6 +608,18 @@ func (l loggedPut) Filewrite(req *sftp.Request) (io.WriterAt, error) {
 	return w, err
 }
 
+// fromTo writes the two paths of a change so that they can be told apart: a name
+// that holds the arrow between them, or starts as a quoted one, is quoted.
+func fromTo(from, to string) string {
+	name := func(p string) string {
+		if strings.Contains(p, "->") || strings.HasPrefix(p, `"`) {
+			return strconv.Quote(p)
+		}
+		return p
+	}
+	return name(from) + " -> " + name(to)
+}
+
 type loggedCmd struct {
 	sftp.FileCmder
 	logOp func(op, path string)
@@ -634,10 +647,10 @@ func (l loggedCmd) Filecmd(req *sftp.Request) error {
 	if err == nil {
 		switch req.Method {
 		case "Rename":
-			l.logOp("rename", req.Filepath+" -> "+req.Target)
+			l.logOp("rename", fromTo(req.Filepath, req.Target))
 		case "Symlink":
 			// pkg/sftp hands OpenSSH's order over: Filepath is the target.
-			l.logOp("symlink", req.Target+" -> "+req.Filepath)
+			l.logOp("symlink", fromTo(req.Target, req.Filepath))
 		default:
 			l.logOp(strings.ToLower(req.Method), req.Filepath)
 		}
