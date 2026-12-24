@@ -16,6 +16,7 @@ import (
 	"math/big"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -230,7 +231,8 @@ func Provision(ctx context.Context, c Conn, dbName, user, remote, password strin
 	stmts := []string{
 		fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", dbName),
 		fmt.Sprintf("CREATE USER IF NOT EXISTS `%s`@'%s' %s", user, remote, accountOptions(password)),
-		fmt.Sprintf("GRANT ALL PRIVILEGES ON `%s`.* TO `%s`@'%s'", dbName, user, remote),
+		// In a grant, "_" stands for any character, and every name has one.
+		fmt.Sprintf("GRANT ALL PRIVILEGES ON `%s`.* TO `%s`@'%s'", strings.ReplaceAll(dbName, "_", `\_`), user, remote),
 		"FLUSH PRIVILEGES",
 	}
 	for _, q := range stmts {

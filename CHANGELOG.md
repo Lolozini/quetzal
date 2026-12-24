@@ -111,6 +111,8 @@ releases may include breaking changes).
   - The account of a database has at most 50 connections open at a time, and a
     managed host takes 600. On an external host, an account made before gets the
     limit when its password is rotated.
+  - The account of a new database has rights on that database alone. It could
+    also create others whose name differs from it by one character.
 
 ## [0.21.5] - 2026-12-12
 

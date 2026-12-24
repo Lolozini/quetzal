@@ -143,3 +143,15 @@ func TestAnAccountHasAConnectionLimit(t *testing.T) {
 		}
 	}
 }
+
+// An account has rights on its database, not on every name that looks like it.
+func TestAGrantNamesOneDatabase(t *testing.T) {
+	s := newStatementServer(t)
+	if err := Provision(context.Background(), s.conn, "s1_abc", "u1_abc", "%", "password1"); err != nil {
+		t.Fatal(err)
+	}
+	want := "GRANT ALL PRIVILEGES ON `s1\\_abc`.* TO `u1_abc`@'%'"
+	if got := s.has("GRANT"); len(got) != 1 || got[0] != want {
+		t.Errorf("granted %q, want %q", got, want)
+	}
+}
