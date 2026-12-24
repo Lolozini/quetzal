@@ -368,6 +368,7 @@ export const fr: Record<string, string> = {
   "not checked yet": "pas encore vérifié",
   Main: "Principal",
   "wakes an hour per address (0: no limit)": "réveils par heure et par adresse (0 : aucune limite)",
+  "Limits per address": "Limites par adresse",
   "Wakes an hour per address (0: no limit)": "Réveils par heure et par adresse (0 : aucune limite)",
   "Stops one address from waking the server over and over. Leave 0 if players reach it through a Velocity or BungeeCord proxy, a NAT, or a cluster that hides their address: they would all share the count. TCP only: the address of a UDP packet can be forged.":
     "Empêche une même adresse de réveiller le serveur sans arrêt. Laissez 0 si les joueurs passent par un proxy Velocity ou BungeeCord, un NAT, ou un cluster qui masque leur adresse : ils se partageraient tous le compte. TCP seulement : l'adresse d'un paquet UDP peut être falsifiée.",

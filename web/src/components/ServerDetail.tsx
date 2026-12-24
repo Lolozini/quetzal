@@ -735,33 +735,6 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
                               ? t("The game must be set to expect it, or it refuses every player: Paper's proxies.proxy-protocol, Velocity's haproxy-protocol, BungeeCord's proxy_protocol. It is sent on a Minecraft server's game port, and on every TCP port of other games, which only the proxy reaches then. Turn the game's setting off before the proxy or sleeping: players would reach the game themselves, and it would take any address they claim.")
                               : t("The game sees every player with the proxy's address: its IP bans and per-address limits, such as Paper's connection throttle, apply to all players at once. Pass the player's address if the game can read it.")}
                           </div>
-                          <form className="row" style={{ marginTop: 4 }} onSubmit={(e) => {
-                            e.preventDefault();
-                            const n = Number(perAddressDraft);
-                            if (perAddressDraft !== null && Number.isSafeInteger(n) && n >= 1 && n <= PROXY_MAX_PER_ADDRESS) {
-                              void saveHib({ maxPerAddress: n });
-                            }
-                          }}>
-                            <span>{t("connections allowed per address")}</span>
-                            <input
-                              type="number"
-                              min={1}
-                              max={PROXY_MAX_PER_ADDRESS}
-                              step={1}
-                              required
-                              aria-label={t("Connections allowed per address")}
-                              style={{ width: 90 }}
-                              value={perAddressDraft ?? String(srv.hibernation?.maxPerAddress || PROXY_MAX_PER_ADDRESS)}
-                              onChange={(e) => setPerAddressDraft(e.target.value)}
-                              disabled={hibBusy}
-                            />
-                            <button disabled={hibBusy || perAddressDraft === null || !Number.isSafeInteger(Number(perAddressDraft)) || Number(perAddressDraft) < 1 || Number(perAddressDraft) > PROXY_MAX_PER_ADDRESS}>
-                              {hibBusy ? t("Saving…") : t("Save")}
-                            </button>
-                          </form>
-                          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                            {t("Players behind a Velocity or BungeeCord proxy, a NAT or a DDoS filter all reach the server from one address, so leave this high. Lower it to stop one address from taking every connection the proxy can hold ({max}).", { max: PROXY_MAX_PER_ADDRESS })}
-                          </div>
                         </>
                       )}
                       {!tcpOnly && !srv.hibernation?.proxy && (
@@ -769,8 +742,50 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
                           {t("UDP servers need the transparent proxy to auto-sleep.")}
                         </div>
                       )}
+                      {mcWake && (srv.hibernation?.wakeOnConnect || srv.hibernation?.proxy) && (
+                        <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                          {t("Only a player joining wakes it: the server list shows it asleep, and port scanners are ignored.")}
+                        </div>
+                      )}
+                      {!mcWake && (srv.hibernation?.wakeOnConnect || srv.hibernation?.proxy) && (
+                        <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                          {t("Port scans and server-list queries do not wake it; any other connection to its ports does.")}
+                        </div>
+                      )}
                       {(srv.hibernation?.wakeOnConnect || srv.hibernation?.proxy) && (
-                        <>
+                        <details style={{ marginTop: 6 }}>
+                          <summary className="muted">{t("Limits per address")}</summary>
+                          {srv.hibernation?.proxy && (
+                            <>
+                              <form className="row" style={{ marginTop: 4 }} onSubmit={(e) => {
+                                e.preventDefault();
+                                const n = Number(perAddressDraft);
+                                if (perAddressDraft !== null && Number.isSafeInteger(n) && n >= 1 && n <= PROXY_MAX_PER_ADDRESS) {
+                                  void saveHib({ maxPerAddress: n });
+                                }
+                              }}>
+                                <span>{t("connections allowed per address")}</span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={PROXY_MAX_PER_ADDRESS}
+                                  step={1}
+                                  required
+                                  aria-label={t("Connections allowed per address")}
+                                  style={{ width: 90 }}
+                                  value={perAddressDraft ?? String(srv.hibernation?.maxPerAddress || PROXY_MAX_PER_ADDRESS)}
+                                  onChange={(e) => setPerAddressDraft(e.target.value)}
+                                  disabled={hibBusy}
+                                />
+                                <button disabled={hibBusy || perAddressDraft === null || !Number.isSafeInteger(Number(perAddressDraft)) || Number(perAddressDraft) < 1 || Number(perAddressDraft) > PROXY_MAX_PER_ADDRESS}>
+                                  {hibBusy ? t("Saving…") : t("Save")}
+                                </button>
+                              </form>
+                              <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                                {t("Players behind a Velocity or BungeeCord proxy, a NAT or a DDoS filter all reach the server from one address, so leave this high. Lower it to stop one address from taking every connection the proxy can hold ({max}).", { max: PROXY_MAX_PER_ADDRESS })}
+                              </div>
+                            </>
+                          )}
                           <form className="row" style={{ marginTop: 4 }} onSubmit={(e) => {
                             e.preventDefault();
                             if (wakesValid) void saveHib({ wakesPerAddress: Number(wakesDraft) });
@@ -795,17 +810,7 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
                           <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
                             {t("Stops one address from waking the server over and over. Leave 0 if players reach it through a Velocity or BungeeCord proxy, a NAT, or a cluster that hides their address: they would all share the count. TCP only: the address of a UDP packet can be forged.")}
                           </div>
-                        </>
-                      )}
-                      {mcWake && (srv.hibernation?.wakeOnConnect || srv.hibernation?.proxy) && (
-                        <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                          {t("Only a player joining wakes it: the server list shows it asleep, and port scanners are ignored.")}
-                        </div>
-                      )}
-                      {!mcWake && (srv.hibernation?.wakeOnConnect || srv.hibernation?.proxy) && (
-                        <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                          {t("Port scans and server-list queries do not wake it; any other connection to its ports does.")}
-                        </div>
+                        </details>
                       )}
                     </>
                   )}

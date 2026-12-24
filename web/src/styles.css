@@ -161,6 +161,9 @@ button.link:hover { background: none; color: var(--accent); }
 .diskbar-fill { height: 100%; transition: width 0.4s ease; }
 
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+/* A box stays beside its words on a phone. */
+label.row { flex-wrap: nowrap; }
+label.row > input[type="checkbox"], label.row > input[type="radio"] { flex: none; }
 .spacer { flex: 1; }
 
 /* Tabs are addresses that survive reload and browser history. Wrap at every
