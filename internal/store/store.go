@@ -1412,6 +1412,18 @@ func (s *Store) CancelPendingBackup(id uint) (bool, error) {
 	return res.RowsAffected == 1, res.Error
 }
 
+// SuspendedMessage is what an operation a suspension called off says.
+const SuspendedMessage = "it never started: the server was suspended first"
+
+// CallOffPendingOperations ends the backups, restores and imports of a server
+// that nothing has started, for its suspension: one that ran would change the
+// data it freezes, or push an older backup out. What an administrator asks for
+// afterwards runs.
+func (s *Store) CallOffPendingOperations(serverID uint) error {
+	return s.db.Model(&models.Backup{}).Where("server_id = ? AND phase = ?", serverID, models.BackupPending).
+		Updates(map[string]any{"phase": models.BackupFailed, "message": SuspendedMessage, "completed_at": time.Now()}).Error
+}
+
 // ClaimBackup moves a pending operation to Running under jobName -- and, for a
 // backup, the target it goes to -- before its Job is created. It reports false
 // when the operation is no longer pending, cancelled meanwhile: it must not get

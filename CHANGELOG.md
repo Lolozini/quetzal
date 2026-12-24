@@ -110,6 +110,8 @@ releases may include breaking changes).
   large databases or volumes.
 - The controller reads the end of a Job's log, at most 1 MiB, and what the
   queries of an imported SQL file answer is not logged.
+- Suspending a server calls off its backups, restores and imports that have not
+  started. They ran on the suspended server.
 - At most 20 backups of a server may wait to run; one more is refused with
   `backups_pending_limit_reached`. The controller looks at the first of each
   server's queue, not at all of it, on every pass.

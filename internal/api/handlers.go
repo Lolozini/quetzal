@@ -2141,6 +2141,10 @@ func (s *Server) handleSuspend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, srv.ID, "server.suspend", "")
+	if err := s.Store.CallOffPendingOperations(srv.ID); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"result": "suspended"})
 }
 
