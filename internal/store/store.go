@@ -2046,7 +2046,8 @@ func (s *Store) UpdateUserLang(id uint, lang string) error {
 	return s.db.Model(&models.User{}).Where("id = ?", id).Update("lang", lang).Error
 }
 
-// UpdateUserAdminFields persists admin-editable fields (role + quotas).
+// UpdateUserAdminFields persists admin-editable fields (role + quotas). An
+// account made superadmin that had no standing starts afresh (see startAfresh).
 func (s *Store) UpdateUserAdminFields(id uint, isAdmin bool, maxServers int, maxMemoryMB, maxCPUMilli, maxStorageMB int64) error {
 	fields := map[string]any{
 		"is_admin": isAdmin, "max_servers": maxServers,
@@ -2058,7 +2059,18 @@ func (s *Store) UpdateUserAdminFields(id uint, isAdmin bool, maxServers int, max
 	if isAdmin {
 		fields["admin_role_id"] = nil
 	}
-	return s.db.Model(&models.User{}).Where("id = ?", id).Updates(fields).Error
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		u, err := lockUser(tx, id)
+		if err != nil {
+			return err
+		}
+		if isAdmin && !u.IsAdmin && u.AdminRoleID == nil {
+			if err := startAfresh(tx, u); err != nil {
+				return err
+			}
+		}
+		return tx.Model(&models.User{}).Where("id = ?", id).Updates(fields).Error
+	})
 }
 
 // UpdateUserPassword replaces the verified password and revokes old links and

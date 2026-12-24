@@ -209,3 +209,22 @@ func TestAPasswordResetEndsTheAPIKeysAndSSHKeys(t *testing.T) {
 		t.Errorf("SFTP keys after a reset: %d (%v), want none", len(keys), err)
 	}
 }
+
+// An administrator changes an account's address without its owner: the address
+// the account had hears of it.
+func TestTheOldAddressIsToldOfAnAdministratorsChange(t *testing.T) {
+	ts, c, st, cap := newResetHarness(t)
+	mailReady(t, st)
+	setupAdmin(t, ts.URL, c)
+	u := makeUser(t, st, "alice", "alicepw12", "old@example.com")
+	if r := doPatch(t, c, ts.URL+"/api/users/"+itoa(u.ID), map[string]string{"email": "new@example.com"}); r.StatusCode != http.StatusOK {
+		t.Fatalf("change = %d", r.StatusCode)
+	}
+	msgs := cap.waitFor(1)
+	if len(msgs) != 1 || msgs[0].to[0] != "old@example.com" {
+		t.Fatalf("mails sent: %v, want one to the old address", msgs)
+	}
+	if !strings.Contains(msgs[0].body, "administrator") || !strings.Contains(msgs[0].body, "new@example.com") {
+		t.Errorf("the notice does not say who changed what:\n%s", msgs[0].body)
+	}
+}

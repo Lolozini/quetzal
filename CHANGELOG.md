@@ -177,6 +177,13 @@ releases may include breaking changes).
   accounts as they are at the moment it is written, and only while the
   administrator's session or key lasts. A field that a request leaves out keeps
   the value it has then.
+- An account given its first administrator standing, a role or superadmin, starts
+  afresh: its sessions, reset links, API keys and SSH keys end, and an address
+  nobody confirmed is removed. Its owner signs in again with their password and
+  sets their address from their account page.
+- An administrator's reset of a password ends the account's API keys and SSH
+  keys, as a reset by mail does. When an administrator changes an account's
+  address, the one it had gets a mail about it.
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)

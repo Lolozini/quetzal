@@ -257,6 +257,31 @@ func EmailChangeNotice(lang, username, next, publicURL string) (notify.Mail, err
 	})
 }
 
+// EmailChangedNotice tells the address an account had that an administrator gave
+// the account another one (or none, when next is empty).
+func EmailChangedNotice(lang, username, next, publicURL string) (notify.Mail, error) {
+	l := languageOf(lang)
+	host := l.panelHost(publicURL)
+	what := l.say("removed this address from the account", "a retiré cette adresse du compte")
+	if next != "" {
+		what = l.sayf("replaced this address by %s on the account", "a remplacé cette adresse par %s pour le compte", next)
+	}
+	return render(l, content{
+		Subject:   l.say("The email address of your Quetzal account was changed", "L’adresse e-mail de votre compte Quetzal a été changée"),
+		Preheader: l.sayf("An administrator %s.", "Un administrateur %s.", what),
+		Heading:   l.say("Your account's address was changed", "L’adresse de votre compte a été changée"),
+		Intro: []string{
+			l.sayf("Hi %[1]s, an administrator of %[2]s %[3]s %[1]s.",
+				"Bonjour %[1]s, un administrateur de %[2]s %[3]s %[1]s.", username, host, what),
+		},
+		After: []string{
+			l.say("Password resets no longer come here. If you did not expect this, ask the panel's administrators, and set your own address again from your account page.",
+				"Les réinitialisations de mot de passe n’arrivent plus ici. Si vous ne vous y attendiez pas, demandez aux administrateurs du panneau, et remettez votre adresse depuis la page de votre compte."),
+		},
+		Footer: []string{l.sentBy(publicURL)},
+	})
+}
+
 // permissionHelp is each permission's name and what it allows, worded as in the
 // panel.
 var permissionHelp = map[string]struct{ en, frTerm, fr string }{

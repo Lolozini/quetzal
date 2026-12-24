@@ -81,7 +81,19 @@ func (s *Store) CountUsersByAdminRole(id uint) (int64, error) {
 }
 
 // SetUserAdminRole assigns (or clears, when roleID is nil) a user's admin role.
+// A first one starts the account afresh (see startAfresh).
 func (s *Store) SetUserAdminRole(userID uint, roleID *uint) error {
-	return s.db.Model(&models.User{}).Where("id = ?", userID).
-		Update("admin_role_id", roleID).Error
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		u, err := lockUser(tx, userID)
+		if err != nil {
+			return err
+		}
+		if roleID != nil && !u.IsAdmin && u.AdminRoleID == nil {
+			if err := startAfresh(tx, u); err != nil {
+				return err
+			}
+		}
+		return tx.Model(&models.User{}).Where("id = ?", userID).
+			Update("admin_role_id", roleID).Error
+	})
 }

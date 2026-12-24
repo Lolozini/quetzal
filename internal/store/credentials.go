@@ -63,13 +63,53 @@ func (s *Store) ResetPassword(pr *models.PasswordReset, hash string) error {
 		if err := changePassword(tx, pr.UserID, hash, ""); err != nil {
 			return err
 		}
-		// A reset is how an account is taken back, so what a thief could have left
-		// behind goes with the old password: API keys and SFTP keys outlive a
-		// password and a session, and the account's owner could not tell they were
-		// there. Their owner makes new ones.
-		if err := tx.Where("user_id = ?", pr.UserID).Delete(&models.APIKey{}).Error; err != nil {
+		return revokeKeys(tx, pr.UserID)
+	})
+}
+
+// ResetUserPassword is an administrator's reset of someone's password: like the
+// one by mail, it leaves no session, link or key of the account behind.
+func (s *Store) ResetUserPassword(id uint, hash, verifiedHash string) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		u, err := lockUser(tx, id)
+		if err != nil {
 			return err
 		}
-		return tx.Where("user_id = ?", pr.UserID).Delete(&models.SSHKey{}).Error
+		if u.PasswordHash != verifiedHash {
+			return ErrCredentialsChanged
+		}
+		if err := changePassword(tx, id, hash, ""); err != nil {
+			return err
+		}
+		return revokeKeys(tx, id)
 	})
+}
+
+// revokeKeys deletes an account's API keys and SFTP keys. A reset is how an
+// account is taken back, so what a thief could have left behind goes with the old
+// password: the keys outlive a password and a session, and the account's owner
+// could not tell they were there. Their owner makes new ones.
+func revokeKeys(tx *gorm.DB, id uint) error {
+	if err := tx.Where("user_id = ?", id).Delete(&models.APIKey{}).Error; err != nil {
+		return err
+	}
+	return tx.Where("user_id = ?", id).Delete(&models.SSHKey{}).Error
+}
+
+// startAfresh is for an account that is given administrator standing. Until then
+// whoever manages ordinary accounts could set its address or get into it; none
+// of what they could have kept from it carries over: its sessions, links and
+// keys, and an address nobody confirmed, which password resets would go to. Its
+// owner signs in again with their password. The account is locked.
+func startAfresh(tx *gorm.DB, u *models.User) error {
+	if err := changePassword(tx, u.ID, u.PasswordHash, ""); err != nil {
+		return err
+	}
+	if err := revokeKeys(tx, u.ID); err != nil {
+		return err
+	}
+	if u.EmailVerified {
+		return nil
+	}
+	return tx.Model(&models.User{}).Where("id = ?", u.ID).Update("email", "").Error
 }

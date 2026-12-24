@@ -14,6 +14,7 @@ import (
 	"github.com/lolozini/quetzal/internal/auth"
 	"github.com/lolozini/quetzal/internal/mailtmpl"
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/notify"
 	"github.com/lolozini/quetzal/internal/store"
 )
 
@@ -302,7 +303,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if req.Password != nil {
-			if err := tx.UpdateUserPassword(target.ID, hash, target.PasswordHash, sessionHash(r)); err != nil {
+			if err := tx.ResetUserPassword(target.ID, hash, target.PasswordHash); err != nil {
 				return err
 			}
 		}
@@ -317,6 +318,10 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		}
 		writeRefusal(w, err)
 		return
+	}
+	if req.Email != nil {
+		// The account's owner did not ask for it: the address they had says so.
+		s.noticeToPreviousAddress(r, target, target.Email, email, mailtmpl.EmailChangedNotice)
 	}
 	s.audit(r, 0, "user.update", target.Username)
 	updated, _ := s.Store.GetUser(target.ID)
@@ -457,10 +462,10 @@ func (s *Server) reauthenticate(w http.ResponseWriter, u *models.User, password,
 }
 
 // noticeToPreviousAddress tells the address an account had that it is being
-// changed, so its owner can act if it was not them. The new address gets its own
+// changed, or was by an administrator, so its owner can act if it was not them. The new address gets its own
 // mail to confirm; the old one would otherwise never hear of it. Best effort: it
 // needs mail set up, and its failure does not undo the change.
-func (s *Server) noticeToPreviousAddress(r *http.Request, u *models.User, previous, next string) {
+func (s *Server) noticeToPreviousAddress(r *http.Request, u *models.User, previous, next string, notice func(lang, username, next, publicURL string) (notify.Mail, error)) {
 	if previous == "" || strings.EqualFold(previous, next) {
 		return
 	}
@@ -468,7 +473,7 @@ func (s *Server) noticeToPreviousAddress(r *http.Request, u *models.User, previo
 	if cfg == nil || s.Mailer == nil {
 		return
 	}
-	m, err := mailtmpl.EmailChangeNotice(u.Lang, u.Username, next, s.publicURL())
+	m, err := notice(u.Lang, u.Username, next, s.publicURL())
 	if err != nil {
 		log.Printf("email change notice for %s: %v", u.Username, err)
 		return
@@ -544,7 +549,7 @@ func (s *Server) handleSetMyEmail(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.audit(r, 0, "user.email", "cleared")
-		s.noticeToPreviousAddress(r, u, previous, "")
+		s.noticeToPreviousAddress(r, u, previous, "", mailtmpl.EmailChangeNotice)
 	default:
 		// Whether another account has the address is not this account's to
 		// know: answering it told anyone signed in whether a person or company
@@ -566,7 +571,7 @@ func (s *Server) handleSetMyEmail(w http.ResponseWriter, r *http.Request) {
 			// The address password resets go to: changing it and then asking
 			// for a reset is how a stolen session becomes a stolen account.
 			s.audit(r, 0, "user.email", "confirmation sent to "+email)
-			s.noticeToPreviousAddress(r, u, previous, email)
+			s.noticeToPreviousAddress(r, u, previous, email, mailtmpl.EmailChangeNotice)
 			break
 		}
 		if err := s.Store.UpdateUserEmail(u.ID, email); err != nil {
@@ -574,7 +579,7 @@ func (s *Server) handleSetMyEmail(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.audit(r, 0, "user.email", email)
-		s.noticeToPreviousAddress(r, u, previous, email)
+		s.noticeToPreviousAddress(r, u, previous, email, mailtmpl.EmailChangeNotice)
 	}
 	updated, _ := s.Store.GetUser(u.ID)
 	writeJSON(w, http.StatusOK, updated)
