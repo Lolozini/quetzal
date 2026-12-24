@@ -350,6 +350,10 @@ func (s *Server) handleRegisterFromInvite(w http.ResponseWriter, r *http.Request
 		EmailVerified: true,
 	}
 	if err := s.Store.RegisterFromInvite(inv, u); err != nil {
+		if errors.Is(err, store.ErrDuplicate) {
+			writeCode(w, http.StatusConflict, "username_taken", "username already taken")
+			return
+		}
 		if err == store.ErrNotFound {
 			writeCode(w, http.StatusNotFound, "invitation_expired", "this invitation is no longer valid")
 			return

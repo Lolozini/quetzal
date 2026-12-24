@@ -2004,16 +2004,27 @@ func (s *Store) CountUsers() (int64, error) {
 // aside, is ErrDuplicate: Lolozini and lolozini are one name to whoever reads
 // it, and login finds an account whatever the case typed.
 func (s *Store) CreateUser(u *models.User) error {
-	return s.db.Transaction(func(tx *gorm.DB) error {
-		var n int64
-		if err := tx.Model(&models.User{}).Where("lower(username) = lower(?)", u.Username).Count(&n).Error; err != nil {
+	return s.db.Transaction(func(tx *gorm.DB) error { return createUser(tx, u) })
+}
+
+// createUser is CreateUser within a transaction. The unique index tells names
+// apart by case, so two accounts made at once would each find the name free: one
+// is made at a time.
+func createUser(tx *gorm.DB, u *models.User) error {
+	if tx.Dialector.Name() == "postgres" { // SQLite has one writer at a time
+		const usernameLock = 0x51554e4d // "QUNM", distinct from the other locks
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", usernameLock).Error; err != nil {
 			return err
 		}
-		if n > 0 {
-			return ErrDuplicate
-		}
-		return tx.Create(u).Error
-	})
+	}
+	var n int64
+	if err := tx.Model(&models.User{}).Where("lower(username) = lower(?)", u.Username).Count(&n).Error; err != nil {
+		return err
+	}
+	if n > 0 {
+		return ErrDuplicate
+	}
+	return tx.Create(u).Error
 }
 
 // ListUsers returns all users (admin view), with admin permissions resolved.

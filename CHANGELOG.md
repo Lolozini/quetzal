@@ -129,6 +129,8 @@ releases may include breaking changes).
   proxies add to `X-Forwarded-For`. It is 1 unless set, as before.
 - On PostgreSQL, sign-in attempts that are the first for their account or
   address and arrive together are all counted.
+- An account made from an invitation, or two made at once, can no longer take a
+  name that differs from another account's by case only.
 
 ### Security
 
