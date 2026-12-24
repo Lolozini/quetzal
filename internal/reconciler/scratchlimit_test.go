@@ -66,7 +66,7 @@ func TestTheScratchLimitWaitsForTheNextStart(t *testing.T) {
 	for _, res := range []models.Resources{{}, {Memory: "1Gi", CPU: "1"}} {
 		s.Resources = res
 		live := BuildDeployment(s, tmpl, panelV1, nil)
-		undoScratchLimit(live)
+		undo0215(live)
 		keepHelperImage(nil, live, panelV1)
 		want := BuildDeployment(s, tmpl, panelV2, nil)
 		if !keepHelperImage(live, want, panelV2) || !equality.Semantic.DeepEqual(want.Spec.Template, live.Spec.Template) {

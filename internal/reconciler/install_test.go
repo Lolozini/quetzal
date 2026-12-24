@@ -379,7 +379,7 @@ func TestCleanReinstallRendersOnlyWhenPending(t *testing.T) {
 		if has(c.Env, "QUETZAL_INSTALL_KEEP") {
 			t.Errorf("%s: the install step was given a list to keep", name)
 		}
-		if !strings.HasPrefix(envValue(c.Env, "QUETZAL_INSTALL_SCRIPT"), buildInstallScript(installMountPath)) {
+		if !strings.HasPrefix(asKubelet(c.Env, "")["QUETZAL_INSTALL_SCRIPT"], buildInstallScript(installMountPath)) {
 			t.Errorf("%s: the install step does not run the usual guard", name)
 		}
 	}
@@ -390,7 +390,7 @@ func TestCleanReinstallRendersOnlyWhenPending(t *testing.T) {
 	if got := envValue(c.Env, "QUETZAL_INSTALL_KEEP"); got != "world*\nMy World\nserver.properties\n.quetzalignore" {
 		t.Errorf("QUETZAL_INSTALL_KEEP = %q", got)
 	}
-	if !strings.HasPrefix(envValue(c.Env, "QUETZAL_INSTALL_SCRIPT"), buildCleanInstallScript(installMountPath)) {
+	if !strings.HasPrefix(asKubelet(c.Env, "")["QUETZAL_INSTALL_SCRIPT"], buildCleanInstallScript(installMountPath)) {
 		t.Error("a clean reinstall does not run the guard that keeps")
 	}
 }

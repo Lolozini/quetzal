@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -102,19 +103,24 @@ func activatorTakesNewHelpers(s *models.Server) bool {
 // each such change restarts every running server with the upgrade that brings
 // it, players and all.
 var renderingChanges = []func(*appsv1.Deployment){
-	undoScratchLimit,
+	undo0215,
 	undoTimeZone,
 	undoResources07,
 }
 
-// undoScratchLimit is a pod as 0.21 rendered it: with no bound on what it writes
-// outside the server's volume.
-func undoScratchLimit(d *appsv1.Deployment) {
+// undo0215 is a pod as 0.21 rendered it: with no bound on what it writes outside
+// the server's volume, and its variables' values as they came (literalEnv).
+func undo0215(d *appsv1.Deployment) {
 	spec := &d.Spec.Template.Spec
 	for _, cs := range [][]corev1.Container{spec.InitContainers, spec.Containers} {
 		for i := range cs {
 			delete(cs[i].Resources.Limits, corev1.ResourceEphemeralStorage)
 			delete(cs[i].Resources.Requests, corev1.ResourceEphemeralStorage)
+			for j, e := range cs[i].Env {
+				if strings.Contains(e.Value, "$$") { // literalEnv doubles all or none
+					cs[i].Env[j].Value = strings.ReplaceAll(e.Value, "$$", "$")
+				}
+			}
 		}
 	}
 }

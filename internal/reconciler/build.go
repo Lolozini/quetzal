@@ -1039,12 +1039,26 @@ func gameEnv(s *models.Server, t *models.Template, secretKeys []string) []corev1
 	return append(buildEnv(s.Env, secretKeys), wingsEnv(s, t)...)
 }
 
+// literalEnv has Kubernetes give each value as it is written. In a container's
+// env, $(NAME) stands for a variable defined before it, a secret one included,
+// and $$ for one $: a value typed by a user could show a secret of the server,
+// and a password with $$ lost a character. A value with neither is left alone.
+func literalEnv(env []corev1.EnvVar) []corev1.EnvVar {
+	for i, e := range env {
+		if strings.Contains(e.Value, "$(") || strings.Contains(e.Value, "$$") {
+			env[i].Value = strings.ReplaceAll(e.Value, "$", "$$")
+		}
+	}
+	return env
+}
+
 // homeEnv sets HOME to the given path (the data dir at runtime, or the install
 // mount during install), overriding the image default so $HOME resolves onto the
 // server's volume. This matches Pterodactyl, where the container's home IS the
-// server directory. Appended last so it wins over any image/egg HOME.
+// server directory. Appended last so it wins over any image/egg HOME, and the
+// list is then complete: literalEnv.
 func homeEnv(env []corev1.EnvVar, path string) []corev1.EnvVar {
-	return append(env, corev1.EnvVar{Name: "HOME", Value: path})
+	return literalEnv(append(env, corev1.EnvVar{Name: "HOME", Value: path}))
 }
 
 // wingsEnv synthesizes the globals Pterodactyl's Wings daemon injects into every
@@ -1988,10 +2002,10 @@ func installInitContainers(s *models.Server, t *models.Template, secretKeys []st
 	// just like Pterodactyl runs it. Pass the full resolved env plus install markers.
 	// HOME = the install mount (the volume root during install): SteamCMD and other
 	// installers write into ~ (e.g. ~/.steam), which must land on the data volume.
-	env := homeEnv(append(gameEnv(s, t, secretKeys),
+	env := append(append(gameEnv(s, t, secretKeys),
 		corev1.EnvVar{Name: "QUETZAL_INSTALL_GEN", Value: strconv.Itoa(s.InstallGeneration)},
 		corev1.EnvVar{Name: "QUETZAL_INSTALL_WIPE", Value: wipe},
-	), installMountPath)
+	), corev1.EnvVar{Name: "HOME", Value: installMountPath})
 	if keep {
 		// .quetzalignore is Quetzal's own control file, not something the pack
 		// shipped: a clean reinstall that deleted it changed what the server's
@@ -2028,7 +2042,7 @@ func installInitContainers(s *models.Server, t *models.Template, secretKeys []st
 		Image:           image,
 		ImagePullPolicy: corev1.PullIfNotPresent,
 		Command:         []string{"/bin/sh", "-c", installShellPicker},
-		Env:             env,
+		Env:             literalEnv(env),
 		VolumeMounts:    []corev1.VolumeMount{{Name: dataVolume, MountPath: installMountPath}},
 		Resources:       withScratchLimit(installResources(s.Resources)),
 		// Run as root even though the pod defaults to non-root: the container-level
