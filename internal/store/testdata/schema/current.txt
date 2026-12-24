@@ -324,6 +324,7 @@ templates.wake_protocol text
 users.admin_role_id integer
 users.created_at datetime
 users.email text
+users.email_claimed numeric
 users.email_verified numeric
 users.id integer
 users.is_admin numeric

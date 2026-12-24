@@ -2261,9 +2261,10 @@ func (s *Store) ListAccessForUser(userID uint) ([]models.ServerAccess, error) {
 }
 
 // ServerMemberEmails returns the addresses of a server's owner and subusers,
-// lowercased, leaving out accounts without one. An account's address is one
-// its owner confirmed or an administrator set: one given to oneself waits in
-// PendingEmail until confirmed. Nil for a server that is gone.
+// lowercased, leaving out accounts without one. Such an address is one its owner
+// confirmed or an administrator set: one given to oneself waits in PendingEmail
+// until confirmed, or is left out when the panel could not ask (EmailClaimed).
+// Nil for a server that is gone.
 func (s *Store) ServerMemberEmails(serverID uint) ([]string, error) {
 	var srv models.Server
 	if err := s.db.Select("id", "owner_id").First(&srv, serverID).Error; err != nil {
@@ -2279,7 +2280,7 @@ func (s *Store) ServerMemberEmails(serverID uint) ([]string, error) {
 	}
 	ids = append(ids, srv.OwnerID)
 	var emails []string
-	if err := s.db.Model(&models.User{}).Where("id IN ? AND email <> ''", ids).
+	if err := s.db.Model(&models.User{}).Where("id IN ? AND email <> '' AND email_claimed IS NOT TRUE", ids).
 		Pluck("email", &emails).Error; err != nil {
 		return nil, err
 	}

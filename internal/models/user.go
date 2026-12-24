@@ -16,6 +16,11 @@ type User struct {
 	Email         string `gorm:"index;size:190" json:"email,omitempty"`
 	EmailVerified bool   `json:"emailVerified"`
 	PendingEmail  string `gorm:"size:190" json:"pendingEmail,omitempty"`
+	// EmailClaimed is an address the account gave itself while the panel could
+	// not mail it a link: nobody has shown it is theirs, so the panel's mail
+	// server writes to it for this account alone (a password reset), never as a
+	// member of a server.
+	EmailClaimed bool `json:"-"`
 	// Lang is the language the account's mails are written in, LangEnglish or
 	// LangFrench: the one its owner uses the panel in. Empty until the panel is
 	// opened from the account, and read as English.

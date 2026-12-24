@@ -220,6 +220,10 @@ releases may include breaking changes).
   takes two-factor off.
 - The mails of a password reset are counted by account, three an hour whichever
   way it is named; a name that is no account's uses none of them up.
+- A server's notification channel on the panel's mail server no longer writes to
+  an address that an account gave itself while the panel could send mail but had
+  no public URL to confirm it by. The account confirms it once there is one.
+  Addresses set before the upgrade, or by an administrator, are not concerned.
 - **Delegated admin roles**: what gives access to every tenant's data takes a
   superadmin. Scoped admins get 403 for it from now on; read
   [what each permission loses](docs/UPGRADE.md#delegated-admin-roles-after-0215)

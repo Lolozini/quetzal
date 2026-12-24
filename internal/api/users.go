@@ -586,7 +586,12 @@ func (s *Server) handleSetMyEmail(w http.ResponseWriter, r *http.Request) {
 			s.noticeToPreviousAddress(r, u, previous, email, mailtmpl.EmailChangeNotice)
 			break
 		}
-		if err := s.Store.UpdateUserEmail(u.ID, email); err != nil {
+		// Whoever may set anyone's address is taken at their word for their own.
+		set := s.Store.ClaimUserEmail
+		if u.HasAdminPerm(models.AdminPermUsers) {
+			set = s.Store.UpdateUserEmail
+		}
+		if err := set(u.ID, email); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
