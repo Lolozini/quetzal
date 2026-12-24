@@ -341,11 +341,11 @@ incompatible change refuses to start on it ("the database was migrated by a
 newer version of Quetzal") instead of misreading it. 0.21.5 and earlier do not
 check.
 
-What a backup or a schedule's last run says is stored twice from the version
-after 0.22.0 on: the sentence, and the codes the panel translates. 0.22.0 writes
-the sentence alone. Back on the newer version, a row 0.22.0 wrote over shows
-that sentence, in English, until it is written again: the codes left beside it
-are those of another message, and are not read.
+What a backup or a schedule's last run says is stored twice from 0.23.0 on: the
+sentence, and the codes the panel translates. 0.22.0 writes the sentence alone.
+Back on the newer version, a row 0.22.0 wrote over shows that sentence, in
+English, until it is written again: the codes left beside it are those of
+another message, and are not read.
 
 **A restored database does not know the servers made since it was taken.** Their
 namespaces and volumes stay on the cluster, but the panel no longer lists them.
@@ -392,6 +392,7 @@ the changelog entry it points to has the reasons and the exceptions.
 | 0.19.0 | A set `QUETZAL_SECRET_KEY` that is not 32 raw characters, 44 of base64 or 64 of hex stops the apiserver, controller and `qctl`. Session cookies are Secure as soon as `ingress.tls` is true (set `secureCookies=true` when TLS ends at a proxy). A namespace without a server row waits an hour before it is collected: read the restore warning above before restoring a database. The controller restarts if it makes no progress for ten minutes. The activator's proxy refuses connections beyond its limits. |
 | 0.20.0 | A script that changed an account's address or password, set up or switched off two-factor, or made or deleted API keys or SFTP keys with an API key gets 403 and must use a session. `PUT /api/me/email` takes `password` (and `code`). A password reset deletes the account's API keys and SFTP keys. The first start with a valid `QUETZAL_SECRET_KEY` seals secrets an instance had written in clear text. |
 | 0.22.0 | See [Coming from 0.21.5](#coming-from-0215): superadmins alone decide what gives every tenant's data, accounts and servers are held to [limits](LIMITS.md), and the data manager of every server is replaced, not the games. |
+| 0.23.0 | Nothing required. Each time the controller starts, two pods of the Quetzal image live for about a minute in a namespace of their own on every cluster, to find out whether it applies NetworkPolicies (`networkPolicyCheck: false` turns that off). `restic` and MariaDB are pulled by digest: nodes that had these images loaded by tag, without a registry, need them by digest or images of your own. Going back to 0.22.0 needs no restore. |
 
 The per-address limit of 0.19.0 turned players behind a proxy or a NAT away: go to 0.20.0
 rather than stopping at 0.19.0 if you run servers in proxy mode.

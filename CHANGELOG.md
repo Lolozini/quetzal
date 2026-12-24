@@ -7,6 +7,32 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-24
+
+This release puts a code beside what the panel says: a server's status, a backup,
+a transfer, a schedule's last run. The sentences stay, and the panel now shows
+them in French. Besides that, the controller tells whether each cluster applies
+NetworkPolicies, a server can limit how often one address wakes it, an
+administrator can choose a server's node port, and the chart can back up the
+panel's own database. A transfer to another cluster that is cancelled, or whose
+restore fails, no longer leaves the server refusing every action.
+
+**Upgrading from 0.22.0** — nothing stops the upgrade, and no game or managed
+database restarts. As at every upgrade, the data manager of each server is
+replaced, which ends the SFTP sessions and the file operations under way. What is
+new:
+
+- Each time the controller starts, two pods of the Quetzal image live for about a
+  minute in a namespace of their own on every cluster, to find out whether it
+  applies NetworkPolicies. `networkPolicyCheck: false` in the chart turns that
+  off. See *Added*.
+- `restic` and MariaDB are pulled by digest. A cluster whose nodes had these
+  images loaded by tag, without a registry, needs them by digest or images of its
+  own. See *Changed*.
+- Going back to 0.22.0 needs no restore: it runs on the database as this version
+  leaves it. [Rolling back](docs/UPGRADE.md#rolling-back) says what it then
+  shows of a backup's or a schedule's message.
+
 ### Added
 
 - What a server's status, a backup, a transfer, a schedule's last run, a line of
@@ -3644,7 +3670,8 @@ game servers, with no per-node agent (Kubernetes itself runs the workloads).
 
 - Licensed under **AGPL-3.0-or-later**.
 
-[Unreleased]: https://github.com/lolozini/quetzal/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/lolozini/quetzal/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/lolozini/quetzal/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/lolozini/quetzal/compare/v0.21.5...v0.22.0
 [0.21.5]: https://github.com/lolozini/quetzal/compare/v0.21.4...v0.21.5
 [0.21.4]: https://github.com/lolozini/quetzal/compare/v0.21.3...v0.21.4
