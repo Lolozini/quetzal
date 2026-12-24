@@ -98,6 +98,8 @@ releases may include breaking changes).
   characters of each side, its two ends kept.
 - Changing one's own password takes the two-factor code as well, when the
   account has two-factor on: `code` in `POST /api/me/password`.
+- The subject of an invitation's mail no longer holds the server's name, which its
+  body gives.
 
 ### Fixed
 

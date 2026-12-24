@@ -603,8 +603,8 @@ are refused as well. Sessions already open go on, and a browser that signed in
 before has a count of its own. The ways back in:
 
 - sign in from a browser that signed in before;
-- have another administrator clear the account's two-factor, from its page in
-  Admin → Users: a superadmin, if the account has admin standing;
+- have another administrator press "Reset 2FA" beside the account, in Admin: a
+  superadmin, if the account has admin standing;
 - set a new password by mail, when the panel can send any: the week's count starts
   again, not the month's;
 - for a lone superadmin with none of these, clear the counts in the panel's
