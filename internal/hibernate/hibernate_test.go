@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -178,21 +180,22 @@ func TestManagerBeatsOncePerServer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	beats, probed := 0, 0
+	var beats, probed atomic.Int32
 	m := New(st, func(context.Context, *models.Server) (int, error) {
-		probed++
-		if beats < probed-1 {
-			t.Errorf("probe %d began with only %d beats: the servers before it were not reported", probed, beats)
+		// Of the servers before it, those still being probed have not beaten yet,
+		// nor has the one whose result is just being taken.
+		if n, b := probed.Add(1), beats.Load(); b < n-probesAtOnce-1 {
+			t.Errorf("probe %d began with only %d beats: the servers before it were not reported", n, b)
 		}
 		return 0, errors.New("context deadline exceeded") // the cluster does not answer
 	})
-	m.Beat = func() { beats++ }
+	m.Beat = func() { beats.Add(1) }
 	m.Tick(context.Background())
-	if probed != servers {
-		t.Fatalf("%d servers probed, want %d", probed, servers)
+	if probed.Load() != servers {
+		t.Fatalf("%d servers probed, want %d", probed.Load(), servers)
 	}
-	if beats < servers {
-		t.Fatalf("%d beats for %d servers", beats, servers)
+	if beats.Load() < servers {
+		t.Fatalf("%d beats for %d servers", beats.Load(), servers)
 	}
 }
 
@@ -214,5 +217,108 @@ func TestOnlyTheServersOfItsClustersAreProbed(t *testing.T) {
 	m.Tick(context.Background())
 	if len(probed) != 1 || probed[0] != "b" {
 		t.Errorf("probed %v, want b alone", probed)
+	}
+}
+
+// hibernatables saves n running servers that may hibernate.
+func hibernatables(t *testing.T, st *store.Store, n int) []*models.Server {
+	t.Helper()
+	var out []*models.Server
+	for i := range n {
+		srv := runningHibernatable()
+		srv.Slug = fmt.Sprintf("s%d", i)
+		srv.Namespace = srv.Slug
+		if err := st.CreateServer(srv); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, srv)
+	}
+	return out
+}
+
+// Probes that hang do not add up: they run side by side, and a server whose
+// probe hung is left alone for a while, longer each time.
+func TestHangingProbesDoNotHoldThePass(t *testing.T) {
+	st := testStore(t)
+	hibernatables(t, st, probesAtOnce)
+	var mu sync.Mutex
+	calls := 0
+	m := New(st, func(ctx context.Context, _ *models.Server) (int, error) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("a probe without a deadline")
+		}
+		time.Sleep(slowProbe + 100*time.Millisecond)
+		return 0, errors.New("no answer")
+	})
+	now := time.Now()
+	m.Now = func() time.Time { return now }
+	beats := 0
+	m.Beat = func() { beats++ }
+	start := time.Now()
+	m.Tick(context.Background())
+	if took := time.Since(start); took > 3*slowProbe {
+		t.Errorf("the pass took %s for %d hanging probes", took, probesAtOnce)
+	}
+	if calls != probesAtOnce || beats < probesAtOnce {
+		t.Errorf("%d probes, %d beats, want %d of each", calls, beats, probesAtOnce)
+	}
+	// 20 passes, five minutes: the probes grow rare.
+	for range 20 {
+		now = now.Add(15 * time.Second)
+		m.Tick(context.Background())
+	}
+	if calls > 5*probesAtOnce {
+		t.Errorf("%d probes in five minutes for %d servers that never answer", calls, probesAtOnce)
+	}
+}
+
+// The time a server was not probed is not counted as idle, and a probe that
+// fails at once changes nothing to the next.
+func TestARestIsNotIdleTime(t *testing.T) {
+	st := testStore(t)
+	srv := hibernatables(t, st, 1)[0]
+	now := time.Now()
+	mode, calls := "idle", 0
+	m := New(st, func(context.Context, *models.Server) (int, error) {
+		calls++
+		switch mode {
+		case "hang":
+			time.Sleep(slowProbe + 50*time.Millisecond)
+			return 0, errors.New("no answer")
+		case "refused":
+			return 0, errors.New("no pod")
+		}
+		return 0, nil
+	})
+	m.Now = func() time.Time { return now }
+	asleep := func() bool {
+		got, err := st.GetServer(srv.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Hibernated
+	}
+	m.Tick(context.Background()) // starts the timer
+	mode = "refused"
+	m.Tick(context.Background())
+	m.Tick(context.Background())
+	if calls != 3 {
+		t.Fatalf("%d probes, want one a pass while they fail at once", calls)
+	}
+	mode = "hang"
+	m.Tick(context.Background())
+	mode = "idle"
+	now = now.Add(10 * time.Minute) // well past its idle minute
+	m.Tick(context.Background())
+	if asleep() {
+		t.Fatal("put to sleep for time nobody watched")
+	}
+	now = now.Add(2 * time.Minute)
+	m.Tick(context.Background())
+	if !asleep() {
+		t.Error("an idle server no longer sleeps")
 	}
 }
