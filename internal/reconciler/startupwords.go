@@ -15,6 +15,8 @@ var (
 	notPlainRe = regexp.MustCompile("(?i)\\b(eval|for|while|read|set|declare|local|let|xargs)\\b|\\s-e\\s|(^|\\s)\\.\\s|\\bsource\\b|\\btrap\\b|\\benv\\b|sh\\b|\\s-[a-z]*c\\b|[`'\\\\#]|\\$[('\"]|\\$\\{[^}]*[^}A-Za-z0-9_]|\\(\\(|\\[|<<")
 	// assignRe is a shell variable being set, however it is quoted.
 	assignRe = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)["]?\+?=`)
+	// inAssignRe is the text before what goes into one, its quote open or not.
+	inAssignRe = regexp.MustCompile(`(^|[\s;&|(])("[A-Za-z_][A-Za-z0-9_]*\+?=[^"]*|"?[A-Za-z_][A-Za-z0-9_]*"?\+?=("[^"]*"|[^\s;&|"])*("[^"]*)?)$`)
 	// searchPaths are set from themselves by many startups, to add a directory,
 	// and are not a way to pass a value on.
 	searchPaths = map[string]bool{"PATH": true, "LD_LIBRARY_PATH": true, "LD_PRELOAD": true, "templdpath": true}
@@ -48,8 +50,9 @@ func splitVariables(cmd string) map[string]bool {
 				quoted = !quoted
 			}
 		}
-		if !plain || !quoted {
-			out[cmd[m[2]:m[3]]] = true
+		name := cmd[m[2]:m[3]]
+		if !plain || !quoted || (!searchPaths[name] && inAssignRe.MatchString(cmd[:m[0]])) {
+			out[name] = true
 		}
 	}
 	return out
