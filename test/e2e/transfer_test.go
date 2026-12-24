@@ -70,9 +70,8 @@ func TestE2ETransferBetweenClusters(t *testing.T) {
 		t.Fatal("QUETZAL_E2E_SECOND_KUBECONFIG is the first cluster again")
 	}
 
-	deployMinIO(ctx, t, here.Clientset)
 	if err := st.SaveBackupConfig(&models.BackupConfig{
-		Endpoint: exposeMinIO(ctx, t, here.Clientset), Bucket: "quetzal", UseSSL: false, KeepLast: 3,
+		Endpoint: nodeS3(ctx, t, here.Clientset), Bucket: "quetzal", UseSSL: false, KeepLast: 3,
 		RunnerImage: "restic/restic:0.20.0",
 	}, "quetzaltest", "quetzaltest", "restic-test-pw"); err != nil {
 		t.Fatalf("backup config: %v", err)
@@ -202,32 +201,48 @@ func uid(ctx context.Context, t *testing.T, cs kubernetes.Interface) string {
 	return string(ns.UID)
 }
 
-// exposeMinIO publishes the S3 fixture on its cluster's nodes, and returns an
-// address that another cluster's pods reach as well as this one's.
-func exposeMinIO(ctx context.Context, t *testing.T, cs kubernetes.Interface) string {
+// nodeS3 runs the S3 fixture on a node's own network, and returns an address of
+// it that both clusters reach. Not a NodePort: the first cluster's node would
+// turn a connection to it into one to the fixture's pod, which is what some
+// network plugins, kind's among them, then hold the policy of the backup's pod
+// to -- and that names the target's address.
+func nodeS3(ctx context.Context, t *testing.T, cs kubernetes.Interface) string {
 	t.Helper()
-	svc, err := cs.CoreV1().Services("minio").Create(ctx, &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{GenerateName: "minio-node-", Namespace: "minio"},
-		Spec: corev1.ServiceSpec{
-			Type: corev1.ServiceTypeNodePort, Selector: map[string]string{"app": "minio"},
-			Ports: []corev1.ServicePort{{Port: 9000, TargetPort: intstr.FromInt32(9000)}},
-		},
+	ns, err := cs.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "node-s3-"}}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatalf("namespace of the backup target: %v", err)
+	}
+	t.Cleanup(func() { _ = cs.CoreV1().Namespaces().Delete(context.Background(), ns.Name, metav1.DeleteOptions{}) })
+	const port = 19000
+	_, err = cs.CoreV1().Pods(ns.Name).Create(ctx, &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "s3"},
+		Spec: corev1.PodSpec{HostNetwork: true, Containers: []corev1.Container{{
+			Name:  "s3",
+			Image: s3FixtureImage,
+			Command: []string{"sh", "-c", fmt.Sprintf(
+				"mkdir -p /data/quetzal && exec versitygw --port :%d --access quetzaltest --secret quetzaltest posix /data", port)},
+			ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{
+				TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(port)},
+			}},
+		}}},
 	}, metav1.CreateOptions{})
 	if err != nil {
-		t.Fatalf("publish the backup target: %v", err)
+		t.Fatalf("run the backup target: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = cs.CoreV1().Services("minio").Delete(context.Background(), svc.Name, metav1.DeleteOptions{})
-	})
-	nodes, err := cs.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
-	if err != nil || len(nodes.Items) == 0 {
-		t.Fatalf("nodes: %d, %v", len(nodes.Items), err)
-	}
-	for _, a := range nodes.Items[0].Status.Addresses {
-		if a.Type == corev1.NodeInternalIP {
-			return net.JoinHostPort(a.Address, fmt.Sprint(svc.Spec.Ports[0].NodePort))
+	var pod *corev1.Pod
+	err = wait.PollUntilContextTimeout(ctx, time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
+		if pod, err = cs.CoreV1().Pods(ns.Name).Get(ctx, "s3", metav1.GetOptions{}); err != nil {
+			return false, nil
 		}
+		for _, c := range pod.Status.Conditions {
+			if c.Type == corev1.PodReady {
+				return c.Status == corev1.ConditionTrue, nil
+			}
+		}
+		return false, nil
+	})
+	if err != nil {
+		t.Fatalf("the backup target is not ready: %v\n%s", err, minioDiagnosis(ctx, cs, ns.Name))
 	}
-	t.Fatal("the first node has no internal address")
-	return ""
+	return net.JoinHostPort(pod.Status.HostIP, fmt.Sprint(port))
 }
