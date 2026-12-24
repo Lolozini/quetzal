@@ -5,8 +5,8 @@ import { useT } from "../i18n";
 // ExposeAdmin edits what only an administrator may set on a server's exposure:
 // the public address players are shown when a router or a DNS name stands
 // between them and the cluster, and the annotations copied onto its Service
-// (an external-dns name, a MetalLB pool, a cloud load balancer's options).
-// Both were reachable through the API alone.
+// (an external-dns name, a MetalLB pool, a cloud load balancer's options), and
+// which node ports it is published on. The first two were reachable through the API alone.
 
 function portKey(p: Port): string {
   return `${p.port}/${(p.protocol || "").toUpperCase() === "UDP" ? "UDP" : "TCP"}`;
@@ -40,18 +40,23 @@ export function ExposeAdmin({ server, onSaved }: { server: Server; onSaved: (s: 
   const initialPorts = () => Object.fromEntries(ports.map((p) => [portKey(p), pub?.ports?.[portKey(p)] ? String(pub.ports[portKey(p)]) : ""]));
   const [host, setHost] = useState(pub?.host || "");
   const [publicPorts, setPublicPorts] = useState<Record<string, string>>(initialPorts);
+  const onNodePorts = server.expose?.type === "NodePort";
+  // One per number: TCP and UDP on it share their node port.
+  const currentNodePorts = () => Object.fromEntries(ports.filter((p) => onNodePorts && p.nodePort).map((p) => [String(p.port), String(p.nodePort)]));
+  const [nodePorts, setNodePorts] = useState<Record<string, string>>(currentNodePorts);
   const [annotations, setAnnotations] = useState(annotationsText(server.expose?.annotations));
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const saved = JSON.stringify([pub?.host || "", initialPorts(), annotationsText(server.expose?.annotations)]);
+  const saved = JSON.stringify([pub?.host || "", initialPorts(), annotationsText(server.expose?.annotations), currentNodePorts()]);
   useEffect(() => {
     setHost(pub?.host || "");
     setPublicPorts(initialPorts());
     setAnnotations(annotationsText(server.expose?.annotations));
+    setNodePorts(currentNodePorts());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saved]);
-  const dirty = JSON.stringify([host.trim(), publicPorts, annotations.trim()]) !== saved;
+  const dirty = JSON.stringify([host.trim(), publicPorts, annotations.trim(), nodePorts]) !== saved;
 
   async function save() {
     setMsg("");
@@ -71,12 +76,21 @@ export function ExposeAdmin({ server, onSaved }: { server: Server; onSaved: (s: 
       }
       wanted[k] = n;
     }
+    const chosen: Record<string, number> = {};
+    for (const [port, v] of Object.entries(nodePorts)) {
+      const n = Number(v);
+      if (!v.trim() || !Number.isInteger(n) || n < 1 || n > 65535) {
+        setError(t("The node port for {port} must be a number of the panel's range.", { port }));
+        return;
+      }
+      if (v !== currentNodePorts()[port]) chosen[port] = n;
+    }
     setBusy(true);
     try {
       const next = await api.setExpose(server.id, {
         annotations: parsed.annotations,
         public: { host: host.trim(), ports: wanted },
-      });
+      }, Object.keys(chosen).length > 0 ? chosen : undefined);
       onSaved(next);
       setMsg(t("Saved. The address shown follows within a few seconds."));
     } catch (err) {
@@ -88,7 +102,7 @@ export function ExposeAdmin({ server, onSaved }: { server: Server; onSaved: (s: 
 
   return (
     <details style={{ marginTop: 8 }}>
-      <summary className="muted">{t("Public address and Service annotations")}</summary>
+      <summary className="muted">{t("Public address, node ports and Service annotations")}</summary>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -122,6 +136,26 @@ export function ExposeAdmin({ server, onSaved }: { server: Server; onSaved: (s: 
               </div>
             ))}
           </div>
+        )}
+        {Object.keys(nodePorts).length > 0 && (
+          <>
+            <div className="kv" style={{ marginTop: 12 }}>
+              {Object.keys(nodePorts).map((port) => (
+                <div key={port} style={{ display: "contents" }}>
+                  <label className="k" htmlFor={`${fieldId}-node-port-${port}`}>{t("Node port for {port}", { port })}</label>
+                  <input id={`${fieldId}-node-port-${port}`} aria-describedby={`${fieldId}-node-port-help`}
+                    inputMode="numeric"
+                    value={nodePorts[port]}
+                    onChange={(e) => setNodePorts({ ...nodePorts, [port]: e.target.value })}
+                    style={{ maxWidth: 120 }}
+                  />
+                </div>
+              ))}
+            </div>
+            <p id={`${fieldId}-node-port-help`} className="muted">
+              {t("In the panel's range, and free. Players have to use the new address from then on. A port another server has just left is free once that server's change is applied.")}
+            </p>
+          </>
         )}
         <label htmlFor={`${fieldId}-ann`} style={{ marginTop: 12, display: "block" }}>{t("Service annotations")}</label>
         <textarea id={`${fieldId}-ann`} aria-describedby={`${fieldId}-ann-help`}

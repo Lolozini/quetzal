@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -603,7 +605,7 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 	// NodePort exposure draws stable ports from the control-plane pool, which
 	// needs the server's ID, so allocate after the row exists.
 	if req.Expose.ServiceType() == models.ExposeNodePort {
-		allocated, err := s.setServerNetworking(srv.ID, req.Expose, srv.Ports)
+		allocated, err := s.setServerNetworking(srv.ID, req.Expose, srv.Ports, nil)
 		if err != nil {
 			_ = s.Store.DeleteServer(srv.ID) // avoid a half-configured record
 			writeErr(w, nodePortStatus(err), err)
@@ -1332,6 +1334,9 @@ type updateServerRequest struct {
 	// Expose, when present, reconfigures external reachability (and reallocates
 	// or frees pool node ports accordingly).
 	Expose *models.Expose `json:"expose"`
+	// NodePorts moves ports of a server published on node ports to those chosen,
+	// by port number (TCP and UDP on one number share theirs). Administrators.
+	NodePorts map[int32]int32 `json:"nodePorts"`
 	// Hibernation, when present, updates the idle scale-to-zero policy.
 	Hibernation *models.Hibernation `json:"hibernation"`
 	// SFTP, when present, toggles the SFTP sidecar.
@@ -1485,7 +1490,7 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if req.Ports == nil && req.Expose == nil {
+	if req.Ports == nil && req.Expose == nil && len(req.NodePorts) == 0 {
 		writeJSON(w, http.StatusOK, s.viewOf(userFrom(r.Context()), srv)) // nothing else to change
 		return
 	}
@@ -1518,6 +1523,16 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if len(req.NodePorts) > 0 {
+		if !userFrom(r.Context()).HasAdminPerm(models.AdminPermServers) {
+			writeCode(w, http.StatusForbidden, "node_ports_admin_only", "only an administrator can choose a node port")
+			return
+		}
+		if err := s.checkNodePorts(req.NodePorts, expose, newPorts); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
 
 	// The server's node port entries follow the new list in the same
 	// transaction that saves it: those of ports it no longer has go back to the
@@ -1526,14 +1541,18 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 	// back used to give it new ones, and the address its players, a box's port
 	// forwarding and an SRV record knew all to redo. A refused request changes
 	// nothing.
-	ports, err := s.setServerNetworking(srv.ID, expose, newPorts)
+	ports, err := s.setServerNetworking(srv.ID, expose, newPorts, req.NodePorts)
 	if err != nil {
 		writeErr(w, nodePortStatus(err), err)
 		return
 	}
 	srv.Expose = expose
 	srv.Ports = ports
-	s.audit(r, srv.ID, "server.update", fmt.Sprintf("expose=%s ports=%d", expose.ServiceType(), len(ports)))
+	detail := fmt.Sprintf("expose=%s ports=%d", expose.ServiceType(), len(ports))
+	for _, port := range slices.Sorted(maps.Keys(req.NodePorts)) {
+		detail += fmt.Sprintf(" %d->%d", port, req.NodePorts[port])
+	}
+	s.audit(r, srv.ID, "server.update", detail)
 	writeJSON(w, http.StatusOK, s.viewOf(userFrom(r.Context()), srv))
 }
 
@@ -1748,10 +1767,29 @@ func (s *Server) handleReinstallServer(w http.ResponseWriter, r *http.Request) {
 // Ports sharing a number (TCP + UDP) resolve to the same pool entry, so they
 // publish the same external port -- which is the point of exposing both
 // protocols on one number. The SFTP port's entry is the reconciler's to keep.
-func (s *Server) setServerNetworking(serverID uint, expose models.Expose, ports []models.PortSpec) ([]models.PortSpec, error) {
+func (s *Server) setServerNetworking(serverID uint, expose models.Expose, ports []models.PortSpec, chosen map[int32]int32) ([]models.PortSpec, error) {
 	return s.Store.SetServerNetworking(serverID, expose, ports,
-		expose.ServiceType() == models.ExposeNodePort,
+		expose.ServiceType() == models.ExposeNodePort, chosen,
 		[]string{reconciler.SFTPPortName}, s.NodePortMin, s.NodePortMax)
+}
+
+// checkNodePorts checks the node ports chosen for a server: for ports it has,
+// published that way, and in the panel's range -- the one the firewall is open
+// for, and that nothing else is meant to draw from.
+func (s *Server) checkNodePorts(chosen map[int32]int32, expose models.Expose, ports []models.PortSpec) error {
+	if expose.ServiceType() != models.ExposeNodePort {
+		return apierr.New("node_ports_unused", "this server is not published on node ports")
+	}
+	lo, hi := cmp.Or(s.NodePortMin, store.DefaultNodePortMin), cmp.Or(s.NodePortMax, store.DefaultNodePortMax)
+	for _, port := range slices.Sorted(maps.Keys(chosen)) {
+		if !slices.ContainsFunc(ports, func(p models.PortSpec) bool { return p.Port == port }) {
+			return apierr.Newf("node_port_unknown_port", apierr.Params{"port": port}, "this server has no port %d to give a node port", port)
+		}
+		if n := chosen[port]; n < lo || n > hi {
+			return apierr.Newf("node_port_out_of_range", apierr.Params{"min": lo, "max": hi}, "a node port is chosen in the panel's range, %d to %d", lo, hi)
+		}
+	}
+	return nil
 }
 
 // maxTenantPortNumbers caps the port numbers of a server whose ports someone
@@ -1787,10 +1825,10 @@ func portNumbers(ports []models.PortSpec) int {
 }
 
 // nodePortStatus is the status for a failed node-port allocation: a conflict
-// when the range is used up, the panel's own failure otherwise. Every failure
-// used to be a 409, a database error included.
+// when the range is used up or the port chosen is taken, the panel's own
+// failure otherwise. Every failure used to be a 409, a database error included.
 func nodePortStatus(err error) int {
-	if errors.Is(err, store.ErrNoFreeNodePort) {
+	if errors.Is(err, store.ErrNoFreeNodePort) || errors.Is(err, store.ErrNodePortTaken) {
 		return http.StatusConflict
 	}
 	return http.StatusInternalServerError

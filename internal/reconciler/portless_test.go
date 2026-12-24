@@ -20,7 +20,7 @@ func TestAServerWithoutPortsHasNoService(t *testing.T) {
 	r.Memo = NewMemo()
 	set := func(ports []models.PortSpec, expose models.ExposeType) {
 		t.Helper()
-		if _, err := st.SetServerNetworking(srv.ID, models.Expose{Type: expose}, ports, expose == models.ExposeNodePort, nil, 30000, 30010); err != nil {
+		if _, err := st.SetServerNetworking(srv.ID, models.Expose{Type: expose}, ports, expose == models.ExposeNodePort, nil, nil, 30000, 30010); err != nil {
 			t.Fatal(err)
 		}
 		reconcileOK(t, r, srv.ID)

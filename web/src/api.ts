@@ -911,8 +911,9 @@ export const api = {
     req<{ action: string; result: string }>("POST", `/api/servers/${id}/power`, {
       action,
     }),
-  setExpose: (id: number, expose: Expose) =>
-    req<Server>("PATCH", `/api/servers/${id}`, { expose }),
+  // nodePorts moves ports, by number, to node ports of the panel's range (administrators).
+  setExpose: (id: number, expose: Expose, nodePorts?: Record<string, number>) =>
+    req<Server>("PATCH", `/api/servers/${id}`, { expose, nodePorts }),
   setHibernation: (id: number, hibernation: Hibernation) =>
     req<Server>("PATCH", `/api/servers/${id}`, { hibernation }),
   setServerEnv: (id: number, env: Record<string, string>) =>

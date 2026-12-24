@@ -35,6 +35,9 @@ var ErrDuplicate = errors.New("duplicate")
 // ErrNoFreeNodePort means the node-port range is used up.
 var ErrNoFreeNodePort = errors.New("no free node port")
 
+// ErrNodePortTaken means the node port asked for belongs to a server already.
+var ErrNodePortTaken = errors.New("this node port is already given to a server")
+
 // ErrServerSuspended is a server whose power an administrator has frozen.
 var ErrServerSuspended = errors.New("server is suspended by an administrator")
 
@@ -1000,11 +1003,17 @@ func (s *Store) UpdateServerNetworking(id uint, expose models.Expose, ports []mo
 // without, the ports keep their entries for when they are published again. It
 // returns the ports as saved. On error nothing changes.
 //
+// chosen gives port numbers of the server, published, the node port wanted for
+// each, which the caller has checked to be in the range. One another entry has
+// is ErrNodePortTaken; one set aside because the cluster had given it to
+// something else (SetAsideNodePort) is had again, on the word of whoever
+// chooses it.
+//
 // Done in steps, a refused request had already given back the old entries,
 // and two requests at once each gave back only those it had read: the entries
 // of the list that the other overwrote stayed held with nothing to free them,
 // until a tenant's repeated requests had the whole pool.
-func (s *Store) SetServerNetworking(id uint, expose models.Expose, ports []models.PortSpec, publish bool, keep []string, min, max int32) ([]models.PortSpec, error) {
+func (s *Store) SetServerNetworking(id uint, expose models.Expose, ports []models.PortSpec, publish bool, chosen map[int32]int32, keep []string, min, max int32) ([]models.PortSpec, error) {
 	out := make([]models.PortSpec, len(ports))
 	copy(out, ports)
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -1041,6 +1050,9 @@ func (s *Store) SetServerNetworking(id uint, expose models.Expose, ports []model
 				return err
 			}
 		}
+		if err := chooseNodePorts(tx, id, chosen); err != nil {
+			return err
+		}
 		for i := range out {
 			out[i].NodePort = 0
 			if !publish {
@@ -1060,6 +1072,32 @@ func (s *Store) SetServerNetworking(id uint, expose models.Expose, ports []model
 		return nil, err
 	}
 	return out, nil
+}
+
+// chooseNodePorts gives ports of a server the node ports chosen for them. All of
+// its entries for them are given back first, so that two of them can swap.
+func chooseNodePorts(tx *gorm.DB, id uint, chosen map[int32]int32) error {
+	for port := range chosen {
+		if err := tx.Where("server_id = ? AND port_name = ?", id, NodePortKey(port)).Delete(&models.PortAllocation{}).Error; err != nil {
+			return err
+		}
+	}
+	for port, nodePort := range chosen {
+		if err := tx.Where("node_port = ? AND server_id = 0 AND port_name = ?", nodePort, TakenNodePort).Delete(&models.PortAllocation{}).Error; err != nil {
+			return err
+		}
+		var taken int64
+		if err := tx.Model(&models.PortAllocation{}).Where("node_port = ?", nodePort).Count(&taken).Error; err != nil {
+			return err
+		}
+		if taken > 0 {
+			return ErrNodePortTaken
+		}
+		if err := tx.Create(&models.PortAllocation{NodePort: nodePort, ServerID: id, PortName: NodePortKey(port)}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DeleteServer removes a server record and everything that hangs on it, in one

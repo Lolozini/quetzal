@@ -180,7 +180,10 @@ Common ones:
 
 **Node ports.** A server published on a node port — the default for a new
 one — and its SFTP take theirs from `nodePort.min`–`nodePort.max`, which is
-by default the cluster's whole range, 30000-32767. Quetzal knows the ports it
+by default the cluster's whole range, 30000-32767. They are drawn at random; an
+administrator can then choose another free one of that range on the server's page
+(*Public address, node ports and Service annotations*, `nodePorts` in the API),
+to match a firewall rule or an address players already know. Quetzal knows the ports it
 handed out, not the others: an ingress controller's LoadBalancer Service, or
 any NodePort Service made outside Quetzal, draws from the same range. When
 the cluster refuses a server's Service for a port it already gave away,

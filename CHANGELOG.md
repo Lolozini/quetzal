@@ -7,6 +7,12 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- An administrator can choose the node port of a server's port, among the free ones
+  of the panel's range, on the server's page (`nodePorts` in
+  `PATCH /api/servers/{id}`). It was drawn at random, and could not be changed.
+
 ## [0.22.0] - 2026-12-24
 
 This release bounds what an account, a server or a request may take, and leaves to
