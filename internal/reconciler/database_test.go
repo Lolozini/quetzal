@@ -10,7 +10,9 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/lolozini/quetzal/internal/images"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/quantity"
 )
@@ -319,5 +321,58 @@ func TestAManagedDBWaitsForItsNetworkPolicy(t *testing.T) {
 	var np networkingv1.NetworkPolicy
 	if !get(t, cl, h.ManagedNamespace(), "quetzal-db-ingress", &np) || !slices.Contains(np.Spec.PolicyTypes, networkingv1.PolicyTypeEgress) {
 		t.Errorf("policy = %+v, want egress closed", np.Spec)
+	}
+}
+
+// A managed host on the panel's image is made on a digest and keeps the one it
+// was made on: a new release of the panel restarts no database.
+func TestAManagedDBKeepsTheImageItWasMadeOn(t *testing.T) {
+	if images.Tag(images.MariaDB) != DefaultMariaDBImage {
+		t.Fatalf("internal/images/Dockerfile has %s, DefaultMariaDBImage is %s: a host's release line is changed in both", images.MariaDB, DefaultMariaDBImage)
+	}
+	st := reconStore(t)
+	h := &models.DatabaseHost{Name: "m", Kind: models.DBHostManaged, Image: DefaultMariaDBImage, StorageSize: "1Gi"}
+	if err := st.CreateDatabaseHost(h, "rootpw"); err != nil {
+		t.Fatal(err)
+	}
+	cl := fakeCluster(interceptor.Funcs{})
+	r := newTestReconciler(cl, st)
+	r.ControlPlaneNamespace = "quetzal"
+	var dep appsv1.Deployment
+	reconciled := func() string {
+		t.Helper()
+		if err := r.ReconcileDatabaseHosts(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if !get(t, cl, h.ManagedNamespace(), ManagedDBServiceName, &dep) {
+			t.Fatal("no deployment")
+		}
+		return dep.Spec.Template.Spec.Containers[0].Image
+	}
+	if got := reconciled(); got != images.MariaDB {
+		t.Errorf("a new host runs %q, want %q", got, images.MariaDB)
+	}
+	older := DefaultMariaDBImage + "@sha256:" + strings.Repeat("0", 64)
+	for _, has := range []string{DefaultMariaDBImage, older} { // before digests, and an earlier release's
+		dep.Spec.Template.Spec.Containers[0].Image = has
+		if err := cl.Update(context.Background(), &dep); err != nil {
+			t.Fatal(err)
+		}
+		if got := reconciled(); got != has {
+			t.Errorf("a host that ran %q was moved to %q", has, got)
+		}
+	}
+	// Chosen by an administrator, then given back.
+	if err := st.DB().Model(h).Update("image", "mariadb:11.4").Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := reconciled(); got != "mariadb:11.4" {
+		t.Errorf("a host set to mariadb:11.4 runs %q", got)
+	}
+	if err := st.DB().Model(h).Update("image", DefaultMariaDBImage).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := reconciled(); got != images.MariaDB {
+		t.Errorf("a host put back on the panel's image runs %q", got)
 	}
 }

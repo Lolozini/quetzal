@@ -21,6 +21,7 @@ import (
 
 	"github.com/lolozini/quetzal/internal/cluster"
 	"github.com/lolozini/quetzal/internal/dbprovision"
+	"github.com/lolozini/quetzal/internal/images"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/reconciler"
 	"github.com/lolozini/quetzal/internal/store"
@@ -506,11 +507,11 @@ func (m *Manager) operationDatabases(srv *models.Server, b *models.Backup) ([]Da
 			return nil, opFailure{fmt.Sprintf("the password of database %s cannot be read: %v", d.DatabaseName, err)}
 		}
 		// A managed host's own image: the admin's choice of registry and
-		// release, already on the cluster. Any other host is reached with the
-		// MariaDB release the panel deploys.
-		image := reconciler.DefaultMariaDBImage
-		if host.Kind == models.DBHostManaged && strings.TrimSpace(host.Image) != "" {
-			image = host.Image
+		// release. Any other host, and one left on the panel's image, is
+		// reached with the MariaDB release the panel deploys.
+		image := images.MariaDB
+		if own := strings.TrimSpace(host.Image); host.Kind == models.DBHostManaged && own != "" && own != reconciler.DefaultMariaDBImage {
+			image = own
 		}
 		tls := dbprovision.HostConn(host, "")
 		if tls.TLSMode == "" {

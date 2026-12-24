@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/lolozini/quetzal/internal/images"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/quantity"
 )
@@ -26,8 +27,8 @@ const (
 	// databases. 12.3 is MariaDB's current LTS, maintained until June 2029. It
 	// names the release line, not "lts": that tag moves to the next LTS when
 	// one comes out, and a host would then change major version on its next
-	// restart, with nobody having asked. A host keeps the image it was created
-	// with.
+	// restart, with nobody having asked. A host left on it runs the digest
+	// images.MariaDB had when its Deployment was made (managedDBImage).
 	DefaultMariaDBImage = "mariadb:12.3"
 	// ManagedDBServiceName is the in-cluster Service (and Deployment) name of a
 	// managed database host within its namespace.
@@ -127,6 +128,10 @@ func (r *Reconciler) ReconcileDatabaseHosts(ctx context.Context) error {
 		rootPw, err := r.Store.DatabaseHostAdminPassword(h)
 		if err != nil {
 			log.Printf("db host %d: read root password: %v", h.ID, err)
+			continue
+		}
+		if h.Image, err = r.managedDBImage(ctx, h); err != nil {
+			log.Printf("db host %d: read its deployment: %v", h.ID, err)
 			continue
 		}
 		objs, err := buildManagedDB(h, rootPw, r.InstanceID)
@@ -271,6 +276,27 @@ func (r *Reconciler) gcManagedDBNamespaces(ctx context.Context, valid map[string
 		}
 	}
 	return nil
+}
+
+// managedDBImage is the image a managed host's pod runs. An administrator's own
+// is taken as it is. The panel's is pinned by digest, for the hosts made from
+// now on: one that runs keeps the image it has, with or without a digest, since
+// a new release of the panel is no reason to restart everyone's database.
+func (r *Reconciler) managedDBImage(ctx context.Context, h *models.DatabaseHost) (string, error) {
+	if h.Image != "" && h.Image != DefaultMariaDBImage {
+		return h.Image, nil
+	}
+	var dep appsv1.Deployment
+	err := r.Client.Get(ctx, client.ObjectKey{Namespace: h.ManagedNamespace(), Name: ManagedDBServiceName}, &dep)
+	if client.IgnoreNotFound(err) != nil {
+		return "", err
+	}
+	for _, c := range dep.Spec.Template.Spec.Containers {
+		if images.Tag(c.Image) == DefaultMariaDBImage {
+			return c.Image, nil
+		}
+	}
+	return images.MariaDB, nil
 }
 
 // buildManagedDB returns the objects backing a managed MariaDB host. instanceID

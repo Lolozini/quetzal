@@ -276,7 +276,7 @@ function BackupConfigForm({ cfg, onSaved }: { cfg: BackupConfig | null; onSaved:
         <div><label htmlFor={`${fieldId}-keep-last`}>{t("Keep last (snapshots)")}</label>
           <input id={`${fieldId}-keep-last`} type="number" min={1} value={f.keepLast} onChange={(e) => set("keepLast", Number(e.target.value))} /></div>
         <div><label htmlFor={`${fieldId}-runner-image`}>{t("Runner image (optional, restic 0.17 or later)")}</label>
-          <input id={`${fieldId}-runner-image`} disabled={readOnly} value={f.runnerImage} onChange={(e) => set("runnerImage", e.target.value)} placeholder="restic/restic:0.19.1" /></div>
+          <input id={`${fieldId}-runner-image`} disabled={readOnly} value={f.runnerImage} onChange={(e) => set("runnerImage", e.target.value)} placeholder="restic/restic:0.20.0" /></div>
       </div>
       <label className="row"><input type="checkbox" style={{ width: "auto" }} checked={f.useSSL} disabled={readOnly} onChange={(e) => set("useSSL", e.target.checked)} />&nbsp;{t("Use TLS (https)")}</label>
       <div className="grid2" style={{ marginTop: 8 }}>

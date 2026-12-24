@@ -67,3 +67,17 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+
+  # What Quetzal runs beside its own image (internal/images).
+  - package-ecosystem: docker
+    directory: /internal/images
+    schedule:
+      interval: weekly
+    ignore:
+      # A MariaDB release line is a choice: the managed hosts run on it.
+      - dependency-name: mariadb
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    labels: [dependencies]
+    commit-message:
+      prefix: chore
+      include: scope
