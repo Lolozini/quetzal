@@ -1221,10 +1221,32 @@ func (s *Server) updateServerResources(r *http.Request, srv *models.Server, rsc 
 }
 
 // raisesLimit reports whether next allows more than cur, a server's current
-// limit. None, or zero, is no limit.
+// limit. None, or zero, is no limit. One that cannot be read is raised by
+// anything.
 func raisesLimit(cur, next string) bool {
-	c, n := limitValue(strings.TrimSpace(cur), resource.Nano), limitValue(strings.TrimSpace(next), resource.Nano)
-	return c != 0 && (n == 0 || n > c)
+	c, err := storedLimit(cur)
+	if err != nil {
+		return true
+	}
+	n, err := storedLimit(next)
+	if err != nil {
+		return true
+	}
+	return c.Sign() > 0 && (n.Sign() <= 0 || n.Cmp(c) > 0)
+}
+
+// storedLimit reads a limit, zero when there is none. One out of range, stored
+// before limits were bounded, is the largest there is.
+func storedLimit(limit string) (resource.Quantity, error) {
+	limit = strings.TrimSpace(limit)
+	if limit == "" {
+		return resource.Quantity{}, nil
+	}
+	q, err := quantity.Parse(limit)
+	if errors.Is(err, quantity.ErrRange) {
+		return quantity.Max(), nil
+	}
+	return q, err
 }
 
 // minMemoryBytes is the smallest memory limit we accept. A bare number is bytes
