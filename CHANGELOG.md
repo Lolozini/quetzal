@@ -122,6 +122,10 @@ releases may include breaking changes).
   would be restarted.
 - The email settings are shown read-only to an admin who is not a superadmin,
   who can still send a test: saving them was offered, then refused.
+- The user list asks before it gives or takes admin rights: one click, or the
+  arrow keys on the role list, was enough. It no longer offers to delete one's
+  own account, nor, to an admin who is not a superadmin, to delete an admin's
+  account or reset its two-factor authentication, which were refused.
 
 ## [0.23.0] - 2026-12-24
 

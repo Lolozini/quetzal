@@ -43,3 +43,39 @@ test("a scoped admin reads the email settings and tests them, without a form to 
   assert.match(page.text(), /Only a superadmin can change this/);
   assert.equal(page.get("button", "Send test email").disabled, false);
 });
+
+const accounts = [
+  { id: 1, username: "root", isAdmin: true, twoFactorEnabled: true },
+  { id: 2, username: "ops", isAdmin: false, adminRoleId: 5, twoFactorEnabled: true },
+  { id: 3, username: "ann", isAdmin: false, twoFactorEnabled: true, maxServers: 2, maxMemoryMB: 4096, maxCpuMilli: 1500, maxStorageMB: 10240 },
+];
+const listed = (method, url) => (url === "/api/users" ? accounts : url === "/api/admin-roles" ? [{ id: 5, name: "Support", permissions: ["users"] }] : {});
+const actions = (page) => page.all("tbody tr").map((r) => [...r.lastChild.querySelectorAll("button")].map((b) => b.textContent));
+
+test("an account offers only what the API lets this admin do to it", async (t) => {
+  const scoped = await admin(t, "users", listed, { ...accounts[1], adminPerms: ["users"] });
+  assert.deepEqual(actions(scoped), [[], [], ["Quotas", "Reset 2FA", "Delete"]]);
+  const full = await admin(t, "users", listed, accounts[0]);
+  assert.deepEqual(actions(full), [["Demote"], ["Quotas", "Make admin", "Reset 2FA", "Delete"], ["Quotas", "Make admin", "Reset 2FA", "Delete"]]);
+});
+
+test("a change of admin rights is confirmed first", async (t) => {
+  const page = await admin(t, "users", listed, accounts[0]);
+  const button = (row, text) => [...page.all("tbody tr")[row].querySelectorAll("button")].find((b) => b.textContent === text);
+  page.confirm = false;
+  await page.click(button(2, "Make admin"));
+  await page.click(button(0, "Demote"));
+  await page.fill('[aria-label="Admin role for ann"]', "5");
+  await page.fill('[aria-label="Admin role for ops"]', "");
+  assert.equal(page.asked.length, 4);
+  assert.match(page.asked[1], /your own superadmin rights/);
+  assert.deepEqual(page.sent(), []);
+  assert.equal(page.get('[aria-label="Admin role for ann"]').value, "");
+  page.confirm = true;
+  await page.click(button(2, "Make admin"));
+  await page.fill('[aria-label="Admin role for ann"]', "5");
+  assert.deepEqual(page.sent().map((c) => [c.method, c.url, c.body]), [
+    ["PATCH", "/api/users/3", '{"isAdmin":true}'],
+    ["PUT", "/api/users/3/admin-role", '{"roleId":5}'],
+  ]);
+});

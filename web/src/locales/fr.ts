@@ -202,6 +202,13 @@ export const fr: Record<string, string> = {
   superadmin: "superadmin",
   "scoped admin": "admin restreint",
   "admin: {role}": "admin : {role}",
+  'Give "{name}" the admin role "{role}"?': "Donner à « {name} » le rôle admin « {role} » ?",
+  'Take the admin role of "{name}" away?': "Retirer à « {name} » son rôle admin ?",
+  'Make "{name}" a superadmin? They will control the whole panel: every server, every account, yours included.':
+    "Faire de « {name} » un superadmin ? Ce compte contrôlera tout le panel : tous les serveurs et tous les comptes, le vôtre compris.",
+  "Give up your own superadmin rights? Only another superadmin can give them back.":
+    "Renoncer à vos propres droits de superadmin ? Seul un autre superadmin pourra vous les rendre.",
+  'Take the superadmin rights of "{name}" away?': "Retirer à « {name} » ses droits de superadmin ?",
   "user (no admin)": "utilisateur (pas admin)",
   on: "on",
   off: "off",

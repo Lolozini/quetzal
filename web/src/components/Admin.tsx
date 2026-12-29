@@ -106,7 +106,15 @@ function Users({ me }: { me: User }) {
     return t("user");
   }
 
+  // The API keeps the accounts with admin standing to superadmins.
+  const mayManage = (u: User) => me.isAdmin || (!u.isAdmin && u.adminRoleId == null);
+
   async function setAdminRole(u: User, roleId: number | null) {
+    const role = roles.find((x) => x.id === roleId);
+    const question = role
+      ? t('Give "{name}" the admin role "{role}"?', { name: u.username, role: role.name })
+      : t('Take the admin role of "{name}" away?', { name: u.username });
+    if (!window.confirm(question)) return;
     setError("");
     try {
       await api.setUserAdminRole(u.id, roleId);
@@ -142,6 +150,12 @@ function Users({ me }: { me: User }) {
   }
 
   async function toggleAdmin(u: User) {
+    const question = !u.isAdmin
+      ? t('Make "{name}" a superadmin? They will control the whole panel: every server, every account, yours included.', { name: u.username })
+      : u.id === me.id
+        ? t("Give up your own superadmin rights? Only another superadmin can give them back.")
+        : t('Take the superadmin rights of "{name}" away?', { name: u.username });
+    if (!window.confirm(question)) return;
     setError("");
     try {
       await api.updateUser(u.id, { isAdmin: !u.isAdmin });
@@ -259,15 +273,15 @@ function Users({ me }: { me: User }) {
                 </td>
                 <td style={{ whiteSpace: "nowrap" }}>
                   {/* Admins are exempt from quotas; a scoped users-admin can't edit an admin's account. */}
-                  {!u.isAdmin && (me.isAdmin || u.adminRoleId == null) && quotaOf !== u.id && (
+                  {!u.isAdmin && mayManage(u) && quotaOf !== u.id && (
                     <><button onClick={() => editQuotas(u)}>{t("Quotas")}</button>{" "}</>
                   )}
                   {me.isAdmin && (
                     <><button onClick={() => toggleAdmin(u)}>{u.isAdmin ? t("Demote") : t("Make admin")}</button>{" "}</>
                   )}
                   {/* One's own second factor is switched off from one's account page, with a code. */}
-                  {u.twoFactorEnabled && u.id !== me.id && <><button onClick={() => reset2FA(u)}>{t("Reset 2FA")}</button>{" "}</>}
-                  <button className="danger" onClick={() => remove(u)}>{t("Delete")}</button>
+                  {u.twoFactorEnabled && u.id !== me.id && mayManage(u) && <><button onClick={() => reset2FA(u)}>{t("Reset 2FA")}</button>{" "}</>}
+                  {u.id !== me.id && mayManage(u) && <button className="danger" onClick={() => remove(u)}>{t("Delete")}</button>}
                 </td>
               </tr>
             ))}
