@@ -75,6 +75,7 @@ make test                   # unit tests, with the race detector
 make test-postgres          # the same on PostgreSQL, if you touched the store
 make test-mariadb           # the database dump/load/import scripts, in Docker
 npm --prefix web run build  # type check, translation coverage, production build
+npm --prefix web test       # the web UI's tests
 helm lint deploy/quetzal    # if you touched the chart
 ```
 

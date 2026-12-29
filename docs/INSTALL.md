@@ -219,8 +219,8 @@ range), so a block at the bottom of the range is the quietest place:
 **Behind a router.** When players reach the cluster through a port forward —
 a home router sending 9987 to node port 30025 — the address the panel works
 out is the node port, which nothing outside answers on. An administrator
-gives the server its public address in its settings (*Public address and
-Service annotations*): a host, and the port players use for each of its
+gives the server its public address in its settings (*Public address, node
+ports and Service annotations*): a host, and the port players use for each of its
 ports. The panel shows that instead; the cluster is not touched. The same
 place edits the Service's annotations, such as an external-dns
 `hostname` (external-dns must run with `--source=service` to read it).

@@ -85,7 +85,7 @@ files over yourself.
 4. **On the panel**, create a backup of the server and download it (a
    `.tar.gz`), or compress and download its files.
 5. **In Quetzal**, on the server's **Files** tab, **Upload archive** and pick
-   it, then **Extract** (2 GiB at most through the browser; above that, use
+   it: it is extracted as soon as it is sent (64 GiB at most; above that, use
    SFTP). The archive's files replace the ones of the same name and the others
    are kept, so the install's files stay where the archive has nothing.
 6. **Start it.**
