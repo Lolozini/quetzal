@@ -25,7 +25,7 @@ export function Admin({ user, section }: { user: User; section?: string }) {
       body: () => <SecuritySection isSuperadmin={user.isAdmin} hasTwoFactor={!!user.twoFactorEnabled} />,
     },
     { key: "network", label: t("Network"), show: can("settings"), body: () => <NetworkSettingsCard /> },
-    { key: "email", label: t("Email"), show: can("settings"), body: () => <EmailSettingsCard /> },
+    { key: "email", label: t("Email"), show: can("settings"), body: () => <EmailSettingsCard isSuperadmin={user.isAdmin} /> },
     { key: "databases", label: t("Database hosts"), show: can("database-hosts"), body: () => <DatabaseHosts isSuperadmin={user.isAdmin} /> },
     { key: "clusters", label: t("Clusters"), show: can("clusters"), body: () => <Clusters isSuperadmin={user.isAdmin} /> },
     { key: "notifications", label: t("Notifications"), show: can("notifications"), body: () => <Notifications serverId={0} /> },
@@ -58,6 +58,10 @@ const quotaText = (v: number | undefined) => (v === undefined || v === UNLIMITED
 const storageField = (v: number | undefined) => (v === undefined || v === UNLIMITED ? "" : String(Math.ceil(v / 1024)));
 const storageValue = (s: string) => (s.trim() === "" ? UNLIMITED : Math.round(Number(s) * 1024));
 const storageText = (v: number | undefined) => (v === undefined || v === UNLIMITED ? "∞" : `${Math.ceil(v / 1024)} GiB`);
+// The CPU quota is kept in thousandths of a core and typed in cores.
+const cpuField = (v: number | undefined) => (v === undefined || v === UNLIMITED ? "" : String(v / 1000));
+const cpuValue = (s: string) => (s.trim() === "" ? UNLIMITED : Math.round(Number(s) * 1000));
+const cpuText = (v: number | undefined) => (v === undefined || v === UNLIMITED ? "∞" : String(v / 1000));
 
 // Users is shown to admins holding the "users" permission. Admin-status and
 // admin-role controls are superadmin-only (me.isAdmin) — a scoped users-admin
@@ -75,12 +79,14 @@ function Users({ me }: { me: User }) {
   // A new account may create no server until it is given some.
   const [maxServers, setMaxServers] = useState("0");
   const [maxMemoryMB, setMaxMemoryMB] = useState("");
+  const [maxCpu, setMaxCpu] = useState("");
   const [maxStorageGB, setMaxStorageGB] = useState("");
   const [busy, setBusy] = useState(false);
   // The account whose quotas are being edited, and the values in its form.
   const [quotaOf, setQuotaOf] = useState<number | null>(null);
   const [editServers, setEditServers] = useState("");
   const [editMemory, setEditMemory] = useState("");
+  const [editCpu, setEditCpu] = useState("");
   const [editStorage, setEditStorage] = useState("");
 
   async function load() {
@@ -106,7 +112,15 @@ function Users({ me }: { me: User }) {
     return t("user");
   }
 
+  // The API keeps the accounts with admin standing to superadmins.
+  const mayManage = (u: User) => me.isAdmin || (!u.isAdmin && u.adminRoleId == null);
+
   async function setAdminRole(u: User, roleId: number | null) {
+    const role = roles.find((x) => x.id === roleId);
+    const question = role
+      ? t('Give "{name}" the admin role "{role}"?', { name: u.username, role: role.name })
+      : t('Take the admin role of "{name}" away?', { name: u.username });
+    if (!window.confirm(question)) return;
     setError("");
     try {
       await api.setUserAdminRole(u.id, roleId);
@@ -124,7 +138,7 @@ function Users({ me }: { me: User }) {
       await api.createUser({
         username, password, email: email.trim(), isAdmin,
         maxServers: quotaValue(maxServers), maxMemoryMB: quotaValue(maxMemoryMB),
-        maxStorageMB: storageValue(maxStorageGB),
+        maxCpuMilli: cpuValue(maxCpu), maxStorageMB: storageValue(maxStorageGB),
       });
       setUsername("");
       setPassword("");
@@ -132,6 +146,7 @@ function Users({ me }: { me: User }) {
       setIsAdmin(false);
       setMaxServers("0");
       setMaxMemoryMB("");
+      setMaxCpu("");
       setMaxStorageGB("");
       await load();
     } catch (err) {
@@ -142,6 +157,12 @@ function Users({ me }: { me: User }) {
   }
 
   async function toggleAdmin(u: User) {
+    const question = !u.isAdmin
+      ? t('Make "{name}" a superadmin? They will control the whole panel: every server, every account, yours included.', { name: u.username })
+      : u.id === me.id
+        ? t("Give up your own superadmin rights? Only another superadmin can give them back.")
+        : t('Take the superadmin rights of "{name}" away?', { name: u.username });
+    if (!window.confirm(question)) return;
     setError("");
     try {
       await api.updateUser(u.id, { isAdmin: !u.isAdmin });
@@ -155,6 +176,7 @@ function Users({ me }: { me: User }) {
     setQuotaOf(u.id);
     setEditServers(quotaField(u.maxServers));
     setEditMemory(quotaField(u.maxMemoryMB));
+    setEditCpu(cpuField(u.maxCpuMilli));
     setEditStorage(storageField(u.maxStorageMB));
   }
 
@@ -164,7 +186,8 @@ function Users({ me }: { me: User }) {
     setError("");
     try {
       await api.updateUser(quotaOf, {
-        maxServers: quotaValue(editServers), maxMemoryMB: quotaValue(editMemory), maxStorageMB: storageValue(editStorage),
+        maxServers: quotaValue(editServers), maxMemoryMB: quotaValue(editMemory),
+        maxCpuMilli: cpuValue(editCpu), maxStorageMB: storageValue(editStorage),
       });
       setQuotaOf(null);
       await load();
@@ -207,7 +230,7 @@ function Users({ me }: { me: User }) {
       <div className="table-scroll">
         <table>
           <thead>
-            <tr><th>{t("User")}</th><th>{t("Role")}</th><th>{t("2FA")}</th><th>{t("Quota (servers / mem MB)")}</th><th><span className="sr-only">{t("Actions")}</span></th></tr>
+            <tr><th>{t("User")}</th><th>{t("Role")}</th><th>{t("2FA")}</th><th>{t("Quota (servers / mem MB / CPU cores / storage)")}</th><th><span className="sr-only">{t("Actions")}</span></th></tr>
           </thead>
           <tbody>
             {users.map((u) => (
@@ -245,6 +268,10 @@ function Users({ me }: { me: User }) {
                         aria-label={t("Max memory MB")} onChange={(e) => setEditMemory(e.target.value)}
                       />
                       <input
+                        type="number" min={0} step="any" value={editCpu} placeholder="∞" style={{ width: 70 }}
+                        aria-label={t("Max CPU cores")} onChange={(e) => setEditCpu(e.target.value)}
+                      />
+                      <input
                         type="number" min={0} value={editStorage} placeholder="∞" style={{ width: 80 }}
                         aria-label={t("Max storage GiB")} onChange={(e) => setEditStorage(e.target.value)}
                       />
@@ -254,20 +281,20 @@ function Users({ me }: { me: User }) {
                   ) : u.isAdmin ? (
                     <span className="muted">—</span>
                   ) : (
-                    quotaText(u.maxServers) + " / " + quotaText(u.maxMemoryMB) + " / " + storageText(u.maxStorageMB)
+                    quotaText(u.maxServers) + " / " + quotaText(u.maxMemoryMB) + " / " + cpuText(u.maxCpuMilli) + " / " + storageText(u.maxStorageMB)
                   )}
                 </td>
                 <td style={{ whiteSpace: "nowrap" }}>
                   {/* Admins are exempt from quotas; a scoped users-admin can't edit an admin's account. */}
-                  {!u.isAdmin && (me.isAdmin || u.adminRoleId == null) && quotaOf !== u.id && (
+                  {!u.isAdmin && mayManage(u) && quotaOf !== u.id && (
                     <><button onClick={() => editQuotas(u)}>{t("Quotas")}</button>{" "}</>
                   )}
                   {me.isAdmin && (
                     <><button onClick={() => toggleAdmin(u)}>{u.isAdmin ? t("Demote") : t("Make admin")}</button>{" "}</>
                   )}
                   {/* One's own second factor is switched off from one's account page, with a code. */}
-                  {u.twoFactorEnabled && u.id !== me.id && <><button onClick={() => reset2FA(u)}>{t("Reset 2FA")}</button>{" "}</>}
-                  <button className="danger" onClick={() => remove(u)}>{t("Delete")}</button>
+                  {u.twoFactorEnabled && u.id !== me.id && mayManage(u) && <><button onClick={() => reset2FA(u)}>{t("Reset 2FA")}</button>{" "}</>}
+                  {u.id !== me.id && mayManage(u) && <button className="danger" onClick={() => remove(u)}>{t("Delete")}</button>}
                 </td>
               </tr>
             ))}
@@ -289,10 +316,11 @@ function Users({ me }: { me: User }) {
         <div className="grid2">
           <div><label htmlFor={`${fieldId}-max-servers`}>{t("Max servers")}</label><input aria-describedby={`${fieldId}-quota-help`} id={`${fieldId}-max-servers`} type="number" min={0} value={maxServers} placeholder="∞" onChange={(e) => setMaxServers(e.target.value)} /></div>
           <div><label htmlFor={`${fieldId}-max-memory`}>{t("Max memory MB")}</label><input aria-describedby={`${fieldId}-quota-help`} id={`${fieldId}-max-memory`} type="number" min={0} value={maxMemoryMB} placeholder="∞" onChange={(e) => setMaxMemoryMB(e.target.value)} /></div>
+          <div><label htmlFor={`${fieldId}-max-cpu`}>{t("Max CPU cores")}</label><input aria-describedby={`${fieldId}-quota-help`} id={`${fieldId}-max-cpu`} type="number" min={0} step="any" value={maxCpu} placeholder="∞" onChange={(e) => setMaxCpu(e.target.value)} /></div>
           <div><label htmlFor={`${fieldId}-max-storage`}>{t("Max storage GiB")}</label><input aria-describedby={`${fieldId}-quota-help`} id={`${fieldId}-max-storage`} type="number" min={0} value={maxStorageGB} placeholder="∞" onChange={(e) => setMaxStorageGB(e.target.value)} /></div>
         </div>
         <p id={`${fieldId}-quota-help`} className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-          {t("0 servers: the account creates none until you change it. Empty: no limit. Servers created by users always need a memory limit.")}
+          {t("0 servers: the account creates none until you change it. Empty: no limit. Servers created by users always need a memory limit, and a CPU limit once the account has a CPU quota.")}
         </p>
         {me.isAdmin && (
           <label className="row"><input type="checkbox" style={{ width: "auto" }} checked={isAdmin} onChange={(e) => setIsAdmin(e.target.checked)} />&nbsp;{t("Administrator (superadmin)")}</label>
@@ -599,16 +627,30 @@ function InviteSettingsCard({ settings, isSuperadmin }: { settings: SecuritySett
   );
 }
 
+// SettingsUnread stands for a settings form until its values are read. Empty, the
+// form would be saved over them.
+function SettingsUnread({ error, retry }: { error: string; retry: () => void }) {
+  const { t } = useT();
+  if (!error) return <p className="muted">{t("Loading…")}</p>;
+  return (
+    <>
+      <div className="error" role="alert">{error}</div>
+      <button style={{ marginTop: 8 }} onClick={retry}>{t("Retry")}</button>
+    </>
+  );
+}
+
 function NetworkSettingsCard() {
   const fieldId = useId();
   const { t } = useT();
-  const [settings, setSettings] = useState<NetworkSettings>({ endpointHost: "", nodeAddress: "" });
+  const [settings, setSettings] = useState<NetworkSettings | null>(null);
   const [host, setHost] = useState("");
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function load() {
+    setError("");
     try {
       const s = await api.networkSettings();
       setSettings(s);
@@ -643,7 +685,7 @@ function NetworkSettingsCard() {
       <p className="muted">
         {t("Public hostname shown to players in server endpoints and the SFTP connection, instead of the raw node IP. Point a DNS record at your node, then enter it here.")}
       </p>
-      <form onSubmit={save}>
+      {!settings ? <SettingsUnread error={error} retry={load} /> : <form onSubmit={save}>
         <label htmlFor={`${fieldId}-endpoint-host`}>{t("Endpoint hostname (blank = use node IP)")}</label>
         <input aria-describedby={!!settings.nodeAddress ? `${fieldId}-endpoint-help` : undefined} id={`${fieldId}-endpoint-host`} value={host} onChange={(e) => setHost(e.target.value)} placeholder="play.example.com" />
         {settings.nodeAddress && (
@@ -654,18 +696,19 @@ function NetworkSettingsCard() {
         {msg && <div className="notice">{msg}</div>}
         {error && <div className="error" role="alert">{error}</div>}
         <button className="primary" style={{ marginTop: 12 }} disabled={busy}>{busy ? t("Saving…") : t("Save")}</button>
-      </form>
+      </form>}
     </div>
   );
 }
 
-function EmailSettingsCard() {
+function EmailSettingsCard({ isSuperadmin }: { isSuperadmin: boolean }) {
   const fieldId = useId();
   const { t } = useT();
   const empty: EmailSettingsInput = {
     host: "", port: "", username: "", password: "", from: "", replyTo: "", tls: "starttls", publicUrl: "",
   };
   const [form, setForm] = useState<EmailSettingsInput>(empty);
+  const [read, setRead] = useState(false);
   const [hasPassword, setHasPassword] = useState(false);
   const [configured, setConfigured] = useState(false);
   const [testTo, setTestTo] = useState("");
@@ -674,8 +717,10 @@ function EmailSettingsCard() {
   const [busy, setBusy] = useState(false);
 
   async function load() {
+    setError("");
     try {
       const s = await api.emailSettings();
+      setRead(true);
       setConfigured(s.configured);
       setHasPassword(s.hasPassword);
       setForm({
@@ -725,9 +770,10 @@ function EmailSettingsCard() {
       <h2>{t("Email (SMTP)")}</h2>
       <p className="muted">
         {t("Outbound email for self-service password reset.")}{" "}
-        {configured ? t("Currently configured.") : t("Not configured — password reset is disabled.")}
+        {!read ? null : configured ? t("Currently configured.") : t("Not configured — password reset is disabled.")}
       </p>
-      <form onSubmit={save}>
+      {!read ? <SettingsUnread error={error} retry={load} /> : <><form onSubmit={save}>
+        <fieldset style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }} disabled={!isSuperadmin}>
         <div className="grid2">
           <div><label htmlFor={`${fieldId}-smtp-host`}>{t("SMTP host (blank = disable)")}</label><input id={`${fieldId}-smtp-host`} value={form.host} onChange={set("host")} placeholder="smtp.example.com" /></div>
           <div><label htmlFor={`${fieldId}-smtp-port`}>{t("Port")}</label><input aria-describedby={!!tlsHint(t, form.port, form.tls) ? `${fieldId}-tls-help` : undefined} id={`${fieldId}-smtp-port`} value={form.port} onChange={set("port")} placeholder="587" /></div>
@@ -760,14 +806,19 @@ function EmailSettingsCard() {
         </div>
         {tlsHint(t, form.port, form.tls) && <div id={`${fieldId}-tls-help`} className="notice warn">{tlsHint(t, form.port, form.tls)}</div>}
         <div><label htmlFor={`${fieldId}-public-url`}>{t("Panel public URL (for reset links)")}</label><input id={`${fieldId}-public-url`} value={form.publicUrl} onChange={set("publicUrl")} placeholder="https://quetzal.example.com" /></div>
+        </fieldset>
         {msg && <div className="notice">{msg}</div>}
         {error && <div className="error" role="alert">{error}</div>}
-        <button className="primary" style={{ marginTop: 12 }} disabled={busy}>{busy ? t("Saving…") : t("Save")}</button>
+        {isSuperadmin ? (
+          <button className="primary" style={{ marginTop: 12 }} disabled={busy}>{busy ? t("Saving…") : t("Save")}</button>
+        ) : (
+          <p className="muted">{t("Only a superadmin can change this.")}</p>
+        )}
       </form>
       <div className="row" style={{ marginTop: 12 }}>
         <input aria-label={t("test recipient (or your email)")} value={testTo} onChange={(e) => setTestTo(e.target.value)} placeholder={t("test recipient (or your email)")} style={{ flex: 1 }} />
         <button type="button" onClick={test} disabled={!configured}>{t("Send test email")}</button>
-      </div>
+      </div></>}
     </div>
   );
 }

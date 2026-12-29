@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { api, FileEntry, errorMessage } from "../api";
 import { useT, formatWhen } from "../i18n";
+import { decodeText } from "../text";
 import { forgetUpload, sendInPieces, UploadTarget } from "../upload";
 
 const EDIT_MAX = 1 << 20; // 1 MiB: larger files are download-only
@@ -18,13 +19,16 @@ type SortKey = "name" | "size" | "mtime";
 export function Files({ id, offline = false, visible = true, onDirtyChange }: { id: number; offline?: boolean; visible?: boolean; onDirtyChange: (dirty: boolean) => void }) {
   const { t, tn } = useT();
   const [path, setPath] = useState(""); // relative to the data root
-  const [entries, setEntries] = useState<FileEntry[]>([]);
+  const [listing, setListing] = useState<FileEntry[] | null>(null); // null until the folder is read
+  const entries = listing ?? [];
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   // Only a write in flight holds the editor: a listing refresh must not.
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState<{ path: string; content: string } | null>(null);
   const [saved, setSaved] = useState("");
+  // The file last opened, when the editor cannot hold it.
+  const [notText, setNotText] = useState("");
   const [original, setOriginal] = useState("");
   const dirty = editing !== null && editing.content !== original;
   useEffect(() => {
@@ -32,6 +36,9 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
     return () => onDirtyChange(false);
   }, [dirty, onDirtyChange]);
 
+  // The number of what the editor was last given: a file asked for, or text typed
+  // meanwhile, which that file must not replace when it comes.
+  const edits = useRef(0);
   function mayDiscard() {
     return !saving && (!dirty || window.confirm(t("Discard unsaved changes?")));
   }
@@ -49,23 +56,32 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
     name: string; sent: number; total: number; resumed: boolean; uploadId: string; abort: AbortController;
   } | null>(null);
 
+  // The folder shown, which an operation that started in another one reads too
+  // when it ends, and the number of the last listing asked for. A listing is only
+  // shown if none was asked since: under another folder's path, its names would
+  // be deleted there.
+  const shown = useRef(path);
+  const asked = useRef(0);
   const load = useCallback(async () => {
+    const n = ++asked.current;
     setError("");
     setBusy(true);
     try {
-      setEntries(await api.listFiles(id, path));
-      setSelected(new Set());
+      const got = await api.listFiles(id, shown.current);
+      if (n !== asked.current) return;
+      setListing(got);
     } catch (e) {
-      setEntries([]);
+      if (n !== asked.current) return;
+      setListing([]);
       setError(e);
-    } finally {
-      setBusy(false);
     }
-  }, [id, path]);
+    setSelected(new Set());
+    setBusy(false);
+  }, [id]);
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, path]);
   // The tab stays mounted while hidden; coming back to it re-reads the folder,
   // which the console or SFTP may have changed meanwhile.
   const wasVisible = useRef(visible);
@@ -76,8 +92,14 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
 
   function nav(p: string) {
     if (!mayDiscard()) return;
+    edits.current++;
     setEditing(null);
+    setNotText("");
+    if (p === path) return;
     setActionsFor(null);
+    setListing(null);
+    setSelected(new Set());
+    shown.current = p;
     setPath(p);
   }
   function changed() {
@@ -96,19 +118,28 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
       return;
     }
     if (!mayDiscard()) return;
+    const n = ++edits.current;
     setError("");
+    setNotText("");
     try {
-      const content = await api.readFile(id, p);
+      const content = decodeText(await api.readFile(id, p));
+      if (n !== edits.current) return;
+      if (content === null) {
+        setEditing(null);
+        setNotText(p);
+        return;
+      }
       setEditing({ path: p, content });
       setOriginal(content);
       setSaved("");
     } catch (err) {
-      setError(err);
+      if (n === edits.current) setError(err);
     }
   }
 
   async function save() {
     if (!editing) return;
+    edits.current++;
     setSaving(true);
     setError("");
     try {
@@ -134,10 +165,13 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
       return;
     }
     const p = join(path, name);
+    const n = ++edits.current;
     setError("");
     try {
-      await api.writeFile(id, p, "");
+      await api.createFile(id, p);
       changed();
+      if (n !== edits.current) return;
+      setNotText("");
       setEditing({ path: p, content: "" });
       setOriginal("");
       setSaved("");
@@ -169,7 +203,8 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
   }
 
   async function remove(e: FileEntry) {
-    if (!window.confirm(e.dir ? t('Delete "{name}" and everything inside it?', { name: e.name }) : t('Delete "{name}"?', { name: e.name }))) return;
+    const name = "/" + join(path, e.name);
+    if (!window.confirm(e.dir ? t('Delete "{name}" and everything inside it?', { name }) : t('Delete "{name}"?', { name }))) return;
     try {
       await api.deleteFile(id, join(path, e.name));
       const removed = join(path, e.name);
@@ -248,7 +283,7 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
   const sel = [...selected];
 
   function removeSelected() {
-    if (!window.confirm(tn("Delete the selected item, and what it holds if it is a folder?", "Delete {n} selected items, folders included?", sel.length))) return;
+    if (!window.confirm(tn("Delete the item selected in {folder}, and what it holds if it is a folder?", "Delete {n} selected items in {folder}, folders included?", sel.length, { folder: "/" + path }))) return;
     const closesEditor = editing && sel.some((n) => {
       const removed = join(path, n);
       return editing.path === removed || editing.path.startsWith(removed + "/");
@@ -449,25 +484,31 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
                   </Fragment>
                 ))}
                 {entries.length === 0 && !error && (
-                  <tr><td colSpan={5} className="muted">{t("Empty directory.")}</td></tr>
+                  <tr><td colSpan={5} className="muted">{listing ? t("Empty directory.") : t("Loading…")}</td></tr>
                 )}
               </tbody>
             </table>
           </div>
 
+          {notText && (
+            <p className="notice" role="status">
+              {t("/{path} is not UTF-8 text: saving it from here would damage it.", { path: notText })}{" "}
+              <a href={api.fileDownloadUrl(id, notText)}>{t("Download")}</a>
+            </p>
+          )}
           {editing && (
             <div style={{ marginTop: 12 }}>
               <h3>{t("Editing")} <code>/{editing.path}</code></h3>
               <textarea aria-label={t("Editing") + " /" + editing.path}
                 value={editing.content}
-                onChange={(e) => { setEditing({ ...editing, content: e.target.value }); setSaved(""); }}
+                onChange={(e) => { edits.current++; setEditing({ ...editing, content: e.target.value }); setSaved(""); }}
                 spellCheck={false}
                 disabled={saving}
                 style={{ width: "100%", minHeight: 320, fontFamily: "var(--font-mono)" }}
               />
               <div className="row" style={{ marginTop: 8 }}>
-                <button className="primary" onClick={save} disabled={saving}>{t("Save")}</button>
-                <button disabled={saving} onClick={() => { if (mayDiscard()) setEditing(null); }}>{t("Close")}</button>
+                <button className="primary" onClick={save} disabled={saving || !dirty}>{t("Save")}</button>
+                <button disabled={saving} onClick={() => { if (mayDiscard()) { edits.current++; setEditing(null); } }}>{t("Close")}</button>
                 {saved && <span className="notice">{saved}</span>}
               </div>
             </div>

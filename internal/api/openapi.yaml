@@ -1227,7 +1227,9 @@ paths:
                   description: >-
                     Slugs of the servers this one may reach inside the cluster
                     (replaces the list). The caller must be able to change each
-                    of them, and they must run on the same cluster.
+                    one added, and it must run on the same cluster. One already
+                    there may be kept by a caller who cannot see it, and is
+                    dropped if it was deleted.
       responses:
         "200":
           description: Updated
@@ -1462,6 +1464,7 @@ paths:
       description: Raw request body is written to `path` (truncating). Used for save and upload.
       parameters:
         - { name: path, in: query, required: true, schema: { type: string } }
+        - { name: create, in: query, schema: { type: string, enum: ["1"] }, description: "Only create the file: refused (`file_exists`) if `path` exists. Needs a Content-Length" }
       requestBody:
         required: true
         content:
@@ -1469,7 +1472,8 @@ paths:
             schema: { type: string, format: binary }
       responses:
         "204": { description: Written }
-        "409": { description: "The files cannot be touched now, or no longer (`file_access_changed`)" }
+        "409": { description: "The files cannot be touched now, or no longer (`file_access_changed`), or the file to create exists (`file_exists`)" }
+        "411": { description: "A file to create came without a Content-Length (`file_length_required`)" }
         "429": { $ref: "#/components/responses/RateLimited" }
   /api/servers/{id}/files/archive:
     parameters:
@@ -3120,7 +3124,9 @@ components:
         - expose_without_ports
         - file_access_changed
         - file_access_unchecked
+        - file_exists
         - file_job_limit_reached
+        - file_length_required
         - file_name_duplicate
         - file_name_invalid
         - file_request_limit_reached

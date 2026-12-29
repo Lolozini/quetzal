@@ -98,7 +98,7 @@ func TestE2EServerReachesTheServersItWasGiven(t *testing.T) {
 		t.Fatalf("the front reached the backend before it was given it (%s)", v)
 	}
 
-	if err := st.UpdateServerReaches(front.ID, []string{backend.Slug}); err != nil {
+	if _, err := st.UpdateServerReaches(front.ID, []string{backend.Slug}, nil); err != nil {
 		t.Fatalf("reaches: %v", err)
 	}
 	if err := rec.ReconcileServer(ctx, front.ID); err != nil {

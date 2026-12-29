@@ -132,6 +132,8 @@ jobs:
           ! echo "$own" | grep -q 'quetzal-db$'  || fail "password Secret generated anyway"
           # What cannot run is refused when rendered, not found by a crashloop.
           ! helm template quetzal deploy/quetzal --set db.host=pg >/dev/null 2>&1 || fail "db.host accepted on SQLite"
+          ! helm template quetzal deploy/quetzal --set persistence.enabled=false >/dev/null 2>&1 \
+            || fail "SQLite accepted with no volume to keep it"
           ! helm template quetzal deploy/quetzal --set persistence.enabled=false --set db.driver=postgres >/dev/null 2>&1 \
             || fail "PostgreSQL accepted with the SQLite file for a DSN"
           ! helm template quetzal deploy/quetzal --set persistence.enabled=false --set db.driver=postgres \

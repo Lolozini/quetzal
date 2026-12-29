@@ -104,6 +104,53 @@ releases may include breaking changes).
   permissions, such as SMB ones.
 - A template is no longer deleted when the panel cannot tell whether servers
   still use it.
+- The file manager no longer shows a folder's listing that arrives late under
+  the folder opened since, where deleting an entry deleted the one of that name
+  there. The question before a deletion gives the whole path.
+- "New file" in the file manager no longer empties a file that is already there.
+  Writing a file through the API takes `create=1` to only create it, and answers
+  409 (`file_exists`) when something has its name.
+- The file manager no longer opens in its editor a file that is not UTF-8 text,
+  such as a world's `level.dat` or a configuration in Latin-1: saving it damaged
+  it. It offers the download instead, and *Save* waits for a change.
+- A file slow to open in the file manager no longer replaces what was typed in
+  the editor since.
+- *Save variables* only sends the variables changed on the page. It sent them
+  all, which put back over someone else's change the values the page had read,
+  and was refused as a whole when the template no longer offered the value of
+  one.
+- A linked server that a subuser cannot see is no longer listed as deleted under
+  *Reachable servers*, nor refused when they save the list, which left them only
+  to cut it off from its proxy. Links to deleted servers go with the next save.
+- The network and email settings wait until they are read to be edited. When the
+  read failed, the form was shown empty, and saving it erased the settings, the
+  SMTP password included.
+- The chart refuses `persistence.enabled=false` with SQLite. It was accepted,
+  and the panel's database (accounts, servers, settings) was lost each time its
+  pod was replaced. An installation set that way needs a volume or PostgreSQL
+  before this upgrade, which replaces the pod.
+- After a change of template, the server's page says what it reset to the new
+  template's defaults. The message disappeared at once, with the form it was in.
+  The server's activity names those variables too.
+- The server list, a server's page and its schedules drop the error of a refresh
+  that failed once the next one answers: it stayed until the page was reloaded.
+  The list says "No servers yet" only once it has been read.
+- A server's activity keeps the entries between two pages read: once "Load
+  older" was used, those that new ones pushed off the first page disappeared
+  from it. An activity that cannot be read says so, not "No activity yet".
+- The console no longer jumps to its last line while someone reads further up.
+  It is a log to screen readers, and the keyboard can scroll it.
+- The template editor says what a change does to servers that are running: they
+  keep the version they started with until they restart. It announced that they
+  would be restarted.
+- The email settings are shown read-only to an admin who is not a superadmin,
+  who can still send a test: saving them was offered, then refused.
+- The user list asks before it gives or takes admin rights: one click, or the
+  arrow keys on the role list, was enough. It no longer offers to delete one's
+  own account, nor, to an admin who is not a superadmin, to delete an admin's
+  account or reset its two-factor authentication, which were refused.
+- Administrators see and set an account's CPU quota, in cores: only the API
+  could, and the user list did not show it.
 
 ## [0.23.0] - 2026-12-24
 

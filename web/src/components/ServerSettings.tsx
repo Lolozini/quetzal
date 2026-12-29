@@ -26,6 +26,9 @@ export function ServerSettings({ server, onSaved, canSwitchTemplate, canEditStar
   }, [server.templateId]);
 
   const editable = (tmpl?.variables ?? []).filter((v) => v.editable);
+  // Kept here: a change of template takes its form off the page while the new
+  // template is read, and what the change reset is said nowhere else on it.
+  const [reinstalled, setReinstalled] = useState("");
 
   return (
     <>
@@ -40,7 +43,7 @@ export function ServerSettings({ server, onSaved, canSwitchTemplate, canEditStar
       <ResourcesForm server={server} onSaved={onSaved} />
       {tmpl && (tmpl.ports?.length ?? 0) === 0 && <ServerPorts server={server} onSaved={onSaved} />}
       {tmpl?.features?.includes("eula") && <EULAToggle server={server} onSaved={onSaved} />}
-      {tmpl && <Reinstall server={server} current={tmpl} onSaved={onSaved} canSwitch={canSwitchTemplate} />}
+      {tmpl && <Reinstall server={server} current={tmpl} onSaved={onSaved} canSwitch={canSwitchTemplate} msg={reinstalled} setMsg={setReinstalled} />}
     </div>
     </>
   );
@@ -98,24 +101,30 @@ function internalAddress(s: Server): string {
 // proxy, which then need not be on the internet at all.
 function ReachesForm({ server, onSaved }: { server: Server; onSaved: (s: Server) => void }) {
   const { t } = useT();
-  const [others, setOthers] = useState<Server[]>([]);
+  // null until they are known: until then nothing can be said of a linked one.
+  const [others, setOthers] = useState<Server[] | null>(null);
+  const [unread, setUnread] = useState("");
   const [chosen, setChosen] = useState<string[]>(server.reaches ?? []);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
+    let live = true;
+    setUnread("");
     api.servers()
-      .then((ss) => setOthers(ss.filter((s) => s.id !== server.id && (s.clusterId ?? 0) === (server.clusterId ?? 0))))
-      .catch(() => {});
-  }, [server.id, server.clusterId]);
+      .then((ss) => { if (live) setOthers(ss.filter((s) => s.id !== server.id && (s.clusterId ?? 0) === (server.clusterId ?? 0))); })
+      .catch((err) => { if (live) setUnread(errorMessage(err, t)); });
+    return () => { live = false; };
+  }, [server.id, server.clusterId, t]);
   // Polls decode a fresh array; only a change to the saved set resets the draft.
   const savedKey = JSON.stringify([...(server.reaches ?? [])].sort());
   useEffect(() => setChosen(JSON.parse(savedKey) as string[]), [server.id, savedKey]);
 
   const saved = server.reaches ?? [];
   const dirty = chosen.length !== saved.length || chosen.some((s) => !saved.includes(s));
-  // A server reached before it was deleted is still listed, to be let go.
-  const gone = saved.filter((slug) => !others.some((s) => s.slug === slug));
+  // A linked server that the account is not shown: deleted, and to be let go, or
+  // another's, which this one may well be a proxy for.
+  const unseen = saved.filter((slug) => !others?.some((s) => s.slug === slug));
 
   function toggle(slug: string, on: boolean) {
     setChosen((c) => (on ? [...c, slug] : c.filter((s) => s !== slug)));
@@ -143,7 +152,9 @@ function ReachesForm({ server, onSaved }: { server: Server; onSaved: (s: Server)
       <p className="muted">
         {t("A game server cannot reach the others inside the cluster. Choose the ones this server may reach, such as the servers behind a Velocity or BungeeCord proxy: they then need not be exposed at all, and the proxy uses the address shown next to each.")}
       </p>
-      {others.length === 0 && gone.length === 0 ? (
+      {!others ? (
+        unread ? <div className="error" role="alert">{unread}</div> : <p className="muted">{t("Loading…")}</p>
+      ) : others.length === 0 && unseen.length === 0 ? (
         <p className="muted">{t("No other server runs on this cluster.")}</p>
       ) : (
         <>
@@ -159,10 +170,10 @@ function ReachesForm({ server, onSaved }: { server: Server; onSaved: (s: Server)
               {internalAddress(s) && <code className="muted">{internalAddress(s)}</code>}
             </label>
           ))}
-          {gone.map((slug) => (
+          {unseen.map((slug) => (
             <label key={slug} className="row" style={{ gap: 6, width: "auto" }}>
               <input type="checkbox" style={{ width: "auto" }} checked={chosen.includes(slug)} onChange={(e) => toggle(slug, e.target.checked)} />
-              <span className="muted">{t("{slug} (deleted)", { slug })}</span>
+              <span className="muted">{t("{slug} (deleted, or not visible to you)", { slug })}</span>
             </label>
           ))}
           <button className="primary" style={{ marginTop: 8 }} onClick={save} disabled={busy || !dirty}>
@@ -278,7 +289,14 @@ type FilesMode = "keep" | "clean" | "wipe";
 // template on the way -- another egg for the same game (Paper to Fabric, keeping
 // the world) or another game -- and to another of its images. Only the owner or
 // an administrator may switch (canSwitch), which is also who the API lets.
-function Reinstall({ server, current, onSaved, canSwitch }: { server: Server; current: Template; onSaved: (s: Server) => void; canSwitch: boolean }) {
+function Reinstall({ server, current, onSaved, canSwitch, msg, setMsg }: {
+  server: Server;
+  current: Template;
+  onSaved: (s: Server) => void;
+  canSwitch: boolean;
+  msg: string;
+  setMsg: (m: string) => void;
+}) {
   const fieldId = useId();
   const { t, tn } = useT();
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -292,7 +310,6 @@ function Reinstall({ server, current, onSaved, canSwitch }: { server: Server; cu
   // The top of the server's files, for the preview; null when it cannot be read.
   const [top, setTop] = useState<FileEntry[] | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
-  const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -535,17 +552,20 @@ function Variables({
 }) {
   const fieldId = useId();
   const { t } = useT();
-  // Seed each field: current value, else the variable default. Secrets start
-  // blank (their value isn't returned); blank means "keep the stored secret".
-  const [values, setValues] = useState<Record<string, string>>(() => {
-    const v: Record<string, string> = {};
-    for (const x of vars) v[x.envVariable] = x.secret ? "" : (env[x.envVariable] ?? x.default ?? "");
-    return v;
-  });
-  // Baseline for the dirty check: the values as last seeded/saved. The restart
-  // hint shows only while there are unsaved edits.
-  const [saved, setSaved] = useState(values);
-  const dirty = Object.keys(values).some((k) => values[k] !== saved[k]);
+  // Each field shows the current value, else the variable's default. A hidden one
+  // is blank (its value isn't returned): blank keeps what is stored.
+  const current: Record<string, string> = {};
+  for (const x of vars) current[x.envVariable] = x.secret ? "" : (env[x.envVariable] ?? (isHidden(x) ? "" : x.default ?? ""));
+  // Only what was changed here is sent: the rest may have been changed elsewhere
+  // since, or hold a value the template no longer offers.
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const changed = Object.fromEntries(Object.entries(edits).filter(([k, v]) => k in current && v !== current[k]));
+  const values = { ...current, ...changed };
+  const dirty = Object.keys(changed).length > 0;
+  const edit = (k: string, v: string) => {
+    setEdits({ ...edits, [k]: v });
+    setMsg("");
+  };
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -556,9 +576,9 @@ function Variables({
     setError("");
     setBusy(true);
     try {
-      const s = await api.setServerEnv(serverId, values);
+      const s = await api.setServerEnv(serverId, changed);
       onSaved(s);
-      setSaved(values);
+      setEdits({});
       setMsg(t("Variables saved."));
     } catch (err) {
       setError(errorMessage(err, t));
@@ -575,8 +595,11 @@ function Variables({
           <label htmlFor={`${fieldId}-variable-${v.envVariable}`}>{v.name || v.envVariable}{v.required ? " *" : ""}</label>
           {v.description && <p id={`${fieldId}-variable-help-${v.envVariable}`} className="muted" style={{ margin: "2px 0" }}>{v.description}</p>}
           {v.type === "enum" && v.options?.length ? (
-            <select aria-describedby={!!v.description ? `${fieldId}-variable-help-${v.envVariable}` : undefined} id={`${fieldId}-variable-${v.envVariable}`} value={values[v.envVariable]} onChange={(e) => setValues({ ...values, [v.envVariable]: e.target.value })}>
-              {!values[v.envVariable] && isHidden(v) && <option value="">{t("•••••• (leave blank to keep)")}</option>}
+            <select aria-describedby={!!v.description ? `${fieldId}-variable-help-${v.envVariable}` : undefined} id={`${fieldId}-variable-${v.envVariable}`} value={values[v.envVariable]} onChange={(e) => edit(v.envVariable, e.target.value)}>
+              {isHidden(v) && <option value="">{t("•••••• (leave blank to keep)")}</option>}
+              {!isHidden(v) && !v.options.includes(current[v.envVariable]) && (
+                <option value={current[v.envVariable]}>{t("{value} (no longer offered)", { value: current[v.envVariable] || "—" })}</option>
+              )}
               {v.options.map((o) => <option key={o} value={o}>{o}</option>)}
             </select>
           ) : (
@@ -585,14 +608,14 @@ function Variables({
               value={values[v.envVariable]}
               placeholder={isHidden(v) ? t("•••••• (leave blank to keep)") : v.default}
               autoComplete={v.secret ? "new-password" : "off"}
-              onChange={(e) => setValues({ ...values, [v.envVariable]: e.target.value })}
+              onChange={(e) => edit(v.envVariable, e.target.value)}
             />
           )}
         </div>
       ))}
       {msg && <div className="notice">{msg}</div>}
       {error && <div className="error" role="alert">{error}</div>}
-      <button className="primary" style={{ marginTop: 8 }} disabled={busy}>{busy ? t("Saving…") : t("Save variables")}</button>
+      <button className="primary" style={{ marginTop: 8 }} disabled={busy || !dirty}>{busy ? t("Saving…") : t("Save variables")}</button>
     </form>
   );
 }

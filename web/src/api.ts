@@ -1075,12 +1075,12 @@ export const api = {
   // the req() helper; the browser sends a same-origin Origin so CSRF passes.
   listFiles: (id: number, path: string) =>
     req<FileEntry[]>("GET", `/api/servers/${id}/files?path=${encodeURIComponent(path)}`),
-  readFile: async (id: number, path: string): Promise<string> => {
+  readFile: async (id: number, path: string): Promise<ArrayBuffer> => {
     const res = await fetch(`/api/servers/${id}/files/content?path=${encodeURIComponent(path)}`, {
       credentials: "include",
     });
     if (!res.ok) throw await refused(res);
-    return res.text();
+    return res.arrayBuffer();
   },
   writeFile: async (id: number, path: string, body: BodyInit): Promise<void> => {
     const res = await fetch(`/api/servers/${id}/files/content?path=${encodeURIComponent(path)}`, {
@@ -1091,6 +1091,10 @@ export const api = {
     });
     if (!res.ok) throw await refused(res);
   },
+  // createFile makes an empty file, and is refused (409 file_exists) when the
+  // path is taken.
+  createFile: (id: number, path: string) =>
+    req<void>("PUT", `/api/servers/${id}/files/content?create=1&path=${encodeURIComponent(path)}`),
   // Upload an archive (world, modpack, a backup from another panel) and extract it into a
   // directory. format is "zip" or "tar" (covers .tar.gz/.tgz/.tar.bz2/.tar.xz).
   extractArchive: async (id: number, path: string, format: "zip" | "tar", file: File): Promise<void> => {

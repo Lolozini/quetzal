@@ -150,7 +150,7 @@ export function Templates({ open = false }: { open?: boolean }) {
       {editing ? (
         <div style={{ marginTop: 12 }}>
           <h3>{tr("Edit {slug}", { slug: editing.slug })}</h3>
-          <p id={`${fieldId}-edit-help`} className="muted">{tr("Native template JSON. The slug is fixed; changes bump the version and restart affected servers on the next reconcile.")}</p>
+          <p id={`${fieldId}-edit-help`} className="muted">{tr("Native template JSON. The slug is fixed. Changes make a new version: a server that is running keeps the one it started with until it restarts.")}</p>
           <textarea aria-label={tr("Edit {slug}", { slug: editing.slug })} aria-describedby={`${fieldId}-edit-help`}
             value={editing.json}
             onChange={(e) => setEditing({ ...editing, json: e.target.value })}

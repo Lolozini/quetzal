@@ -54,7 +54,7 @@ instead of being ignored. The ones most installs set:
 
 | Value | Default | What it does |
 |---|---|---|
-| `ingress.enabled`, `ingress.host`, `ingress.tls` | off | Publish the panel. With TLS, also set `secureCookies=true`. |
+| `ingress.enabled`, `ingress.host`, `ingress.tls` | off | Publish the panel. `ingress.tls` also marks its session cookies Secure. |
 | `db.driver` | `sqlite`, on the volume | `postgres` for production, and for more than one replica. |
 | `db.host`, `db.port`, `db.name`, `db.user` | —, 5432, quetzal, quetzal | The PostgreSQL server field by field. |
 | `db.password`, `db.existingPasswordSecret`, `db.existingPasswordSecretKey` | —, —, password | Its password: in a Secret the chart creates, or read from one of yours. |

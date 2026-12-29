@@ -30,6 +30,8 @@ export function Schedules({ id, readOnly = false, canSetRetention, visible, onDi
   };
   const [list, setList] = useState<Schedule[]>([]);
   const [error, setError] = useState<unknown>(null);
+  // Apart from error, which a refused action leaves until the next one.
+  const [unread, setUnread] = useState<unknown>(null);
   const [name, setName] = useState("");
   const [cron, setCron] = useState("0 5 * * *");
   // Prefilled with the reader's zone, so an hour typed here means that hour
@@ -47,8 +49,9 @@ export function Schedules({ id, readOnly = false, canSetRetention, visible, onDi
   async function load() {
     try {
       setList(await api.schedules(id));
+      setUnread(null);
     } catch (e) {
-      setError(e);
+      setUnread(e);
     }
   }
   useEffect(() => {
@@ -164,7 +167,7 @@ export function Schedules({ id, readOnly = false, canSetRetention, visible, onDi
       )}
 
       {readOnly ? (
-        !!error && <div className="error" style={{ marginTop: 8 }}>{errorMessage(error, t)}</div>
+        !!(error || unread) && <div className="error" style={{ marginTop: 8 }}>{errorMessage(error || unread, t)}</div>
       ) : (
       <form onSubmit={add} onChange={() => setDirty(true)} style={{ marginTop: 12 }}>
         <div className="grid2">
@@ -234,7 +237,7 @@ export function Schedules({ id, readOnly = false, canSetRetention, visible, onDi
           </div>
         )}
 
-        {!!error && <div className="error" role="alert" style={{ marginTop: 8 }}>{errorMessage(error, t)}</div>}
+        {!!(error || unread) && <div className="error" role="alert" style={{ marginTop: 8 }}>{errorMessage(error || unread, t)}</div>}
         <div>
           <button className="primary" style={{ marginTop: 12 }} disabled={busy || !name || !cron}>
             {busy ? t("Adding…") : t("Add schedule")}

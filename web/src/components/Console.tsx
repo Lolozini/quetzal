@@ -4,9 +4,13 @@ import { HISTORY_MAX, loadHistory, saveHistory } from "../consoleHistory";
 import { useT } from "../i18n";
 
 interface Line {
+  n: number; // the line's own, so that dropping the oldest moves none of the others
   cls: string;
   text: string;
 }
+
+// How far from its end, in pixels, the log still counts as read to the end.
+const END_MARGIN = 24;
 
 // visible is false while the console sits behind another tab of the server's
 // page: it stays connected there, and scrolls back to the latest line when shown.
@@ -22,14 +26,19 @@ export function Console({ id, phase, visible = true }: { id: number; phase: stri
   const [connected, setConnected] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
+  const nextLine = useRef(0);
+  // Whether new lines bring the log to its end: not while someone reads back.
+  const following = useRef(true);
   // A server with no pod has nothing to stream, so we hold no socket against it.
   const live = !OFFLINE_PHASES.includes(phase);
 
+  function append(cls: string, text: string) {
+    const line = { n: nextLine.current++, cls, text };
+    setLines((prev) => [...prev, line].slice(-1000));
+  }
+
   useEffect(() => {
     if (!live) return;
-    const append = (cls: string, text: string) =>
-      setLines((prev) => [...prev, { cls, text }].slice(-1000));
-
     let stopped = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let wasOpen = false;
@@ -83,8 +92,12 @@ export function Console({ id, phase, visible = true }: { id: number; phase: stri
   }, [id, live]);
 
   useEffect(() => {
+    if (visible) following.current = true;
+  }, [visible]);
+
+  useEffect(() => {
     const el = boxRef.current;
-    if (el && visible) el.scrollTop = el.scrollHeight;
+    if (el && visible && following.current) el.scrollTop = el.scrollHeight;
   }, [lines, visible]);
 
   useEffect(() => {
@@ -97,7 +110,8 @@ export function Console({ id, phase, visible = true }: { id: number; phase: stri
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN || !input) return;
     ws.send(JSON.stringify({ type: "stdin", data: input }));
-    setLines((prev) => [...prev, { cls: "sys", text: "> " + input + "\n" }]);
+    following.current = true; // the answer comes at the end
+    append("sys", "> " + input + "\n");
     // The same command sent twice in a row is kept once.
     const next = (history[0] === input ? history : [input, ...history]).slice(0, HISTORY_MAX);
     setHistory(next);
@@ -131,9 +145,14 @@ export function Console({ id, phase, visible = true }: { id: number; phase: stri
           {connected ? t("connected") : t("disconnected")}
         </span>
       </div>
-      <div className="console" ref={boxRef}>
-        {lines.map((l, i) => (
-          <span key={i} className={l.cls}>
+      <div className="console" ref={boxRef} role="log" aria-label={t("Console")} tabIndex={0}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          following.current = el.scrollHeight - el.scrollTop - el.clientHeight < END_MARGIN;
+        }}
+      >
+        {lines.map((l) => (
+          <span key={l.n} className={l.cls}>
             {l.text}
           </span>
         ))}

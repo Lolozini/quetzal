@@ -3,6 +3,7 @@ package api_test
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/lolozini/quetzal/internal/models"
@@ -223,5 +224,68 @@ func TestALinkEndsWithTheAccessItTook(t *testing.T) {
 	}
 	if !said["now reached by "+bobs.Slug] || !said["no longer reached by "+bobs.Slug] {
 		t.Errorf("alice's server says nothing of the link: %v", said)
+	}
+}
+
+// Whoever may change a proxy saves its links without giving up those to the
+// servers they are not shown, which they can neither add nor see.
+func TestALinkToAServerNotShownIsKept(t *testing.T) {
+	ts, admin, st := newTestServerStore(t)
+	setupAdmin(t, ts.URL, admin)
+	c := map[string]*http.Client{}
+	for _, name := range []string{"alice", "bob"} {
+		createUser(t, admin, ts.URL, map[string]any{"username": name, "password": name + "pw1234"})
+		c[name] = loginAs(t, ts.URL, name, name+"pw1234")
+	}
+	create := func(who, name string) models.Server {
+		t.Helper()
+		var s models.Server
+		r := post(t, c[who], ts.URL+"/api/servers", map[string]any{"name": name, "template": "generic-process", "memory": "512Mi"})
+		if r.StatusCode != http.StatusCreated {
+			t.Fatalf("create = %d", r.StatusCode)
+		}
+		_ = json.NewDecoder(r.Body).Decode(&s)
+		return s
+	}
+	proxy, lobby, other, his := create("alice", "proxy"), create("alice", "lobby"), create("alice", "other"), create("bob", "his")
+	url := ts.URL + "/api/servers/" + itoa(proxy.ID)
+	if r := post(t, c["alice"], url+"/access", map[string]any{"username": "bob", "permissions": []string{"view", "settings"}}); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("grant = %d", r.StatusCode)
+	}
+	reach := func(who string, slugs ...string) int {
+		return doPatch(t, c[who], url, map[string]any{"reaches": slugs}).StatusCode
+	}
+	reaches := func() []string {
+		t.Helper()
+		got, err := st.GetServer(proxy.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Reaches
+	}
+	if code := reach("alice", lobby.Slug); code != http.StatusOK {
+		t.Fatalf("alice links = %d", code)
+	}
+	if code := reach("bob", lobby.Slug, his.Slug); code != http.StatusOK || !slices.Equal(reaches(), []string{lobby.Slug, his.Slug}) {
+		t.Errorf("bob adds his own = %d, reaches %v", code, reaches())
+	}
+	if code := reach("bob", lobby.Slug, other.Slug); code != http.StatusBadRequest {
+		t.Errorf("bob adds one he is not shown = %d, want 400", code)
+	}
+
+	// Taken off meanwhile, it does not come back by being kept.
+	if err := st.StopReaching(proxy.ID, lobby.Slug); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.UpdateServerReaches(proxy.ID, []string{lobby.Slug, his.Slug}, []string{lobby.Slug}); err != nil || !slices.Equal(got, []string{his.Slug}) {
+		t.Errorf("a link taken off meanwhile: %v %v", got, err)
+	}
+
+	// One to a server that is gone goes with the next change.
+	if _, err := st.UpdateServerReaches(proxy.ID, []string{"gone-0000", his.Slug}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if code := reach("bob", "gone-0000", his.Slug); code != http.StatusOK || !slices.Equal(reaches(), []string{his.Slug}) {
+		t.Errorf("a deleted server = %d, reaches %v", code, reaches())
 	}
 }

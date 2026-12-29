@@ -179,7 +179,7 @@ Common ones:
 | --- | --- |
 | `image.tag` | Image version to run (pin a release). |
 | `ingress.enabled` / `ingress.host` | Expose the panel over an Ingress. |
-| `persistence.*` | PVC for the SQLite database (the source of truth). |
+| `persistence.*` | PVC for the SQLite database (the source of truth). `persistence.enabled=false` needs `db.driver=postgres`; the chart refuses it with SQLite, whose database would go with the pod. |
 | `databaseBackup.*` | A nightly copy of the panel's own database, off by default: see [Backing up the panel's database](#backing-up-the-panels-database). |
 | `persistence.existingClaim` | Mount a claim you made yourself instead (a pre-provisioned volume, or an existing install you are moving onto this chart). |
 | `secretKey.existingSecret` | Take the encryption key from your own Secret rather than one the chart generates. |
@@ -219,8 +219,8 @@ range), so a block at the bottom of the range is the quietest place:
 **Behind a router.** When players reach the cluster through a port forward —
 a home router sending 9987 to node port 30025 — the address the panel works
 out is the node port, which nothing outside answers on. An administrator
-gives the server its public address in its settings (*Public address and
-Service annotations*): a host, and the port players use for each of its
+gives the server its public address in its settings (*Public address, node
+ports and Service annotations*): a host, and the port players use for each of its
 ports. The panel shows that instead; the cluster is not touched. The same
 place edits the Service's annotations, such as an external-dns
 `hostname` (external-dns must run with `--source=service` to read it).

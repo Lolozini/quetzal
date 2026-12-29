@@ -198,10 +198,17 @@ export const fr: Record<string, string> = {
   Users: "Utilisateurs",
   User: "Utilisateur",
   "2FA": "2FA",
-  "Quota (servers / mem MB)": "Quota (serveurs / mém Mo)",
+  "Quota (servers / mem MB / CPU cores / storage)": "Quota (serveurs / mém Mo / cœurs CPU / stockage)",
   superadmin: "superadmin",
   "scoped admin": "admin restreint",
   "admin: {role}": "admin : {role}",
+  'Give "{name}" the admin role "{role}"?': "Donner à « {name} » le rôle admin « {role} » ?",
+  'Take the admin role of "{name}" away?': "Retirer à « {name} » son rôle admin ?",
+  'Make "{name}" a superadmin? They will control the whole panel: every server, every account, yours included.':
+    "Faire de « {name} » un superadmin ? Ce compte contrôlera tout le panel : tous les serveurs et tous les comptes, le vôtre compris.",
+  "Give up your own superadmin rights? Only another superadmin can give them back.":
+    "Renoncer à vos propres droits de superadmin ? Seul un autre superadmin pourra vous les rendre.",
+  'Take the superadmin rights of "{name}" away?': "Retirer à « {name} » ses droits de superadmin ?",
   "user (no admin)": "utilisateur (pas admin)",
   on: "on",
   off: "off",
@@ -212,8 +219,9 @@ export const fr: Record<string, string> = {
   "Create user": "Créer l'utilisateur",
   "Max servers": "Serveurs max",
   "Max memory MB": "Mémoire max Mo",
+  "Max CPU cores": "Cœurs CPU max",
   "Max storage GiB": "Stockage max Gio",
-  "0 servers: the account creates none until you change it. Empty: no limit. Servers created by users always need a memory limit.":
+  "0 servers: the account creates none until you change it. Empty: no limit. Servers created by users always need a memory limit, and a CPU limit once the account has a CPU quota.":
     "0 serveur : le compte n'en crée aucun tant que vous ne le changez pas. Vide : sans limite. Un serveur créé par un utilisateur demande toujours une limite mémoire.",
   Quotas: "Quotas",
   "Administrator (superadmin)": "Administrateur (superadmin)",
@@ -332,8 +340,8 @@ export const fr: Record<string, string> = {
   Ver: "Ver",
   Export: "Exporter",
   "Edit {slug}": "Modifier {slug}",
-  "Native template JSON. The slug is fixed; changes bump the version and restart affected servers on the next reconcile.":
-    "JSON natif du modèle. Le slug est figé ; les changements incrémentent la version et redémarrent les serveurs concernés à la prochaine réconciliation.",
+  "Native template JSON. The slug is fixed. Changes make a new version: a server that is running keeps the one it started with until it restarts.":
+    "JSON natif du modèle. Le slug est figé. Les changements créent une nouvelle version : un serveur en marche garde celle avec laquelle il a démarré jusqu'à son prochain redémarrage.",
   "Import an egg": "Importer un egg",
   "Paste a Pterodactyl/Pelican egg, or a template exported from another install. If a template already has its name, you choose whether to replace it or to add this one beside it.":
     "Collez un egg Pterodactyl/Pelican, ou un modèle exporté d'une autre installation. Si un modèle porte déjà son nom, vous choisissez de le remplacer ou d'ajouter celui-ci à côté.",
@@ -862,8 +870,8 @@ export const fr: Record<string, string> = {
   Archive: "Archiver",
   "Clear selection": "Tout désélectionner",
   Copy: "Copier",
-  "Delete {n} selected items, folders included?": "Supprimer les {n} éléments sélectionnés, dossiers compris ?",
-  "Delete the selected item, and what it holds if it is a folder?": "Supprimer l'élément sélectionné, et son contenu s'il s'agit d'un dossier ?",
+  "Delete {n} selected items in {folder}, folders included?": "Supprimer les {n} éléments sélectionnés dans {folder}, dossiers compris ?",
+  "Delete the item selected in {folder}, and what it holds if it is a folder?": "Supprimer l'élément sélectionné dans {folder}, et son contenu s'il s'agit d'un dossier ?",
   Extract: "Extraire",
   'Extract "{file}" here? Existing files with the same names are overwritten.':
     "Extraire « {file} » ici ? Les fichiers existants de même nom seront écrasés.",
@@ -886,7 +894,8 @@ export const fr: Record<string, string> = {
   "A game server cannot reach the others inside the cluster. Choose the ones this server may reach, such as the servers behind a Velocity or BungeeCord proxy: they then need not be exposed at all, and the proxy uses the address shown next to each.":
     "Un serveur de jeu ne peut pas joindre les autres à l'intérieur du cluster. Choisissez ceux que ce serveur peut joindre, comme les serveurs derrière un proxy Velocity ou BungeeCord : ils n'ont alors pas besoin d'être exposés, et le proxy utilise l'adresse indiquée à côté de chacun.",
   "No other server runs on this cluster.": "Aucun autre serveur ne tourne sur ce cluster.",
-  "{slug} (deleted)": "{slug} (supprimé)",
+  "{slug} (deleted, or not visible to you)": "{slug} (supprimé, ou non visible pour vous)",
+  "{value} (no longer offered)": "{value} (n'est plus proposé)",
   "Saved: it applies within a few seconds, without a restart.": "Enregistré : cela s'applique en quelques secondes, sans redémarrage.",
   "Only the displayed name changes: the server's address and ID stay the same.":
     "Seul le nom affiché change : l’adresse et l’identifiant du serveur restent les mêmes.",
@@ -1234,6 +1243,9 @@ export const fr: Record<string, string> = {
   "the upload is not complete yet": "Le téléversement n’est pas encore complet.",
   "kind must be \"file\" or \"archive\"": "Le type doit être « file » ou « archive ».",
   "a piece needs its Content-Length": "Un morceau doit indiquer sa taille (Content-Length).",
+  "a file or a folder with this name already exists": "Un fichier ou un dossier porte déjà ce nom.",
+  "/{path} is not UTF-8 text: saving it from here would damage it.": "/{path} n'est pas du texte UTF-8 : l'enregistrer d'ici l'abîmerait.",
+  "creating a file needs its Content-Length": "Créer un fichier demande sa taille (Content-Length).",
   "no such upload; it may have expired": "Ce téléversement est introuvable. Il a peut-être expiré.",
   "the upload is not where this piece starts": "Le téléversement n’en est pas à la position de ce morceau.",
   "a piece may hold at most 32 MiB": "Un morceau ne peut pas dépasser 32 Mio.",
@@ -1592,6 +1604,7 @@ export const fr: Record<string, string> = {
     "fichiers gardés",
   "except {files}":
     "sauf {files}",
+  "reset to the template's defaults: {vars}": "remis aux valeurs par défaut du modèle : {vars}",
   "its own startup command dropped":
     "sa commande de démarrage propre abandonnée",
   "restored backup #{backup}":

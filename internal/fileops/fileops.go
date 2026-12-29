@@ -29,6 +29,10 @@ func conflict(format string, args ...any) error {
 	return &operationError{7, fmt.Sprintf(format, args...)}
 }
 
+func taken(name string) error {
+	return &operationError{8, filepath.Base(name) + " already exists"}
+}
+
 // Run accepts ROOT OP ARGS... and returns the remote exec exit status. Input is
 // drained even on refusal: Kubernetes exec waits for its stdin stream to finish.
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -109,7 +113,7 @@ func execute(r *os.Root, op string, args []string, in io.Reader, out io.Writer) 
 	case "list", "read", "archive", "mkdir", "upload-size", "upload-remove":
 	case "delete":
 		max, paths = -1, -1
-	case "write", "extract", "decompress", "upload-check", "upload-append":
+	case "write", "create", "extract", "decompress", "upload-check", "upload-append":
 		min, max = 2, 2
 	case "rename":
 		min, max, paths = 2, 2, 2
@@ -138,7 +142,7 @@ func execute(r *os.Root, op string, args []string, in io.Reader, out io.Writer) 
 		}
 		deref := true
 		switch op {
-		case "archive", "write", "delete", "rename", "copy", "upload-finish-file", "upload-remove":
+		case "archive", "write", "create", "delete", "rename", "copy", "upload-finish-file", "upload-remove":
 			deref = false
 		case "move":
 			deref = i == 0
@@ -161,6 +165,8 @@ func execute(r *os.Root, op string, args []string, in io.Reader, out io.Writer) 
 		return err
 	case "write":
 		return atomicWrite(r, a[0], a[1], in)
+	case "create":
+		return create(r, a[0], a[1], in)
 	case "mkdir":
 		return r.MkdirAll(a[0], 0755)
 	case "delete":
@@ -477,6 +483,40 @@ func atomicWrite(r *os.Root, dst, expected string, in io.Reader) error {
 		}
 	}
 	return parent.Rename(tmp, filepath.Base(dst))
+}
+
+// create writes a file that is not there yet. Taking the name first is what
+// refuses an existing one on any file system: not all of them can rename without
+// replacing. What is cut short leaves nothing.
+func create(r *os.Root, dst, expected string, in io.Reader) error {
+	want, err := count(expected)
+	if err != nil {
+		return err
+	}
+	parent, err := r.OpenRoot(filepath.Dir(dst))
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	name := filepath.Base(dst)
+	f, err := parent.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if errors.Is(err, fs.ErrExist) {
+		return taken(name)
+	}
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(f, in)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil && n != want {
+		err = fmt.Errorf("short write: received %d of %d bytes", n, want)
+	}
+	if err != nil {
+		_ = parent.Remove(name)
+	}
+	return err
 }
 
 // keepMode gives f, about to replace name, the permissions of the file there: a
