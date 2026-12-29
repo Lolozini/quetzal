@@ -107,6 +107,9 @@ releases may include breaking changes).
 - A backup no longer stays unfinished, with every operation of its server
   behind it, because an older one's Job could not be cleaned up, on a cluster
   that is gone for instance: the retention passes over that one.
+- Cancelling a backup or a restore as it starts no longer leaves its Secret,
+  with the backup target's credentials, in the server's namespace until the
+  next operation.
 
 ## [0.23.0] - 2026-12-24
 
