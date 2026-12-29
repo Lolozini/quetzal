@@ -317,7 +317,10 @@ func execute(r *os.Root, op string, args []string, in io.Reader, out io.Writer) 
 		if err != nil {
 			return err
 		}
-		f, err := regular(r, a[0], os.O_WRONLY|os.O_CREATE|os.O_APPEND)
+		// Written from the offset, not at the end: what a piece whose sender
+		// was cut off still had on the way may come beside the next piece, and
+		// then lands where it belongs.
+		f, err := regular(r, a[0], os.O_WRONLY|os.O_CREATE)
 		if err != nil {
 			return err
 		}
@@ -329,6 +332,9 @@ func execute(r *os.Root, op string, args []string, in io.Reader, out io.Writer) 
 		if fi.Size() != want {
 			fmt.Fprint(out, fi.Size())
 			return conflict("the upload holds %d bytes, not %d", fi.Size(), want)
+		}
+		if _, err := f.Seek(want, io.SeekStart); err != nil {
+			return err
 		}
 		n, err := io.Copy(f, in)
 		if err != nil {

@@ -87,6 +87,8 @@ releases may include breaking changes).
 - Deleting a cluster while a server is being created on it, or moved to it, no
   longer leaves that server on a cluster the panel does not know: whichever
   comes second is refused.
+- What was left of an upload's piece whose sender was cut off, and that
+  arrived with the next piece, no longer ends up in the middle of the file.
 
 ## [0.23.0] - 2026-12-24
 
