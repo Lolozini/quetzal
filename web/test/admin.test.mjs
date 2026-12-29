@@ -33,3 +33,13 @@ test("editing a template does not promise to restart its servers", async (t) => 
   await page.click("button", "Edit");
   assert.match(page.get('[id$="-edit-help"]').textContent, /a server that is running keeps the one it started with until it restarts/);
 });
+
+test("a scoped admin reads the email settings and tests them, without a form to save", async (t) => {
+  const page = await admin(t, "email", () => ({ configured: true, host: "smtp.example.com", port: "587", from: "a@example.com", tls: "starttls" }),
+    { id: 2, username: "ops", isAdmin: false, adminRoleId: 1, adminPerms: ["settings"] });
+  assert.equal(page.all("form input")[0].value, "smtp.example.com");
+  assert.equal(page.get("form fieldset").disabled, true);
+  assert.equal(page.all("button", "Save").length, 0);
+  assert.match(page.text(), /Only a superadmin can change this/);
+  assert.equal(page.get("button", "Send test email").disabled, false);
+});

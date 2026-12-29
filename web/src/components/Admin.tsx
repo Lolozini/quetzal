@@ -25,7 +25,7 @@ export function Admin({ user, section }: { user: User; section?: string }) {
       body: () => <SecuritySection isSuperadmin={user.isAdmin} hasTwoFactor={!!user.twoFactorEnabled} />,
     },
     { key: "network", label: t("Network"), show: can("settings"), body: () => <NetworkSettingsCard /> },
-    { key: "email", label: t("Email"), show: can("settings"), body: () => <EmailSettingsCard /> },
+    { key: "email", label: t("Email"), show: can("settings"), body: () => <EmailSettingsCard isSuperadmin={user.isAdmin} /> },
     { key: "databases", label: t("Database hosts"), show: can("database-hosts"), body: () => <DatabaseHosts isSuperadmin={user.isAdmin} /> },
     { key: "clusters", label: t("Clusters"), show: can("clusters"), body: () => <Clusters isSuperadmin={user.isAdmin} /> },
     { key: "notifications", label: t("Notifications"), show: can("notifications"), body: () => <Notifications serverId={0} /> },
@@ -673,7 +673,7 @@ function NetworkSettingsCard() {
   );
 }
 
-function EmailSettingsCard() {
+function EmailSettingsCard({ isSuperadmin }: { isSuperadmin: boolean }) {
   const fieldId = useId();
   const { t } = useT();
   const empty: EmailSettingsInput = {
@@ -745,6 +745,7 @@ function EmailSettingsCard() {
         {!read ? null : configured ? t("Currently configured.") : t("Not configured — password reset is disabled.")}
       </p>
       {!read ? <SettingsUnread error={error} retry={load} /> : <><form onSubmit={save}>
+        <fieldset style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }} disabled={!isSuperadmin}>
         <div className="grid2">
           <div><label htmlFor={`${fieldId}-smtp-host`}>{t("SMTP host (blank = disable)")}</label><input id={`${fieldId}-smtp-host`} value={form.host} onChange={set("host")} placeholder="smtp.example.com" /></div>
           <div><label htmlFor={`${fieldId}-smtp-port`}>{t("Port")}</label><input aria-describedby={!!tlsHint(t, form.port, form.tls) ? `${fieldId}-tls-help` : undefined} id={`${fieldId}-smtp-port`} value={form.port} onChange={set("port")} placeholder="587" /></div>
@@ -777,9 +778,14 @@ function EmailSettingsCard() {
         </div>
         {tlsHint(t, form.port, form.tls) && <div id={`${fieldId}-tls-help`} className="notice warn">{tlsHint(t, form.port, form.tls)}</div>}
         <div><label htmlFor={`${fieldId}-public-url`}>{t("Panel public URL (for reset links)")}</label><input id={`${fieldId}-public-url`} value={form.publicUrl} onChange={set("publicUrl")} placeholder="https://quetzal.example.com" /></div>
+        </fieldset>
         {msg && <div className="notice">{msg}</div>}
         {error && <div className="error" role="alert">{error}</div>}
-        <button className="primary" style={{ marginTop: 12 }} disabled={busy}>{busy ? t("Saving…") : t("Save")}</button>
+        {isSuperadmin ? (
+          <button className="primary" style={{ marginTop: 12 }} disabled={busy}>{busy ? t("Saving…") : t("Save")}</button>
+        ) : (
+          <p className="muted">{t("Only a superadmin can change this.")}</p>
+        )}
       </form>
       <div className="row" style={{ marginTop: 12 }}>
         <input aria-label={t("test recipient (or your email)")} value={testTo} onChange={(e) => setTestTo(e.target.value)} placeholder={t("test recipient (or your email)")} style={{ flex: 1 }} />

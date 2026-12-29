@@ -120,6 +120,8 @@ releases may include breaking changes).
 - The template editor says what a change does to servers that are running: they
   keep the version they started with until they restart. It announced that they
   would be restarted.
+- The email settings are shown read-only to an admin who is not a superadmin,
+  who can still send a test: saving them was offered, then refused.
 
 ## [0.23.0] - 2026-12-24
 
