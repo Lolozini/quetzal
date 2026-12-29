@@ -27,6 +27,9 @@ releases may include breaking changes).
   push it out, and the restore then failed.
 - A database host is only deleted once the panel has made sure that no server
   has a database on it. A count that failed was read as none.
+- Saving the backup settings without typing the keys and the repository
+  password again fails when the stored ones cannot be read, instead of erasing
+  them.
 
 ## [0.23.0] - 2026-12-24
 

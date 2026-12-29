@@ -1443,7 +1443,10 @@ func (s *Store) GetBackupConfig() (*models.BackupConfig, error) {
 // encrypted; an empty secret keeps the previously stored value (so the API can
 // update non-secret fields without resubmitting credentials).
 func (s *Store) SaveBackupConfig(cfg *models.BackupConfig, accessKey, secretKey, repoPassword string) error {
-	prev, _ := s.GetBackupConfig()
+	prev, err := s.GetBackupConfig()
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err // the secrets to keep are not known
+	}
 	cfg.ID = backupConfigID
 
 	set := func(plain, existing string) (string, error) {
@@ -1452,7 +1455,6 @@ func (s *Store) SaveBackupConfig(cfg *models.BackupConfig, accessKey, secretKey,
 		}
 		return s.sealValue(plain)
 	}
-	var err error
 	var pa, ps, pr string
 	if prev != nil {
 		pa, ps, pr = prev.AccessKeyEnc, prev.SecretKeyEnc, prev.RepoPasswordEnc

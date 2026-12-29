@@ -135,7 +135,11 @@ func (s *Server) handleSetBackupConfig(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "backup_endpoint_required", "endpoint and bucket are required")
 		return
 	}
-	existing, _ := s.Store.GetBackupConfig()
+	existing, err := s.Store.GetBackupConfig()
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	firstTime := existing == nil
 	// The runner image is what every backup, restore and purge Job runs, in
 	// each server's namespace and in the control plane's: it is handed the
