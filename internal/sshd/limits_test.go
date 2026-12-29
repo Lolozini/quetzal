@@ -277,6 +277,10 @@ func TestConnectionsAreBounded(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Signed in is not counted yet: a session is.
+		if _, err := c.NewSession(); err != nil {
+			t.Fatal(err)
+		}
 		if first == nil {
 			first = c
 		}
