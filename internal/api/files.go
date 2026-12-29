@@ -230,6 +230,7 @@ const (
 	fileOpBadRequest = 4 // the caller asked for something the jail refuses
 	fileOpNoDataRoot = 5 // the data directory itself is unreachable
 	fileOpNotFound   = 6 // the path is not there
+	fileOpTaken      = 8 // the file to create is there already
 )
 
 // writeFileOpError answers a failed file operation with the status that matches
@@ -259,6 +260,9 @@ func writeFileOpError(w http.ResponseWriter, what string, err error) {
 			return
 		case fileOpNotFound:
 			writeError(w, http.StatusNotFound, ex.Stderr)
+			return
+		case fileOpTaken:
+			writeCode(w, http.StatusConflict, "file_exists", "a file or a folder with this name already exists")
 			return
 		}
 		if ex.Code() > 0 && ex.Stderr != "" {
@@ -619,6 +623,14 @@ func (s *Server) handleWriteFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	full := jail(root, r.URL.Query().Get("path"))
+	op := "write"
+	if r.URL.Query().Get("create") == "1" {
+		op = "create"
+		if r.ContentLength < 0 {
+			writeCode(w, http.StatusLengthRequired, "file_length_required", "creating a file needs its Content-Length")
+			return
+		}
+	}
 	body := http.MaxBytesReader(w, r.Body, 256<<20) // 256 MiB cap
 
 	// Hold a small payload so a lost write can be retried: the first exec into a
@@ -658,10 +670,20 @@ func (s *Server) handleWriteFile(w http.ResponseWriter, r *http.Request) {
 			return s.spoolBody(ctx, r, srv, cs, cfg, pod, root, full, "", in)
 		}
 		return s.fileExec(ctx, r, srv, cs, cfg, pod,
-			fileCommand(root, "write", full, expected), in, io.Discard)
+			fileCommand(root, op, full, expected), in, io.Discard)
 	}
 	err := write(src)
-	if err != nil && retry != nil && !errors.Is(err, errFileAccessChanged) {
+	again := retry != nil && !errors.Is(err, errFileAccessChanged)
+	if op == "create" {
+		// Unless the helper said that it left nothing, the first attempt may have
+		// created the file, and the second would find it in the way.
+		var ex *console.ExitError
+		again = again && errors.As(err, &ex) && ex.Code() > 0 && ex.Code() != fileOpTaken
+		if ex != nil && ex.Code() == fileOpTaken {
+			err = nothingDone{err}
+		}
+	}
+	if err != nil && again {
 		// A second attempt that did not start says nothing of the first, which
 		// may have written the file.
 		if again := write(bytes.NewReader(retry)); !errors.As(again, new(nothingDone)) {

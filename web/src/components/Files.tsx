@@ -150,7 +150,7 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
     const p = join(path, name);
     setError("");
     try {
-      await api.writeFile(id, p, "");
+      await api.createFile(id, p);
       changed();
       setEditing({ path: p, content: "" });
       setOriginal("");

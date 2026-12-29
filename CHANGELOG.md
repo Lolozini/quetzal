@@ -84,6 +84,9 @@ releases may include breaking changes).
 - The file manager no longer shows a folder's listing that arrives late under
   the folder opened since, where deleting an entry deleted the one of that name
   there. The question before a deletion gives the whole path.
+- "New file" in the file manager no longer empties a file that is already there.
+  Writing a file through the API takes `create=1` to only create it, and answers
+  409 (`file_exists`) when something has its name.
 
 ## [0.23.0] - 2026-12-24
 

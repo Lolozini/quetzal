@@ -1234,6 +1234,8 @@ export const fr: Record<string, string> = {
   "the upload is not complete yet": "Le téléversement n’est pas encore complet.",
   "kind must be \"file\" or \"archive\"": "Le type doit être « file » ou « archive ».",
   "a piece needs its Content-Length": "Un morceau doit indiquer sa taille (Content-Length).",
+  "a file or a folder with this name already exists": "Un fichier ou un dossier porte déjà ce nom.",
+  "creating a file needs its Content-Length": "Créer un fichier demande sa taille (Content-Length).",
   "no such upload; it may have expired": "Ce téléversement est introuvable. Il a peut-être expiré.",
   "the upload is not where this piece starts": "Le téléversement n’en est pas à la position de ce morceau.",
   "a piece may hold at most 32 MiB": "Un morceau ne peut pas dépasser 32 Mio.",

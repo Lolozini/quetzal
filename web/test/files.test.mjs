@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { open } from "./browser.mjs";
+import { open, refusal } from "./browser.mjs";
 
 const dir = (name) => ({ name, size: 0, mtime: 0, dir: true });
 const file = (name, size = 10) => ({ name, size, mtime: 0, dir: false });
@@ -69,4 +69,13 @@ test("a selection does not outlive its listing", async (t) => {
   down = true;
   await page.click("button", "Refresh");
   assert.ok(!page.text().includes("1 selected"));
+});
+
+test("a new file never replaces one", async (t) => {
+  const page = await files(t, (method) => (method === "PUT" ? refusal(409, "file_exists") : [dir("config")]));
+  page.prompt = "config/server.properties";
+  await page.click("button", "New file");
+  assert.deepEqual(page.sent().map((c) => c.url), ["/api/servers/1/files/content?create=1&path=config%2Fserver.properties"]);
+  assert.equal(page.get('[role="alert"]').textContent, "a file or a folder with this name already exists");
+  assert.equal(page.all("textarea").length, 0);
 });
