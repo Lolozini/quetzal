@@ -118,6 +118,8 @@ releases may include breaking changes).
 - Setting a value in a game's YAML file no longer rewrites the rest: `enabled:
   yes` stays what the game reads as true, a date gains no time, and comments
   are kept.
+- An API request that edits several settings of a server at once and is
+  refused for one of them no longer keeps the others.
 
 ## [0.23.0] - 2026-12-24
 
