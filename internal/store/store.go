@@ -2751,6 +2751,9 @@ func (s *Store) resolveAdminPerms(u *models.User) {
 // the account when only one has that name: accounts made before names were
 // told apart case aside may share one, and are then found as typed only.
 func (s *Store) GetUserByUsername(username string) (*models.User, error) {
+	if strings.ContainsRune(username, 0) {
+		return nil, ErrNotFound // PostgreSQL refuses the question itself
+	}
 	var u models.User
 	err := s.db.Where("username = ?", username).First(&u).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {

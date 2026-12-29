@@ -120,6 +120,8 @@ releases may include breaking changes).
   are kept.
 - An API request that edits several settings of a server at once and is
   refused for one of them no longer keeps the others.
+- On PostgreSQL, signing in with a name that holds a NUL character no longer
+  answers that the database is unavailable.
 
 ## [0.23.0] - 2026-12-24
 

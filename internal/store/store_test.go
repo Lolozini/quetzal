@@ -1347,3 +1347,10 @@ func TestRetentionPassesOverABackupStillToClean(t *testing.T) {
 		t.Errorf("once cleaned up: %+v, %v", b, err)
 	}
 }
+
+// A name no account can have is one nobody has, not a database that fails.
+func TestANameWithANulIsNobodys(t *testing.T) {
+	if u, err := newTestStore(t).GetUserByUsername("al\x00ice"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("%+v, %v, want ErrNotFound", u, err)
+	}
+}
