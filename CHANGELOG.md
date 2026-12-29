@@ -126,6 +126,8 @@ releases may include breaking changes).
   arrow keys on the role list, was enough. It no longer offers to delete one's
   own account, nor, to an admin who is not a superadmin, to delete an admin's
   account or reset its two-factor authentication, which were refused.
+- Administrators see and set an account's CPU quota, in cores: only the API
+  could, and the user list did not show it.
 
 ## [0.23.0] - 2026-12-24
 

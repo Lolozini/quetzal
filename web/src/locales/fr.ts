@@ -198,7 +198,7 @@ export const fr: Record<string, string> = {
   Users: "Utilisateurs",
   User: "Utilisateur",
   "2FA": "2FA",
-  "Quota (servers / mem MB)": "Quota (serveurs / mém Mo)",
+  "Quota (servers / mem MB / CPU cores / storage)": "Quota (serveurs / mém Mo / cœurs CPU / stockage)",
   superadmin: "superadmin",
   "scoped admin": "admin restreint",
   "admin: {role}": "admin : {role}",
@@ -219,8 +219,9 @@ export const fr: Record<string, string> = {
   "Create user": "Créer l'utilisateur",
   "Max servers": "Serveurs max",
   "Max memory MB": "Mémoire max Mo",
+  "Max CPU cores": "Cœurs CPU max",
   "Max storage GiB": "Stockage max Gio",
-  "0 servers: the account creates none until you change it. Empty: no limit. Servers created by users always need a memory limit.":
+  "0 servers: the account creates none until you change it. Empty: no limit. Servers created by users always need a memory limit, and a CPU limit once the account has a CPU quota.":
     "0 serveur : le compte n'en crée aucun tant que vous ne le changez pas. Vide : sans limite. Un serveur créé par un utilisateur demande toujours une limite mémoire.",
   Quotas: "Quotas",
   "Administrator (superadmin)": "Administrateur (superadmin)",

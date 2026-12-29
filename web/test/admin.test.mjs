@@ -79,3 +79,18 @@ test("a change of admin rights is confirmed first", async (t) => {
     ["PUT", "/api/users/3/admin-role", '{"roleId":5}'],
   ]);
 });
+
+test("the CPU quota is shown, and set in cores", async (t) => {
+  const page = await admin(t, "users", listed, accounts[0]);
+  const row = page.all("tbody tr")[2];
+  assert.equal(row.children[3].textContent, "2 / 4096 / 1.5 / 10 GiB");
+  await page.click([...row.querySelectorAll("button")].find((b) => b.textContent === "Quotas"));
+  assert.equal(page.get('td [aria-label="Max CPU cores"]').value, "1.5");
+  await page.fill('td [aria-label="Max CPU cores"]', "0.25");
+  await page.click(page.get("td form button", "Save"));
+  assert.deepEqual(JSON.parse(page.sent()[0].body), { maxServers: 2, maxMemoryMB: 4096, maxCpuMilli: 250, maxStorageMB: 10240 });
+  await page.fill('[id$="-username"]', "bob");
+  await page.fill('[id$="-password"]', "longenough");
+  await page.click("button", "Create user");
+  assert.equal(JSON.parse(page.sent()[1].body).maxCpuMilli, -1);
+});

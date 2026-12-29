@@ -58,6 +58,10 @@ const quotaText = (v: number | undefined) => (v === undefined || v === UNLIMITED
 const storageField = (v: number | undefined) => (v === undefined || v === UNLIMITED ? "" : String(Math.ceil(v / 1024)));
 const storageValue = (s: string) => (s.trim() === "" ? UNLIMITED : Math.round(Number(s) * 1024));
 const storageText = (v: number | undefined) => (v === undefined || v === UNLIMITED ? "∞" : `${Math.ceil(v / 1024)} GiB`);
+// The CPU quota is kept in thousandths of a core and typed in cores.
+const cpuField = (v: number | undefined) => (v === undefined || v === UNLIMITED ? "" : String(v / 1000));
+const cpuValue = (s: string) => (s.trim() === "" ? UNLIMITED : Math.round(Number(s) * 1000));
+const cpuText = (v: number | undefined) => (v === undefined || v === UNLIMITED ? "∞" : String(v / 1000));
 
 // Users is shown to admins holding the "users" permission. Admin-status and
 // admin-role controls are superadmin-only (me.isAdmin) — a scoped users-admin
@@ -75,12 +79,14 @@ function Users({ me }: { me: User }) {
   // A new account may create no server until it is given some.
   const [maxServers, setMaxServers] = useState("0");
   const [maxMemoryMB, setMaxMemoryMB] = useState("");
+  const [maxCpu, setMaxCpu] = useState("");
   const [maxStorageGB, setMaxStorageGB] = useState("");
   const [busy, setBusy] = useState(false);
   // The account whose quotas are being edited, and the values in its form.
   const [quotaOf, setQuotaOf] = useState<number | null>(null);
   const [editServers, setEditServers] = useState("");
   const [editMemory, setEditMemory] = useState("");
+  const [editCpu, setEditCpu] = useState("");
   const [editStorage, setEditStorage] = useState("");
 
   async function load() {
@@ -132,7 +138,7 @@ function Users({ me }: { me: User }) {
       await api.createUser({
         username, password, email: email.trim(), isAdmin,
         maxServers: quotaValue(maxServers), maxMemoryMB: quotaValue(maxMemoryMB),
-        maxStorageMB: storageValue(maxStorageGB),
+        maxCpuMilli: cpuValue(maxCpu), maxStorageMB: storageValue(maxStorageGB),
       });
       setUsername("");
       setPassword("");
@@ -140,6 +146,7 @@ function Users({ me }: { me: User }) {
       setIsAdmin(false);
       setMaxServers("0");
       setMaxMemoryMB("");
+      setMaxCpu("");
       setMaxStorageGB("");
       await load();
     } catch (err) {
@@ -169,6 +176,7 @@ function Users({ me }: { me: User }) {
     setQuotaOf(u.id);
     setEditServers(quotaField(u.maxServers));
     setEditMemory(quotaField(u.maxMemoryMB));
+    setEditCpu(cpuField(u.maxCpuMilli));
     setEditStorage(storageField(u.maxStorageMB));
   }
 
@@ -178,7 +186,8 @@ function Users({ me }: { me: User }) {
     setError("");
     try {
       await api.updateUser(quotaOf, {
-        maxServers: quotaValue(editServers), maxMemoryMB: quotaValue(editMemory), maxStorageMB: storageValue(editStorage),
+        maxServers: quotaValue(editServers), maxMemoryMB: quotaValue(editMemory),
+        maxCpuMilli: cpuValue(editCpu), maxStorageMB: storageValue(editStorage),
       });
       setQuotaOf(null);
       await load();
@@ -221,7 +230,7 @@ function Users({ me }: { me: User }) {
       <div className="table-scroll">
         <table>
           <thead>
-            <tr><th>{t("User")}</th><th>{t("Role")}</th><th>{t("2FA")}</th><th>{t("Quota (servers / mem MB)")}</th><th><span className="sr-only">{t("Actions")}</span></th></tr>
+            <tr><th>{t("User")}</th><th>{t("Role")}</th><th>{t("2FA")}</th><th>{t("Quota (servers / mem MB / CPU cores / storage)")}</th><th><span className="sr-only">{t("Actions")}</span></th></tr>
           </thead>
           <tbody>
             {users.map((u) => (
@@ -259,6 +268,10 @@ function Users({ me }: { me: User }) {
                         aria-label={t("Max memory MB")} onChange={(e) => setEditMemory(e.target.value)}
                       />
                       <input
+                        type="number" min={0} step="any" value={editCpu} placeholder="∞" style={{ width: 70 }}
+                        aria-label={t("Max CPU cores")} onChange={(e) => setEditCpu(e.target.value)}
+                      />
+                      <input
                         type="number" min={0} value={editStorage} placeholder="∞" style={{ width: 80 }}
                         aria-label={t("Max storage GiB")} onChange={(e) => setEditStorage(e.target.value)}
                       />
@@ -268,7 +281,7 @@ function Users({ me }: { me: User }) {
                   ) : u.isAdmin ? (
                     <span className="muted">—</span>
                   ) : (
-                    quotaText(u.maxServers) + " / " + quotaText(u.maxMemoryMB) + " / " + storageText(u.maxStorageMB)
+                    quotaText(u.maxServers) + " / " + quotaText(u.maxMemoryMB) + " / " + cpuText(u.maxCpuMilli) + " / " + storageText(u.maxStorageMB)
                   )}
                 </td>
                 <td style={{ whiteSpace: "nowrap" }}>
@@ -303,10 +316,11 @@ function Users({ me }: { me: User }) {
         <div className="grid2">
           <div><label htmlFor={`${fieldId}-max-servers`}>{t("Max servers")}</label><input aria-describedby={`${fieldId}-quota-help`} id={`${fieldId}-max-servers`} type="number" min={0} value={maxServers} placeholder="∞" onChange={(e) => setMaxServers(e.target.value)} /></div>
           <div><label htmlFor={`${fieldId}-max-memory`}>{t("Max memory MB")}</label><input aria-describedby={`${fieldId}-quota-help`} id={`${fieldId}-max-memory`} type="number" min={0} value={maxMemoryMB} placeholder="∞" onChange={(e) => setMaxMemoryMB(e.target.value)} /></div>
+          <div><label htmlFor={`${fieldId}-max-cpu`}>{t("Max CPU cores")}</label><input aria-describedby={`${fieldId}-quota-help`} id={`${fieldId}-max-cpu`} type="number" min={0} step="any" value={maxCpu} placeholder="∞" onChange={(e) => setMaxCpu(e.target.value)} /></div>
           <div><label htmlFor={`${fieldId}-max-storage`}>{t("Max storage GiB")}</label><input aria-describedby={`${fieldId}-quota-help`} id={`${fieldId}-max-storage`} type="number" min={0} value={maxStorageGB} placeholder="∞" onChange={(e) => setMaxStorageGB(e.target.value)} /></div>
         </div>
         <p id={`${fieldId}-quota-help`} className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-          {t("0 servers: the account creates none until you change it. Empty: no limit. Servers created by users always need a memory limit.")}
+          {t("0 servers: the account creates none until you change it. Empty: no limit. Servers created by users always need a memory limit, and a CPU limit once the account has a CPU quota.")}
         </p>
         {me.isAdmin && (
           <label className="row"><input type="checkbox" style={{ width: "auto" }} checked={isAdmin} onChange={(e) => setIsAdmin(e.target.checked)} />&nbsp;{t("Administrator (superadmin)")}</label>
