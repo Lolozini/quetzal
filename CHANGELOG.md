@@ -100,6 +100,8 @@ releases may include breaking changes).
   the database misses a read as the wait ends.
 - Saving or uploading over a file works on volumes that refuse to change
   permissions, such as SMB ones.
+- A template is no longer deleted when the panel cannot tell whether servers
+  still use it.
 
 ## [0.23.0] - 2026-12-24
 

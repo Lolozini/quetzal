@@ -245,7 +245,12 @@ func (s *Server) handleDeleteTemplate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if n, _ := s.Store.CountServersByTemplate(t.ID); n > 0 {
+	n, err := s.Store.CountServersByTemplate(t.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if n > 0 {
 		writeErr(w, http.StatusConflict, apierr.Newf("template_in_use", apierr.Params{"servers": n}, "%d server(s) still use this template", n))
 		return
 	}
