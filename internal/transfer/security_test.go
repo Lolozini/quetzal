@@ -215,12 +215,15 @@ func TestTransferCommitClosesCancellationBeforeSourceDeletion(t *testing.T) {
 		return false, nil, nil
 	})
 	h.process()
-	if s := h.reload(t); s.Transfer == nil || s.Transfer.Phase != models.TransferCommitting {
-		t.Fatalf("cleanup did not retain durable commit state: %+v", s.Transfer)
+	if s := h.reload(t); s.Transfer != nil || s.ClusterID != dstCluster {
+		t.Fatalf("the server waits for its old cluster: %+v", s)
+	}
+	if left, err := h.st.ListSourceCleanups(); err != nil || len(left) != 1 {
+		t.Fatalf("copies left = %+v (%v), want the source's", left, err)
 	}
 	h.process()
-	if s := h.reload(t); s.Transfer != nil || s.ClusterID != dstCluster {
-		t.Fatalf("commit retry did not complete on target: %+v", s)
+	if left, err := h.st.ListSourceCleanups(); err != nil || len(left) != 0 || deletes != 2 {
+		t.Fatalf("copies left after %d tries = %+v (%v), want none after 2", deletes, left, err)
 	}
 	if _, err := h.dst.CoreV1().Namespaces().Get(context.Background(), ns, metav1.GetOptions{}); err != nil {
 		t.Fatalf("destination deleted by late cancellation: %v", err)

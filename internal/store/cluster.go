@@ -129,9 +129,15 @@ func (s *Store) ClusterKubeconfig(c *models.Cluster) (string, error) {
 }
 
 // DeleteCluster removes a cluster row (callers must ensure it holds no servers
-// and is not the local cluster).
+// and is not the local cluster). The copies that transfers left there go
+// unattended with it: a cluster that is gone for good must not hold the panel.
 func (s *Store) DeleteCluster(id uint) error {
-	return s.db.Delete(&models.Cluster{}, id).Error
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("cluster_id = ?", id).Delete(&models.SourceCleanup{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&models.Cluster{}, id).Error
+	})
 }
 
 // CountServersByCluster returns how many servers target a cluster.

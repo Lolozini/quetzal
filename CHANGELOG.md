@@ -67,6 +67,14 @@ releases may include breaking changes).
   saying the password is wrong, and is not counted as a failed attempt.
 - A cluster is only deleted once the panel has made sure that no server is
   being moved to or from it. A read that failed was taken as none.
+- A server moved to another cluster starts there as soon as its data is
+  restored. It no longer waits, frozen, for the old cluster to delete its
+  copy: that is done on its own, once the new volume is there to be seen, and
+  tried again for as long as it takes, panel restarts included. A server
+  cannot be moved back to a cluster that still has its old copy, and removing
+  a cluster from the panel gives up the copies left there. The database schema
+  is number 3; 0.23.0 still runs on it, but leaves these copies where they
+  are.
 
 ## [0.23.0] - 2026-12-24
 

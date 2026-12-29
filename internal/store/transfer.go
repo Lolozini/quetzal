@@ -40,6 +40,15 @@ func (s *Store) BeginServerTransfer(id, target uint, when time.Time) (*models.Tr
 		if srv.ClusterID == target {
 			return ErrTransferChanged
 		}
+		// The new copy would be made in the namespace the old one is to be
+		// deleted from.
+		var left int64
+		if err := tx.Model(&models.SourceCleanup{}).Where("namespace = ? AND cluster_id = ?", srv.Namespace, target).Count(&left).Error; err != nil {
+			return err
+		}
+		if left != 0 {
+			return ErrSourceCopyLeft
+		}
 		var active int64
 		if err := tx.Model(&models.Backup{}).Where("server_id = ? AND phase IN ?", id,
 			[]models.BackupPhase{models.BackupPending, models.BackupRunning, models.BackupDeleting}).Count(&active).Error; err != nil {
@@ -181,6 +190,8 @@ func (s *Store) FinishCancelledTransferOperation(serverID, operationID uint) err
 
 // FinishServerTransfer releases the freeze only once no linked operation can
 // still claim or write a volume. Placement, power and transfer clear together.
+// A finished one queues the deletion of the copy on the source with them
+// (models.SourceCleanup): the server does not wait for it.
 func (s *Store) FinishServerTransfer(id uint, rollback bool) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		srv, err := lockServer(tx, id)
@@ -215,6 +226,9 @@ func (s *Store) FinishServerTransfer(id uint, rollback bool) error {
 				return ErrTransferChanged
 			}
 			clusterID = t.TargetCluster
+			if err := leaveSourceCopy(tx, srv, t); err != nil {
+				return err
+			}
 		}
 		return tx.Model(&models.Server{}).Where("id = ?", id).
 			Select("transfer", "cluster_id", "desired_state").
@@ -222,8 +236,8 @@ func (s *Store) FinishServerTransfer(id uint, rollback bool) error {
 	})
 }
 
-// CommitServerTransfer closes cancellation before the first destructive source
-// cleanup request. A failed cleanup remains retryable, never rollbackable.
+// CommitServerTransfer closes cancellation before the server is released on its
+// new cluster.
 func (s *Store) CommitServerTransfer(id uint) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		srv, err := lockServer(tx, id)

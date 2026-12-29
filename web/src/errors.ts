@@ -272,6 +272,7 @@ const texts: Record<string, (t: TFunc, p: ErrorParams) => string> = {
   time_zone_unknown: (t, p) => t("Unknown time zone {timeZone}. Use an IANA name such as Europe/Paris.", p),
   transfer_active: (t) => t("a cluster transfer is in progress for this server"),
   transfer_changed: (t) => t("the transfer changed meanwhile; reload the page"),
+  transfer_copy_left: (t) => t("the copy of this server that an earlier transfer left on that cluster is not deleted yet"),
   transfer_needs_backup_target: (t) => t("configure a backup target first (transfers move data through it)"),
   transfer_not_active: (t) => t("no transfer is in progress"),
   transfer_same_cluster: (t) => t("server is already on that cluster"),

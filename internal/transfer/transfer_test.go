@@ -52,6 +52,11 @@ type harness struct {
 func newHarness(t *testing.T, srcObjs, dstObjs []runtime.Object) *harness {
 	t.Helper()
 	st := testStore(t)
+	for _, id := range []uint{srcCluster, dstCluster} {
+		if err := st.DB().Save(&models.Cluster{ID: id, Slug: fmt.Sprintf("c%d", id), InCluster: id == srcCluster}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	srv := &models.Server{
 		Slug: slug, Namespace: ns, ClusterID: srcCluster,
 		DesiredState: models.StateStopped,

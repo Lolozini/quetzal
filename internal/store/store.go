@@ -375,7 +375,7 @@ func (s *Store) autoMigrate() error {
 		&models.DatabaseHost{}, &models.ServerDatabase{},
 		&models.RateCounter{}, &models.ServerInvite{}, &models.FileUpload{},
 		&models.TemplateRevision{}, &models.SFTPCursor{}, &models.EmailConfirmation{},
-		&models.DatabaseCleanup{}, &models.InstallLog{},
+		&models.DatabaseCleanup{}, &models.InstallLog{}, &models.SourceCleanup{},
 	)
 }
 

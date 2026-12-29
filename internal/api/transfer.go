@@ -161,7 +161,8 @@ func (s *Server) handleTransferServer(w http.ResponseWriter, r *http.Request) {
 	t, err := s.Store.BeginServerTransfer(srv.ID, target.ID, time.Now())
 	if err != nil {
 		code := http.StatusInternalServerError
-		if errors.Is(err, store.ErrTransferActive) || errors.Is(err, store.ErrTransferOperationActive) || errors.Is(err, store.ErrTransferChanged) {
+		if errors.Is(err, store.ErrTransferActive) || errors.Is(err, store.ErrTransferOperationActive) || errors.Is(err, store.ErrTransferChanged) ||
+			errors.Is(err, store.ErrSourceCopyLeft) {
 			code = http.StatusConflict
 		}
 		writeErr(w, code, err)

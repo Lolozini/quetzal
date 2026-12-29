@@ -215,6 +215,8 @@ const texts: Record<string, (t: TFunc, p: Params) => string> = {
   transfer_cancelled: (t) => t("transfer cancelled"),
   transfer_cancelling: (t) => t("cancelling"),
   transfer_completed: (t, p) => t("transfer to cluster {cluster} complete", p),
+  transfer_copy_deleted: (t, p) => t("the old copy on cluster {cluster} is gone", p),
+  transfer_copy_left: (t, p) => t("the old copy on cluster {cluster} could not be deleted yet; it is stopped, and the controller goes on trying", p),
   transfer_requested: (t, p) => t("to cluster {cluster}", p),
   transfer_restore_failed: (t) => t("the restore failed"),
   transfer_restore_lost: (t) => t("the record of its restore was lost"),

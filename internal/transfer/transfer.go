@@ -2,9 +2,10 @@
 // PVCs aren't portable across clusters, so data moves through the backup target
 // (restic → S3, cluster-agnostic): the server is stopped and backed up on the
 // source, its cluster is flipped, the snapshot is restored into a fresh volume
-// on the destination, and finally the source namespace is deleted. The source
-// data is left intact until the restore succeeds, so any failure rolls back
-// cleanly. The state machine reuses the backup manager for the actual jobs.
+// on the destination, and the server is released there. The source data is left
+// intact until the restore succeeds, so any failure rolls back cleanly; its
+// namespace is then deleted on its own (cleanup.go), whenever its cluster
+// answers. The state machine reuses the backup manager for the actual jobs.
 package transfer
 
 import (
@@ -61,7 +62,8 @@ func NewManager(st *store.Store, reg *cluster.Registry) *Manager {
 	return &Manager{Store: st, ClientsFor: reg.For, Now: time.Now}
 }
 
-// Process advances every server that has an active transfer.
+// Process advances every server that has an active transfer, then deletes what
+// finished ones left on their source clusters.
 func (m *Manager) Process(ctx context.Context) {
 	srvs, err := m.Store.ListServersWithTransfer()
 	if err != nil {
@@ -73,6 +75,7 @@ func (m *Manager) Process(ctx context.Context) {
 			m.advance(ctx, &srvs[i])
 		}
 	}
+	m.cleanSources(ctx)
 }
 
 // advance takes one transfer a step further.
@@ -104,7 +107,7 @@ func (m *Manager) advance(ctx context.Context, srv *models.Server) {
 	case models.TransferRestoring:
 		m.advanceRestoring(ctx, srv)
 	case models.TransferCommitting:
-		m.advanceCommitting(ctx, srv)
+		m.advanceCommitting(srv)
 	}
 }
 
@@ -120,6 +123,23 @@ func (m *Manager) advanceBackingUp(ctx context.Context, srv *models.Server) {
 		// Wait for a quiescent volume: no pod may still be writing to it.
 		if has, err := hasServerPods(ctx, cs.Clientset, srv.Namespace, srv.Slug); err != nil || has {
 			return
+		}
+		// Nor may one come back: the copy stays there until its cluster lets it
+		// be deleted, while the server runs on the other.
+		if up, err := scaledUp(ctx, cs.Clientset, srv.Namespace); err != nil || up {
+			return
+		}
+		if t.SourceUID == "" {
+			ns, err := cs.Clientset.CoreV1().Namespaces().Get(ctx, srv.Namespace, metav1.GetOptions{})
+			if err != nil && !apierrors.IsNotFound(err) {
+				return
+			}
+			if err == nil {
+				if err := m.Store.NoteTransferSource(srv.ID, string(ns.UID)); err != nil {
+					log.Printf("transfer %s: note its source: %v", srv.Slug, err)
+					return
+				}
+			}
 		}
 		if err := m.Store.CreateTransferOperation(srv.ID, models.DirBackup); err != nil {
 			log.Printf("transfer %s: create backup: %v", srv.Slug, err)
@@ -151,7 +171,7 @@ func (m *Manager) advanceBackingUp(ctx context.Context, srv *models.Server) {
 }
 
 // advanceRestoring waits for the destination volume to exist, restores the
-// snapshot into it, then deletes the source namespace and completes.
+// snapshot into it, then completes.
 func (m *Manager) advanceRestoring(ctx context.Context, srv *models.Server) {
 	t := srv.Transfer
 	cs, err := m.ClientsFor(t.TargetCluster)
@@ -186,23 +206,16 @@ func (m *Manager) advanceRestoring(ctx context.Context, srv *models.Server) {
 			log.Printf("transfer %s: commit: %v", srv.Slug, err)
 			return
 		}
-		m.advanceCommitting(ctx, srv)
+		m.advanceCommitting(srv)
 	case models.BackupFailed:
 		m.rollback(ctx, srv, note.Of(note.New("transfer_restore_failed", "restore failed").Because(backup.PublicNotes(r)...)))
 	}
 }
 
-// advanceCommitting retries source cleanup after cancellation has been closed.
-func (m *Manager) advanceCommitting(ctx context.Context, srv *models.Server) {
+// advanceCommitting releases the server on its new cluster. The old copy is
+// queued to be deleted in the same transaction.
+func (m *Manager) advanceCommitting(srv *models.Server) {
 	t := srv.Transfer
-	cs, err := m.ClientsFor(t.SourceCluster)
-	if err != nil {
-		return
-	}
-	if err := deleteNamespace(ctx, cs.Clientset, srv.Namespace); err != nil {
-		log.Printf("transfer %s: delete source namespace: %v", srv.Slug, err)
-		return
-	}
 	if err := m.Store.FinishServerTransfer(srv.ID, false); err != nil {
 		log.Printf("transfer %s: finish: %v", srv.Slug, err)
 		return
@@ -341,6 +354,15 @@ func hasServerPods(ctx context.Context, cs kubernetes.Interface, ns, slug string
 		}
 	}
 	return false, nil
+}
+
+// scaledUp reports whether the server's Deployment still asks for a pod.
+func scaledUp(ctx context.Context, cs kubernetes.Interface, ns string) (bool, error) {
+	d, err := cs.AppsV1().Deployments(ns).Get(ctx, reconciler.WorkloadName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	return err == nil && (d.Spec.Replicas == nil || *d.Spec.Replicas != 0), err
 }
 
 func deleteNamespace(ctx context.Context, cs kubernetes.Interface, ns string) error {

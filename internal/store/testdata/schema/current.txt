@@ -1,4 +1,4 @@
-schema 2
+schema 3
 admin_roles.created_at datetime
 admin_roles.description text
 admin_roles.id integer
@@ -162,6 +162,7 @@ index idx_servers_cluster_id
 index idx_servers_slug
 index idx_servers_template_id
 index idx_sessions_user_id
+index idx_source_cleanup
 index idx_ssh_keys_user_fingerprint
 index idx_ssh_keys_user_id
 index idx_template_revision
@@ -291,6 +292,15 @@ settings.key text
 settings.value text
 sftp_cursors.seen datetime
 sftp_cursors.server_id integer
+source_cleanups.announced numeric
+source_cleanups.cluster_id integer
+source_cleanups.created_at datetime
+source_cleanups.id integer
+source_cleanups.namespace text
+source_cleanups.namespace_uid text
+source_cleanups.slug text
+source_cleanups.started_at datetime
+source_cleanups.waiting text
 ssh_keys.created_at datetime
 ssh_keys.fingerprint text
 ssh_keys.id integer

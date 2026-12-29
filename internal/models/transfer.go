@@ -20,7 +20,8 @@ const (
 	// (empty) volume exists there, the snapshot is restored into it.
 	TransferRestoring TransferPhase = "Restoring"
 	// TransferCommitting: restore succeeded and cancellation is closed. The
-	// source may now be deleted without a concurrent rollback deleting both.
+	// server is released on its new cluster, and the copy on the source is left
+	// to a SourceCleanup.
 	TransferCommitting TransferPhase = "Committing"
 )
 
@@ -36,8 +37,11 @@ type TransferState struct {
 	// PrevState is the power state to restore once the transfer completes.
 	PrevState DesiredState `json:"prevState"`
 	StartedAt time.Time    `json:"startedAt"`
-	Message   string       `json:"message,omitempty"`
-	Notes     note.List    `json:"notes,omitempty"`
+	// SourceUID is the namespace the snapshot is taken in, the one to delete
+	// once the server runs from its new cluster (SourceCleanup).
+	SourceUID string    `json:"sourceUid,omitempty"`
+	Message   string    `json:"message,omitempty"`
+	Notes     note.List `json:"notes,omitempty"`
 	// Cancelled is set by the API and acted on by the controller on its next
 	// tick. A transfer whose Job wedges otherwise pins the server for good --
 	// power, edits, suspension and backups all answer 409 while one is running,

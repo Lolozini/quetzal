@@ -1508,6 +1508,12 @@ export const fr: Record<string, string> = {
     "annulation en cours",
   "transfer to cluster {cluster} complete":
     "transfert vers le cluster {cluster} terminé",
+  "the old copy on cluster {cluster} is gone":
+    "l'ancienne copie sur le cluster {cluster} a disparu",
+  "the old copy on cluster {cluster} could not be deleted yet; it is stopped, and the controller goes on trying":
+    "l'ancienne copie sur le cluster {cluster} n'a pas encore pu être supprimée ; elle est arrêtée, et le contrôleur continue d'essayer",
+  "the copy of this server that an earlier transfer left on that cluster is not deleted yet":
+    "la copie de ce serveur laissée sur ce cluster par un transfert précédent n'est pas encore supprimée",
   "to cluster {cluster}":
     "vers le cluster {cluster}",
   "the restore failed":

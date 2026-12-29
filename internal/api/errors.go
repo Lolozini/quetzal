@@ -56,6 +56,7 @@ var sentinelCodes = []struct {
 	{store.ErrTooManyDatabases, "database_limit_reached"},
 	{store.ErrTooManySchedules, "schedule_limit_reached"},
 	{store.ErrTransferActive, "transfer_active"},
+	{store.ErrSourceCopyLeft, "transfer_copy_left"},
 	{store.ErrTransferChanged, "transfer_changed"},
 	{store.ErrTransferOperationActive, "backup_running"},
 }

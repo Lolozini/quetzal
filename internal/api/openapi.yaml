@@ -2977,6 +2977,8 @@ components:
         - transfer_cancelled
         - transfer_cancelling
         - transfer_completed
+        - transfer_copy_deleted
+        - transfer_copy_left
         - transfer_requested
         - transfer_restore_failed
         - transfer_restore_lost
@@ -3258,6 +3260,7 @@ components:
         - too_large
         - transfer_active
         - transfer_changed
+        - transfer_copy_left
         - transfer_needs_backup_target
         - transfer_not_active
         - transfer_same_cluster
@@ -3580,6 +3583,7 @@ components:
         targetCluster: { type: integer }
         prevState: { type: string, enum: [Running, Stopped, Suspended] }
         startedAt: { type: string, format: date-time }
+        sourceUid: { type: string, description: The namespace being copied }
         notes: { type: array, items: { $ref: "#/components/schemas/Note" }, description: What message says, as codes }
         message: { type: string }
         cancelled:
