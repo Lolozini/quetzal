@@ -2169,7 +2169,12 @@ func (s *Server) planBackupPurge(srv *models.Server) *backup.Params {
 // deleted server's backups in the panel. A failure therefore leaves the
 // snapshots behind — what happened unconditionally before any of this existed —
 // so it is logged with the server it belongs to.
+//
+// It is started whether or not whoever deleted the server waits for the answer:
+// nothing else would, and a Secret made for no Job would stay.
 func (s *Server) runBackupPurge(ctx context.Context, slug string, p backup.Params) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	// The Secret goes in first: a Job whose pod starts before its credentials
 	// exist burns its retry budget on CreateContainerConfigError.
 	secrets := s.Clientset.CoreV1().Secrets(p.Namespace)

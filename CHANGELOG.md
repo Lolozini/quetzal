@@ -11,6 +11,8 @@ releases may include breaking changes).
 
 - A file operation sent to the API with no `path` is answered and recorded as one
   on the server's folder itself. The connection was closed without an answer.
+- Deleting a server purges its backups even when the page that asked for it is
+  closed before the answer.
 
 ## [0.23.0] - 2026-12-24
 
