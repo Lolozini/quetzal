@@ -206,31 +206,17 @@ func (s *Server) handleDeleteCluster(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "cluster_local_undeletable", "cannot delete the local cluster")
 		return
 	}
-	n, err := s.Store.CountServersByCluster(c.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	switch err := s.Store.DeleteCluster(c.ID); {
+	case errors.Is(err, store.ErrClusterGone): // deleted meanwhile
+		w.WriteHeader(http.StatusNoContent)
 		return
-	}
-	if n > 0 {
+	case errors.Is(err, store.ErrClusterHasServers):
 		writeCode(w, http.StatusConflict, "cluster_has_servers", "cluster still has servers; delete or move them first")
 		return
-	}
-	// A transfer references both its source and target clusters while running,
-	// but one of them has no server rows mid-transfer (the server is counted on
-	// the other). Deleting either would wedge the transfer (the manager could no
-	// longer reach it to restore or clean up), so block that too.
-	transferring, err := s.Store.ListServersWithTransfer()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	case errors.Is(err, store.ErrClusterInTransfer):
+		writeCode(w, http.StatusConflict, "cluster_in_transfer", "cluster is involved in an in-progress server transfer")
 		return
-	}
-	for i := range transferring {
-		if t := transferring[i].Transfer; t != nil && (t.SourceCluster == c.ID || t.TargetCluster == c.ID) {
-			writeCode(w, http.StatusConflict, "cluster_in_transfer", "cluster is involved in an in-progress server transfer")
-			return
-		}
-	}
-	if err := s.Store.DeleteCluster(c.ID); err != nil {
+	case err != nil:
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

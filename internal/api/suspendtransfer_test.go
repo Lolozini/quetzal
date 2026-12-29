@@ -23,6 +23,9 @@ func TestASuspendedServerStaysFrozenDuringItsTransfer(t *testing.T) {
 	if err := st.SuspendServer(srv.ID); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.DB().Create(&models.Cluster{ID: 7, Slug: "there", Name: "there"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.BeginServerTransfer(srv.ID, 7, time.Now()); err != nil {
 		t.Fatal(err)
 	}

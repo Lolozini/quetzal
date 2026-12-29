@@ -84,6 +84,9 @@ releases may include breaking changes).
 - A backup, a restore or a database import that is waiting its turn no longer
   fails when the panel's database misses one read, and none starts beside
   another one of the same server at such a moment: it waits for the next pass.
+- Deleting a cluster while a server is being created on it, or moved to it, no
+  longer leaves that server on a cluster the panel does not know: whichever
+  comes second is refused.
 
 ## [0.23.0] - 2026-12-24
 

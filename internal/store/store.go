@@ -844,6 +844,11 @@ func (s *Store) CreateServerChecked(srv *models.Server, check func(owner *models
 		if err := check(&owner, owned); err != nil {
 			return err
 		}
+		if srv.ClusterID != 0 {
+			if err := holdCluster(tx, srv.ClusterID); err != nil {
+				return err
+			}
+		}
 		return tx.Create(srv).Error
 	})
 	if errors.Is(err, gorm.ErrDuplicatedKey) {

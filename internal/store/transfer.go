@@ -40,6 +40,9 @@ func (s *Store) BeginServerTransfer(id, target uint, when time.Time) (*models.Tr
 		if srv.ClusterID == target {
 			return ErrTransferChanged
 		}
+		if err := holdCluster(tx, target); err != nil {
+			return err
+		}
 		// The new copy would be made in the namespace the old one is to be
 		// deleted from.
 		var left int64

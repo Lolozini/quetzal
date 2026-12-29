@@ -591,6 +591,10 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, store.ErrDuplicate) {
 			continue
 		}
+		if errors.Is(err, store.ErrClusterGone) {
+			writeErr(w, http.StatusBadRequest, apierr.Newf("cluster_unknown", apierr.Params{"cluster": req.Cluster}, "unknown cluster %q", req.Cluster))
+			return
+		}
 		var refused *quotaError
 		if errors.As(err, &refused) {
 			writeErr(w, http.StatusForbidden, err)

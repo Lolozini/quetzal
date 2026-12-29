@@ -159,6 +159,10 @@ func (s *Server) handleTransferServer(w http.ResponseWriter, r *http.Request) {
 	// Freeze and capture the current power/cluster under the same lock as
 	// starts and backup claims; a stale request cannot overwrite cancellation.
 	t, err := s.Store.BeginServerTransfer(srv.ID, target.ID, time.Now())
+	if errors.Is(err, store.ErrClusterGone) {
+		writeErr(w, http.StatusBadRequest, apierr.New("cluster_unknown_target", "unknown target cluster"))
+		return
+	}
 	if err != nil {
 		code := http.StatusInternalServerError
 		if errors.Is(err, store.ErrTransferActive) || errors.Is(err, store.ErrTransferOperationActive) || errors.Is(err, store.ErrTransferChanged) ||

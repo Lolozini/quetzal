@@ -18,6 +18,9 @@ func TestAServerMovesPastADeletionThatFails(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 	m.Now = func() time.Time { return now }
+	if err := st.DB().Create(&models.Cluster{ID: srv.ClusterID + 1, Slug: "there", Name: "there"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	del := &models.Backup{ServerID: srv.ID, Direction: models.DirBackup, Phase: models.BackupDeleting, Target: TargetID(cfg)}
 	if err := st.CreateBackup(del); err != nil {
 		t.Fatal(err)

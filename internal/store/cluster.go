@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/lolozini/quetzal/internal/models"
 )
@@ -128,11 +129,52 @@ func (s *Store) ClusterKubeconfig(c *models.Cluster) (string, error) {
 	return s.openValue(c.KubeconfigEnc)
 }
 
-// DeleteCluster removes a cluster row (callers must ensure it holds no servers
-// and is not the local cluster). The copies that transfers left there go
-// unattended with it: a cluster that is gone for good must not hold the panel.
+// Why a cluster is not deleted, or nothing is put on it.
+var (
+	ErrClusterHasServers = errors.New("cluster still has servers")
+	ErrClusterInTransfer = errors.New("cluster is involved in a server transfer")
+	ErrClusterGone       = errors.New("cluster is no longer registered")
+)
+
+// holdCluster keeps a cluster registered until the transaction ends, for a
+// server to be put on it.
+func holdCluster(tx *gorm.DB, id uint) error {
+	var c []models.Cluster
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", id).Find(&c).Error; err != nil {
+		return err
+	}
+	if len(c) == 0 {
+		return ErrClusterGone
+	}
+	return nil
+}
+
+// DeleteCluster removes a cluster row, unless a server is on it or a transfer
+// uses it (callers must ensure it is not the local cluster). A transfer
+// references both its clusters while it runs, and one of them counts no server
+// of it: without that one it could neither finish nor be cancelled. The copies
+// that transfers left there go unattended with it: a cluster that is gone for
+// good must not hold the panel.
 func (s *Store) DeleteCluster(id uint) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := holdCluster(tx, id); err != nil {
+			return err
+		}
+		in := &Store{db: tx}
+		if n, err := in.CountServersByCluster(id); err != nil {
+			return err
+		} else if n > 0 {
+			return ErrClusterHasServers
+		}
+		transferring, err := in.ListServersWithTransfer()
+		if err != nil {
+			return err
+		}
+		for i := range transferring {
+			if t := transferring[i].Transfer; t != nil && (t.SourceCluster == id || t.TargetCluster == id) {
+				return ErrClusterInTransfer
+			}
+		}
 		if err := tx.Where("cluster_id = ?", id).Delete(&models.SourceCleanup{}).Error; err != nil {
 			return err
 		}

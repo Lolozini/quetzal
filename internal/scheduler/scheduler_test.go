@@ -533,6 +533,9 @@ func TestScheduledStartSkippedDuringTransfer(t *testing.T) {
 	st := testStore(t)
 	srv := &models.Server{Slug: "s", Namespace: "ns", DesiredState: models.StateStopped}
 	_ = st.CreateServer(srv)
+	if err := st.DB().Create(&models.Cluster{ID: 2, Slug: "there", Name: "there"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.BeginServerTransfer(srv.ID, 2, time.Now()); err != nil {
 		t.Fatal(err)
 	}

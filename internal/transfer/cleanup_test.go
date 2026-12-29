@@ -158,6 +158,9 @@ func TestAServerGoesBackOnceItsOldCopyIsGone(t *testing.T) {
 		t.Fatalf("the refusal stopped the server: %+v", s)
 	}
 	// It goes elsewhere: the old copy waits for that move to end.
+	if err := h.st.DB().Create(&models.Cluster{ID: 3, Slug: "third", Name: "third"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	if _, err := h.st.BeginServerTransfer(h.srv.ID, 3, time.Now()); err != nil {
 		t.Fatal(err)
 	}

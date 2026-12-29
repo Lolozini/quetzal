@@ -55,6 +55,9 @@ func TestDeleteBackupRefusesTheTransferRecords(t *testing.T) {
 		}
 	}
 
+	if err := st.DB().Create(&models.Cluster{ID: reload().ClusterID + 1, Slug: "there", Name: "there"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.BeginServerTransfer(created.ID, reload().ClusterID+1, time.Now()); err != nil {
 		t.Fatalf("begin transfer: %v", err)
 	}
