@@ -2,6 +2,7 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -236,14 +237,15 @@ type hostAddrs struct {
 
 // lookup resolves a host's name -- a database host's, the backup target's, the
 // panel's -- through a short cache. A name that does not resolve gives no way
-// through, and is said in the log.
+// through, and is said in the log. A lookup that fails otherwise, as when the
+// DNS server restarts, says nothing of the host: the addresses known last stand.
 func (r *Reconciler) lookup(host string) []net.IP {
 	r.lookupMu.Lock()
-	if a, ok := r.lookups[host]; ok && time.Now().Before(a.expires) {
-		r.lookupMu.Unlock()
-		return a.ips
-	}
+	known, ok := r.lookups[host]
 	r.lookupMu.Unlock()
+	if ok && time.Now().Before(known.expires) {
+		return known.ips
+	}
 
 	resolve := r.Resolve
 	if resolve == nil {
@@ -254,7 +256,11 @@ func (r *Reconciler) lookup(host string) []net.IP {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	ips, err := resolve(ctx, host)
-	if err != nil {
+	var said *net.DNSError
+	if err != nil && len(known.ips) > 0 && !(errors.As(err, &said) && said.IsNotFound) {
+		log.Printf("host %q could not be looked up, its last known addresses stand: %v", host, err)
+		ips = known.ips
+	} else if err != nil {
 		log.Printf("host %q does not resolve, so no pod of a server can reach it: %v", host, err)
 		ips = nil
 	}

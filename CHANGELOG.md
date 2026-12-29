@@ -42,6 +42,9 @@ releases may include breaking changes).
   lose them all, and the server ran on the game's default port. A conditional
   replacement is not supported, and leaves its key as it is. Import such an
   egg again to get its files.
+- A DNS server that does not answer for a moment no longer cuts the servers
+  off from a database host, or the backups from a store, named by a private
+  name.
 
 ## [0.23.0] - 2026-12-24
 
