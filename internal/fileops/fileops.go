@@ -543,11 +543,40 @@ func renameNew(r *os.Root, from, to string) error {
 		return err
 	}
 	defer dst.Close()
-	err = unix.Renameat2(int(src.Fd()), filepath.Base(from), int(dst.Fd()), filepath.Base(to), unix.RENAME_NOREPLACE)
+	a, b := filepath.Base(from), filepath.Base(to)
+	err = renameat2(int(src.Fd()), a, int(dst.Fd()), b, unix.RENAME_NOREPLACE)
+	// NFS and CephFS know no rename that replaces nothing.
+	if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOSYS) || errors.Is(err, syscall.EOPNOTSUPP) {
+		err = renameByLink(r, src, dst, a, b, to)
+	}
 	if errors.Is(err, syscall.EEXIST) {
-		return bad("%s already exists", filepath.Base(to))
+		return bad("%s already exists", b)
 	}
 	return err
+}
+
+// renameat2 is a variable for the tests, on volumes that all know it.
+var renameat2 = unix.Renameat2
+
+// renameByLink renames a to b where the volume cannot refuse to replace. A
+// second link to a file is refused when the name is taken, whoever took it, and
+// the first then goes. What takes no link, a directory above all, is renamed
+// right after a last look: the most a directory can replace is an empty one.
+func renameByLink(r *os.Root, src, dst *os.File, a, b, to string) error {
+	err := unix.Linkat(int(src.Fd()), a, int(dst.Fd()), b, 0)
+	if err == nil {
+		if err = unix.Unlinkat(int(src.Fd()), a, 0); err != nil {
+			_ = unix.Unlinkat(int(dst.Fd()), b, 0)
+		}
+		return err
+	}
+	if errors.Is(err, syscall.EEXIST) || errors.Is(err, syscall.ENOENT) {
+		return err
+	}
+	if err := available(r, to); err != nil {
+		return err
+	}
+	return unix.Renameat(int(src.Fd()), a, int(dst.Fd()), b)
 }
 
 func list(r *os.Root, name string, out io.Writer) error {

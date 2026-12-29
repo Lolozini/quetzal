@@ -94,6 +94,8 @@ releases may include breaking changes).
 - Choosing again a file whose upload was cut no longer starts it over when the
   panel cannot be reached at that moment: what was sent is kept for the next
   try.
+- Renaming, moving and compressing files works on NFS and CephFS volumes, over
+  SFTP as in the panel, and still never replaces a file that has the new name.
 
 ## [0.23.0] - 2026-12-24
 
