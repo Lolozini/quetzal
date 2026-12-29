@@ -92,6 +92,10 @@ releases may include breaking changes).
   it. It offers the download instead, and *Save* waits for a change.
 - A file slow to open in the file manager no longer replaces what was typed in
   the editor since.
+- *Save variables* only sends the variables changed on the page. It sent them
+  all, which put back over someone else's change the values the page had read,
+  and was refused as a whole when the template no longer offered the value of
+  one.
 
 ## [0.23.0] - 2026-12-24
 

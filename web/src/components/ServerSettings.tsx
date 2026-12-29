@@ -535,17 +535,20 @@ function Variables({
 }) {
   const fieldId = useId();
   const { t } = useT();
-  // Seed each field: current value, else the variable default. Secrets start
-  // blank (their value isn't returned); blank means "keep the stored secret".
-  const [values, setValues] = useState<Record<string, string>>(() => {
-    const v: Record<string, string> = {};
-    for (const x of vars) v[x.envVariable] = x.secret ? "" : (env[x.envVariable] ?? x.default ?? "");
-    return v;
-  });
-  // Baseline for the dirty check: the values as last seeded/saved. The restart
-  // hint shows only while there are unsaved edits.
-  const [saved, setSaved] = useState(values);
-  const dirty = Object.keys(values).some((k) => values[k] !== saved[k]);
+  // Each field shows the current value, else the variable's default. A hidden one
+  // is blank (its value isn't returned): blank keeps what is stored.
+  const current: Record<string, string> = {};
+  for (const x of vars) current[x.envVariable] = x.secret ? "" : (env[x.envVariable] ?? (isHidden(x) ? "" : x.default ?? ""));
+  // Only what was changed here is sent: the rest may have been changed elsewhere
+  // since, or hold a value the template no longer offers.
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const changed = Object.fromEntries(Object.entries(edits).filter(([k, v]) => k in current && v !== current[k]));
+  const values = { ...current, ...changed };
+  const dirty = Object.keys(changed).length > 0;
+  const edit = (k: string, v: string) => {
+    setEdits({ ...edits, [k]: v });
+    setMsg("");
+  };
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -575,8 +578,11 @@ function Variables({
           <label htmlFor={`${fieldId}-variable-${v.envVariable}`}>{v.name || v.envVariable}{v.required ? " *" : ""}</label>
           {v.description && <p id={`${fieldId}-variable-help-${v.envVariable}`} className="muted" style={{ margin: "2px 0" }}>{v.description}</p>}
           {v.type === "enum" && v.options?.length ? (
-            <select aria-describedby={!!v.description ? `${fieldId}-variable-help-${v.envVariable}` : undefined} id={`${fieldId}-variable-${v.envVariable}`} value={values[v.envVariable]} onChange={(e) => setValues({ ...values, [v.envVariable]: e.target.value })}>
-              {!values[v.envVariable] && isHidden(v) && <option value="">{t("•••••• (leave blank to keep)")}</option>}
+            <select aria-describedby={!!v.description ? `${fieldId}-variable-help-${v.envVariable}` : undefined} id={`${fieldId}-variable-${v.envVariable}`} value={values[v.envVariable]} onChange={(e) => edit(v.envVariable, e.target.value)}>
+              {isHidden(v) && <option value="">{t("•••••• (leave blank to keep)")}</option>}
+              {!isHidden(v) && !v.options.includes(current[v.envVariable]) && (
+                <option value={current[v.envVariable]}>{t("{value} (no longer offered)", { value: current[v.envVariable] || "—" })}</option>
+              )}
               {v.options.map((o) => <option key={o} value={o}>{o}</option>)}
             </select>
           ) : (
@@ -585,14 +591,14 @@ function Variables({
               value={values[v.envVariable]}
               placeholder={isHidden(v) ? t("•••••• (leave blank to keep)") : v.default}
               autoComplete={v.secret ? "new-password" : "off"}
-              onChange={(e) => setValues({ ...values, [v.envVariable]: e.target.value })}
+              onChange={(e) => edit(v.envVariable, e.target.value)}
             />
           )}
         </div>
       ))}
       {msg && <div className="notice">{msg}</div>}
       {error && <div className="error" role="alert">{error}</div>}
-      <button className="primary" style={{ marginTop: 8 }} disabled={busy}>{busy ? t("Saving…") : t("Save variables")}</button>
+      <button className="primary" style={{ marginTop: 8 }} disabled={busy || !dirty}>{busy ? t("Saving…") : t("Save variables")}</button>
     </form>
   );
 }
