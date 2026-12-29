@@ -98,24 +98,30 @@ function internalAddress(s: Server): string {
 // proxy, which then need not be on the internet at all.
 function ReachesForm({ server, onSaved }: { server: Server; onSaved: (s: Server) => void }) {
   const { t } = useT();
-  const [others, setOthers] = useState<Server[]>([]);
+  // null until they are known: until then nothing can be said of a linked one.
+  const [others, setOthers] = useState<Server[] | null>(null);
+  const [unread, setUnread] = useState("");
   const [chosen, setChosen] = useState<string[]>(server.reaches ?? []);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
+    let live = true;
+    setUnread("");
     api.servers()
-      .then((ss) => setOthers(ss.filter((s) => s.id !== server.id && (s.clusterId ?? 0) === (server.clusterId ?? 0))))
-      .catch(() => {});
-  }, [server.id, server.clusterId]);
+      .then((ss) => { if (live) setOthers(ss.filter((s) => s.id !== server.id && (s.clusterId ?? 0) === (server.clusterId ?? 0))); })
+      .catch((err) => { if (live) setUnread(errorMessage(err, t)); });
+    return () => { live = false; };
+  }, [server.id, server.clusterId, t]);
   // Polls decode a fresh array; only a change to the saved set resets the draft.
   const savedKey = JSON.stringify([...(server.reaches ?? [])].sort());
   useEffect(() => setChosen(JSON.parse(savedKey) as string[]), [server.id, savedKey]);
 
   const saved = server.reaches ?? [];
   const dirty = chosen.length !== saved.length || chosen.some((s) => !saved.includes(s));
-  // A server reached before it was deleted is still listed, to be let go.
-  const gone = saved.filter((slug) => !others.some((s) => s.slug === slug));
+  // A linked server that the account is not shown: deleted, and to be let go, or
+  // another's, which this one may well be a proxy for.
+  const unseen = saved.filter((slug) => !others?.some((s) => s.slug === slug));
 
   function toggle(slug: string, on: boolean) {
     setChosen((c) => (on ? [...c, slug] : c.filter((s) => s !== slug)));
@@ -143,7 +149,9 @@ function ReachesForm({ server, onSaved }: { server: Server; onSaved: (s: Server)
       <p className="muted">
         {t("A game server cannot reach the others inside the cluster. Choose the ones this server may reach, such as the servers behind a Velocity or BungeeCord proxy: they then need not be exposed at all, and the proxy uses the address shown next to each.")}
       </p>
-      {others.length === 0 && gone.length === 0 ? (
+      {!others ? (
+        unread ? <div className="error" role="alert">{unread}</div> : <p className="muted">{t("Loading…")}</p>
+      ) : others.length === 0 && unseen.length === 0 ? (
         <p className="muted">{t("No other server runs on this cluster.")}</p>
       ) : (
         <>
@@ -159,10 +167,10 @@ function ReachesForm({ server, onSaved }: { server: Server; onSaved: (s: Server)
               {internalAddress(s) && <code className="muted">{internalAddress(s)}</code>}
             </label>
           ))}
-          {gone.map((slug) => (
+          {unseen.map((slug) => (
             <label key={slug} className="row" style={{ gap: 6, width: "auto" }}>
               <input type="checkbox" style={{ width: "auto" }} checked={chosen.includes(slug)} onChange={(e) => toggle(slug, e.target.checked)} />
-              <span className="muted">{t("{slug} (deleted)", { slug })}</span>
+              <span className="muted">{t("{slug} (deleted, or not visible to you)", { slug })}</span>
             </label>
           ))}
           <button className="primary" style={{ marginTop: 8 }} onClick={save} disabled={busy || !dirty}>
@@ -559,9 +567,9 @@ function Variables({
     setError("");
     setBusy(true);
     try {
-      const s = await api.setServerEnv(serverId, values);
+      const s = await api.setServerEnv(serverId, changed);
       onSaved(s);
-      setSaved(values);
+      setEdits({});
       setMsg(t("Variables saved."));
     } catch (err) {
       setError(errorMessage(err, t));

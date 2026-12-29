@@ -96,6 +96,9 @@ releases may include breaking changes).
   all, which put back over someone else's change the values the page had read,
   and was refused as a whole when the template no longer offered the value of
   one.
+- A linked server that a subuser cannot see is no longer listed as deleted under
+  *Reachable servers*, nor refused when they save the list, which left them only
+  to cut it off from its proxy. Links to deleted servers go with the next save.
 
 ## [0.23.0] - 2026-12-24
 

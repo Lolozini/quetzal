@@ -1440,12 +1440,13 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 		s.auditNote(r, srv.ID, "server.sftp", onOff(req.SFTP.Enabled, "true", "false"))
 	}
 	if req.Reaches != nil {
-		slugs, herr := s.checkReaches(r, srv, *req.Reaches)
+		slugs, held, herr := s.checkReaches(r, srv, *req.Reaches)
 		if herr != nil {
 			writeErr(w, herr.code, herr.err)
 			return
 		}
-		if err := s.Store.UpdateServerReaches(srv.ID, slugs); err != nil {
+		slugs, err := s.Store.UpdateServerReaches(srv.ID, slugs, held)
+		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -1462,7 +1463,8 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 		s.audit(r, srv.ID, "server.reaches", strings.Join(slugs, ", "))
 		// An access that ended between the check and the write did not see
 		// these links.
-		if u, err := s.resolveCurrentUser(r, false); err != nil || !s.mayReach(u, slugs) {
+		theirs := slices.DeleteFunc(slices.Clone(slugs), func(slug string) bool { return slices.Contains(held, slug) })
+		if u, err := s.resolveCurrentUser(r, false); err != nil || !s.mayReach(u, theirs) {
 			s.closeLinksFrom(r, srv)
 			if again, err := s.Store.GetServer(srv.ID); err == nil {
 				srv.Reaches = again.Reaches

@@ -1,13 +1,16 @@
 package api
 
 import (
+	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/lolozini/quetzal/internal/apierr"
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/note"
+	"github.com/lolozini/quetzal/internal/store"
 )
 
 // maxReaches bounds the servers one server may reach: a proxy in front of a
@@ -15,7 +18,8 @@ import (
 const maxReaches = 32
 
 // checkReaches validates the servers srv is to reach (models.Server.Reaches)
-// and returns their slugs, deduplicated.
+// and returns their slugs, deduplicated, and among them those only held: linked
+// already, to a server the caller may not change.
 //
 // A game server cannot reach another inside the cluster, so a proxy such as
 // Velocity could only be joined to its servers through the internet, where the
@@ -23,10 +27,14 @@ const maxReaches = 32
 // joined directly. Letting one server reach another opens the second to code
 // running in the first, so the caller must be able to change both, and they
 // must share a cluster: a NetworkPolicy does not cross one.
-func (s *Server) checkReaches(r *http.Request, srv *models.Server, want []string) ([]string, *httpErr) {
+//
+// A link that is there is not theirs to open, so it asks nothing of them: a
+// subuser could not save any change without cutting a proxy off from the servers
+// they do not see. One to a server that is gone is let go.
+func (s *Server) checkReaches(r *http.Request, srv *models.Server, want []string) (slugs, held []string, _ *httpErr) {
 	u := userFrom(r.Context())
 	seen := map[string]bool{}
-	slugs := make([]string, 0, len(want))
+	slugs = make([]string, 0, len(want))
 	for _, slug := range want {
 		slug = strings.TrimSpace(slug)
 		if slug == "" || seen[slug] {
@@ -34,24 +42,36 @@ func (s *Server) checkReaches(r *http.Request, srv *models.Server, want []string
 		}
 		seen[slug] = true
 		if slug == srv.Slug {
-			return nil, &httpErr{http.StatusBadRequest, apierr.New("server_reaches_itself", "a server does not need to reach itself")}
+			return nil, nil, &httpErr{http.StatusBadRequest, apierr.New("server_reaches_itself", "a server does not need to reach itself")}
 		}
 		target, err := s.Store.GetServerBySlug(slug)
+		if slices.Contains(srv.Reaches, slug) {
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, nil, &httpErr{http.StatusInternalServerError, err}
+			}
+			if !s.can(u, target, models.PermSettings) {
+				slugs, held = append(slugs, slug), append(held, slug)
+				continue
+			}
+		}
 		if err != nil || !s.can(u, target, models.PermView) {
-			return nil, &httpErr{http.StatusBadRequest, apierr.Newf("reach_server_unknown", apierr.Params{"server": slug}, "no server %q", slug)}
+			return nil, nil, &httpErr{http.StatusBadRequest, apierr.Newf("reach_server_unknown", apierr.Params{"server": slug}, "no server %q", slug)}
 		}
 		if !s.can(u, target, models.PermSettings) {
-			return nil, &httpErr{http.StatusForbidden, apierr.Newf("reach_not_allowed", apierr.Params{"server": slug}, "you cannot change the settings of %q, so you cannot open it to another server", slug)}
+			return nil, nil, &httpErr{http.StatusForbidden, apierr.Newf("reach_not_allowed", apierr.Params{"server": slug}, "you cannot change the settings of %q, so you cannot open it to another server", slug)}
 		}
 		if target.ClusterID != srv.ClusterID {
-			return nil, &httpErr{http.StatusBadRequest, apierr.Newf("reach_other_cluster", apierr.Params{"server": slug}, "%q runs on another cluster; servers reach each other only inside one", slug)}
+			return nil, nil, &httpErr{http.StatusBadRequest, apierr.Newf("reach_other_cluster", apierr.Params{"server": slug}, "%q runs on another cluster; servers reach each other only inside one", slug)}
 		}
 		slugs = append(slugs, slug)
 	}
 	if len(slugs) > maxReaches {
-		return nil, &httpErr{http.StatusBadRequest, apierr.Newf("reach_too_many", apierr.Params{"max": maxReaches}, "a server may reach at most %d others", maxReaches)}
+		return nil, nil, &httpErr{http.StatusBadRequest, apierr.Newf("reach_too_many", apierr.Params{"max": maxReaches}, "a server may reach at most %d others", maxReaches)}
 	}
-	return slugs, nil
+	return slugs, held, nil
 }
 
 // mayReach reports whether u may change every one of the servers named.

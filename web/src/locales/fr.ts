@@ -886,7 +886,7 @@ export const fr: Record<string, string> = {
   "A game server cannot reach the others inside the cluster. Choose the ones this server may reach, such as the servers behind a Velocity or BungeeCord proxy: they then need not be exposed at all, and the proxy uses the address shown next to each.":
     "Un serveur de jeu ne peut pas joindre les autres à l'intérieur du cluster. Choisissez ceux que ce serveur peut joindre, comme les serveurs derrière un proxy Velocity ou BungeeCord : ils n'ont alors pas besoin d'être exposés, et le proxy utilise l'adresse indiquée à côté de chacun.",
   "No other server runs on this cluster.": "Aucun autre serveur ne tourne sur ce cluster.",
-  "{slug} (deleted)": "{slug} (supprimé)",
+  "{slug} (deleted, or not visible to you)": "{slug} (supprimé, ou non visible pour vous)",
   "{value} (no longer offered)": "{value} (n'est plus proposé)",
   "Saved: it applies within a few seconds, without a restart.": "Enregistré : cela s'applique en quelques secondes, sans redémarrage.",
   "Only the displayed name changes: the server's address and ID stay the same.":
