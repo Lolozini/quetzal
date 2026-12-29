@@ -49,6 +49,8 @@ releases may include breaking changes).
   wakes it once the panel is back: only their first packet asked.
 - The first command typed in the console after its server restarted reaches
   the game. It was lost.
+- An archive of a folder a running server writes to is made with the files
+  there are: one deleted or shortened meanwhile stopped it.
 
 ## [0.23.0] - 2026-12-24
 

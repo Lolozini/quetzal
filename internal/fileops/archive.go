@@ -46,6 +46,13 @@ func writeArchive(root *os.Root, names []string, bases []string, out io.Writer) 
 	return nil
 }
 
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
 func writeArchiveEntry(root *os.Root, name, base string, tw *tar.Writer) (err error) {
 	info, err := root.Lstat(name)
 	if err != nil {
@@ -92,14 +99,19 @@ func writeArchiveEntry(root *os.Root, name, base string, tw *tar.Writer) (err er
 		return err
 	}
 	if !info.IsDir() {
-		_, err = io.CopyN(tw, file, info.Size())
+		// The header has told its size: a file cut since is filled up with
+		// zeros, as GNU tar does.
+		n, err := io.CopyN(tw, file, info.Size())
+		if errors.Is(err, io.EOF) {
+			_, err = io.CopyN(tw, zeros{}, info.Size()-n)
+		}
 		return err
 	}
 	for {
 		entries, readErr := file.ReadDir(128)
 		for _, entry := range entries {
-			if err = writeArchiveEntry(root, filepath.Join(name, entry.Name()), path.Join(base, entry.Name()), tw); err != nil {
-				return err
+			if err = writeArchiveEntry(root, filepath.Join(name, entry.Name()), path.Join(base, entry.Name()), tw); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err // one gone since the folder was read is left out
 			}
 		}
 		if errors.Is(readErr, io.EOF) {
