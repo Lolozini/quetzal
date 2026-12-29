@@ -411,7 +411,7 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 	req.Name = name
 	tmpl, err := s.Store.GetTemplateBySlug(req.Template)
 	if err != nil {
-		writeCode(w, http.StatusBadRequest, "template_unknown", "unknown template")
+		writeRequestError(w, unlessFailed(err, apierr.New("template_unknown", "unknown template")))
 		return
 	}
 	// The display name is a free, non-unique label (duplicates allowed, like
@@ -528,7 +528,7 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 	// Resolve the target cluster (default: the local / in-cluster cluster).
 	clusterID, err := s.resolveCluster(req.Cluster)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		writeRequestError(w, err)
 		return
 	}
 	// storageClass is admin-controlled per cluster, not chosen by tenants: take
@@ -639,7 +639,7 @@ func (s *Server) resolveCluster(slug string) (uint, error) {
 	}
 	c, err := s.Store.GetClusterBySlug(slug)
 	if err != nil {
-		return 0, apierr.Newf("cluster_unknown", apierr.Params{"cluster": slug}, "unknown cluster %q", slug)
+		return 0, unlessFailed(err, apierr.Newf("cluster_unknown", apierr.Params{"cluster": slug}, "unknown cluster %q", slug))
 	}
 	return c.ID, nil
 }
@@ -1650,7 +1650,7 @@ func (s *Server) handleReinstallServer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if target, err = s.Store.GetTemplateBySlug(req.Template); err != nil {
-			writeCode(w, http.StatusBadRequest, "template_unknown", "unknown template")
+			writeRequestError(w, unlessFailed(err, apierr.New("template_unknown", "unknown template")))
 			return
 		}
 	} else if len(req.Env) > 0 {

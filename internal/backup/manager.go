@@ -291,6 +291,7 @@ func (m *Manager) processPending(ctx context.Context) {
 			continue
 		}
 		if !claimed {
+			m.dropCredentials(ctx, cs, srv.Namespace, b)
 			continue
 		}
 		b.Phase, b.JobName = models.BackupRunning, JobName(p)
@@ -778,6 +779,19 @@ func (m *Manager) processCleanup(ctx context.Context) {
 			continue
 		}
 		m.cleanupFinished(ctx, clients.Clientset, srv.Namespace, b)
+	}
+}
+
+// dropCredentials removes the Secret made for an operation that was called off
+// before its Job: nothing else would, until the server's next operation. One
+// that is still there and not over keeps it.
+func (m *Manager) dropCredentials(ctx context.Context, cs kubernetes.Interface, ns string, b *models.Backup) {
+	now, err := m.Store.GetBackup(b.ID)
+	if gone := errors.Is(err, store.ErrNotFound); !gone && (err != nil || now.Phase != models.BackupFailed) {
+		return
+	}
+	if err := cleanup(ctx, cs, ns, &models.Backup{ID: b.ID}); err != nil {
+		log.Printf("backup %d: remove the credentials of a cancelled operation: %v", b.ID, err)
 	}
 }
 

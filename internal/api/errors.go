@@ -89,6 +89,37 @@ func writeCode(w http.ResponseWriter, status int, code, msg string) {
 	writeErr(w, status, apierr.New(code, msg))
 }
 
+// writeMissing answers a lookup that gave nothing to work on: what was asked for
+// is said not to exist only when the database says so. One that did not answer
+// is a failure of the panel's.
+func writeMissing(w http.ResponseWriter, err error, code, msg string) {
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeCode(w, http.StatusNotFound, code, msg)
+}
+
+// unlessFailed is refusal, for a request that names something the database does
+// not have, or the failure of the lookup itself.
+func unlessFailed(err, refusal error) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return refusal
+	}
+	return err
+}
+
+// writeRequestError answers what kept a request from being understood: 400 for a
+// refusal, which has a code of its own, 500 for a failure of the panel's.
+func writeRequestError(w http.ResponseWriter, err error) {
+	var refusal *apierr.Error
+	if errors.As(err, &refusal) {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeError(w, http.StatusInternalServerError, err.Error())
+}
+
 // writeErr answers err, with the code it carries.
 func writeErr(w http.ResponseWriter, status int, err error) {
 	writeErrWith(w, status, err, nil)

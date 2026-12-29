@@ -164,7 +164,11 @@ func TestBackupTargetPeers(t *testing.T) {
 		if err := st.SaveBackupConfig(&models.BackupConfig{Endpoint: c.endpoint, Bucket: "b", UseSSL: c.ssl}, "ak", "sk", "pw"); err != nil {
 			t.Fatalf("backup config: %v", err)
 		}
-		np := BuildJobsNetworkPolicy(&models.Server{Namespace: "ns"}, r.backupTargetPeers())
+		target, err := r.backupTargetPeers()
+		if err != nil {
+			t.Fatal(err)
+		}
+		np := BuildJobsNetworkPolicy(&models.Server{Namespace: "ns"}, target)
 		if c.cidr == "" {
 			if len(np.Spec.Egress) != 2 {
 				t.Errorf("%s: got rules of its own: %+v", c.endpoint, np.Spec.Egress)

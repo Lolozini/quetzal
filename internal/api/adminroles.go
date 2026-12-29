@@ -221,8 +221,11 @@ func (s *Server) handleSetUserAdminRole(w http.ResponseWriter, r *http.Request) 
 		}
 		if req.RoleID != nil {
 			role, err := tx.GetAdminRole(*req.RoleID)
-			if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
 				return &httpErr{http.StatusBadRequest, apierr.New("role_unknown", "no such role")}
+			}
+			if err != nil {
+				return err
 			}
 			detail = note.Text(target.Username + ": " + role.Name)
 		}

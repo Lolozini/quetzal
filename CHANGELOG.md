@@ -153,6 +153,17 @@ releases may include breaking changes).
   could, and the user list did not show it.
 - A file with Windows line endings keeps them when it is saved from the file
   manager's editor, which turned them all into Unix ones.
+- A backup no longer stays unfinished, with every operation of its server
+  behind it, because an older one's Job could not be cleaned up, on a cluster
+  that is gone for instance: the retention passes over that one.
+- Cancelling a backup or a restore as it starts no longer leaves its Secret,
+  with the backup target's credentials, in the server's namespace until the
+  next operation.
+- A database that does not answer for a moment no longer closes the backup
+  Jobs' way to a backup target on a private address.
+- The API no longer answers that an upload, a database, a key, an invitation,
+  a template or an account does not exist when the database failed to answer:
+  it is a 500, and the request can be made again.
 
 ## [0.23.0] - 2026-12-24
 

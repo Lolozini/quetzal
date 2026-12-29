@@ -191,7 +191,7 @@ func (s *Server) uploadContext(w http.ResponseWriter, r *http.Request) (up *mode
 	}
 	up, err := s.Store.GetUpload(r.PathValue("uid"), srv.ID, userFrom(r.Context()).ID)
 	if err != nil || !up.ExpiresAt.After(time.Now()) {
-		writeCode(w, http.StatusNotFound, "upload_not_found", "no such upload; it may have expired")
+		writeMissing(w, err, "upload_not_found", "no such upload; it may have expired")
 		return nil, nil, "", nil, nil, "", false
 	}
 	return up, srv, root, cs, cfg, pod, true

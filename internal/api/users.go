@@ -774,7 +774,7 @@ func (s *Server) handleGrantAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	target, err := s.Store.GetUserByUsername(strings.TrimSpace(req.Username))
 	if err != nil {
-		writeCode(w, http.StatusNotFound, "user_not_found", "no such user")
+		writeMissing(w, err, "user_not_found", "no such user")
 		return
 	}
 	if target.ID == srv.OwnerID {
