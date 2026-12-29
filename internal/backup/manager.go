@@ -80,22 +80,27 @@ func (m *Manager) Process(ctx context.Context) {
 
 // busyServers is the set of servers with an operation already holding their
 // restic repository lock: a Running backup/restore, or a snapshot deletion whose
-// Job is live. Nothing else for that server may start until it clears.
-func (m *Manager) busyServers() map[uint]bool {
+// Job is live. Nothing else for that server may start until it clears, nor for
+// any server while they cannot be read.
+func (m *Manager) busyServers() (map[uint]bool, error) {
+	run, err := m.Store.ListBackupsByPhase(models.BackupRunning)
+	if err != nil {
+		return nil, err
+	}
+	del, err := m.Store.ListBackupsByPhase(models.BackupDeleting)
+	if err != nil {
+		return nil, err
+	}
 	busy := map[uint]bool{}
-	if run, _ := m.Store.ListBackupsByPhase(models.BackupRunning); run != nil {
-		for i := range run {
-			busy[run[i].ServerID] = true
+	for i := range run {
+		busy[run[i].ServerID] = true
+	}
+	for i := range del {
+		if del[i].JobName != "" {
+			busy[del[i].ServerID] = true
 		}
 	}
-	if del, _ := m.Store.ListBackupsByPhase(models.BackupDeleting); del != nil {
-		for i := range del {
-			if del[i].JobName != "" {
-				busy[del[i].ServerID] = true
-			}
-		}
-	}
-	return busy
+	return busy, nil
 }
 
 func (m *Manager) now() time.Time {
@@ -115,6 +120,10 @@ func (m *Manager) processPending(ctx context.Context) {
 	var access, secret, pass string
 	var unusable note.Note
 	cfg, err := m.Store.GetBackupConfig()
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		log.Printf("backup: read the target, retrying: %v", err)
+		return
+	}
 	if err != nil {
 		unusable = note.New("backups_not_configured", "backups are not configured")
 	} else if access, secret, pass, err = m.Store.BackupSecrets(cfg); err != nil {
@@ -123,7 +132,11 @@ func (m *Manager) processPending(ctx context.Context) {
 	// Serialize per server: never run two operations for the same server at once
 	// (they would contend on that server's restic repository lock, or load a
 	// database a backup is dumping).
-	busy := m.busyServers()
+	busy, err := m.busyServers()
+	if err != nil {
+		log.Printf("backup: read what is under way, retrying: %v", err)
+		return
+	}
 	for i := range pend {
 		b := &pend[i]
 		// One operation of a server is looked at, however many wait behind it.
@@ -132,6 +145,11 @@ func (m *Manager) processPending(ctx context.Context) {
 		}
 		srv, mine, err := m.server(b)
 		if !mine {
+			busy[b.ServerID] = true
+			continue
+		}
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			log.Printf("backup %d: read its server, retrying: %v", b.ID, err)
 			busy[b.ServerID] = true
 			continue
 		}
@@ -626,7 +644,11 @@ func (m *Manager) processDeleting(ctx context.Context) {
 	unreachable := func(b *models.Backup) bool {
 		return cfgErr != nil || cfg == nil || (b.Target != "" && b.Target != TargetID(cfg))
 	}
-	busy := m.busyServers()
+	busy, err := m.busyServers()
+	if err != nil {
+		log.Printf("backup: read what is under way, retrying: %v", err)
+		return
+	}
 	for i := range del {
 		b := &del[i]
 		srv, mine, err := m.server(b)

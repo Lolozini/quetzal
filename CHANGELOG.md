@@ -81,6 +81,9 @@ releases may include breaking changes).
 - A server whose backup cannot be deleted from the backup target can be moved
   to another cluster. The deletion waits for the end of the move, and is tried
   again from there.
+- A backup, a restore or a database import that is waiting its turn no longer
+  fails when the panel's database misses one read, and none starts beside
+  another one of the same server at such a moment: it waits for the next pass.
 
 ## [0.23.0] - 2026-12-24
 
