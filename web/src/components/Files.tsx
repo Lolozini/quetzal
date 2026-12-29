@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { api, FileEntry, errorMessage } from "../api";
 import { useT, formatWhen } from "../i18n";
-import { decodeText } from "../text";
+import { decodeText, keepLineEndings, plainLineEndings } from "../text";
 import { forgetUpload, sendInPieces, UploadTarget } from "../upload";
 
 const EDIT_MAX = 1 << 20; // 1 MiB: larger files are download-only
@@ -25,7 +25,9 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
   const [busy, setBusy] = useState(false);
   // Only a write in flight holds the editor: a listing refresh must not.
   const [saving, setSaving] = useState(false);
-  const [editing, setEditing] = useState<{ path: string; content: string } | null>(null);
+  // content is what the text field holds, onDisk the file as it was last read or
+  // written: the field knows no line ending but its own.
+  const [editing, setEditing] = useState<{ path: string; content: string; onDisk: string } | null>(null);
   const [saved, setSaved] = useState("");
   // The file last opened, when the editor cannot hold it.
   const [notText, setNotText] = useState("");
@@ -122,14 +124,15 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
     setError("");
     setNotText("");
     try {
-      const content = decodeText(await api.readFile(id, p));
+      const onDisk = decodeText(await api.readFile(id, p));
       if (n !== edits.current) return;
-      if (content === null) {
+      if (onDisk === null) {
         setEditing(null);
         setNotText(p);
         return;
       }
-      setEditing({ path: p, content });
+      const content = plainLineEndings(onDisk);
+      setEditing({ path: p, content, onDisk });
       setOriginal(content);
       setSaved("");
     } catch (err) {
@@ -143,7 +146,9 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
     setSaving(true);
     setError("");
     try {
-      await api.writeFile(id, editing.path, editing.content);
+      const onDisk = keepLineEndings(editing.onDisk, editing.content);
+      await api.writeFile(id, editing.path, onDisk);
+      setEditing({ ...editing, onDisk });
       setOriginal(editing.content);
       setSaved(t("Saved."));
     } catch (err) {
@@ -172,7 +177,7 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
       changed();
       if (n !== edits.current) return;
       setNotText("");
-      setEditing({ path: p, content: "" });
+      setEditing({ path: p, content: "", onDisk: "" });
       setOriginal("");
       setSaved("");
     } catch (e) {

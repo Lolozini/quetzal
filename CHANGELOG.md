@@ -151,6 +151,8 @@ releases may include breaking changes).
   account or reset its two-factor authentication, which were refused.
 - Administrators see and set an account's CPU quota, in cores: only the API
   could, and the user list did not show it.
+- A file with Windows line endings keeps them when it is saved from the file
+  manager's editor, which turned them all into Unix ones.
 
 ## [0.23.0] - 2026-12-24
 

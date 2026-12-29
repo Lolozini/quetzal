@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { open, refusal } from "./browser.mjs";
+import { load } from "./harness.mjs";
 
 const dir = (name) => ({ name, size: 0, mtime: 0, dir: true });
 const file = (name, size = 10) => ({ name, size, mtime: 0, dir: false });
@@ -126,4 +127,32 @@ test("typing in the open file gives up the one asked for before", async (t) => {
   await page.fill("textarea", "fast, and mine");
   await page.settle(() => slow.resolve(new Response("slow")));
   assert.equal(page.get("textarea").value, "fast, and mine");
+});
+
+test("a file saved from the editor keeps its line endings", async (t) => {
+  let disk = "motd=hi\r\nport=1\r\nseed=2\r\n";
+  const page = await files(t, (method, route, path, body) =>
+    method === "PUT" ? void (disk = body) : route === "/content" ? new Response(disk) : [file("a.cfg")]);
+  await page.open("a.cfg");
+  assert.equal(page.get("textarea").value, "motd=hi\nport=1\nseed=2\n");
+  await page.fill("textarea", "motd=hi\nport=9\nmore=3\nseed=2\n");
+  await page.click("button.primary");
+  assert.equal(disk, "motd=hi\r\nport=9\r\nmore=3\r\nseed=2\r\n");
+  // A second save goes from what the first wrote.
+  await page.fill("textarea", "motd=hi\nport=9\nmore=3\nseed=2\nlast");
+  // What was typed and taken back leaves nothing to save.
+  await page.fill("textarea", "motd=hi\nport=9\nmore=3\nseed=2\n");
+  assert.equal(page.get("button.primary").disabled, true);
+  await page.fill("textarea", "port=9\nmore=3\nseed=2\nlast");
+  await page.click("button.primary");
+  assert.equal(disk, "port=9\r\nmore=3\r\nseed=2\r\nlast");
+});
+
+test("lines that were not changed keep each their own ending", async (t) => {
+  const [{ keepLineEndings: keep }] = await load(t, "/src/text.ts");
+  assert.equal(keep("a\r\nb\nc\rd\n", "a\nb\nx\nc\nd\n"), "a\r\nb\nx\nc\rd\n");
+  assert.equal(keep("a\nb\n", "a\nc\n"), "a\nc\n");
+  assert.equal(keep("a\r\nb", "a\nb\nc"), "a\r\nb\r\nc");
+  assert.equal(keep("a\r\na\r\na\r\n", "a\na\n"), "a\r\na\r\n");
+  assert.equal(keep("a\r\nb\r\n", ""), "");
 });
