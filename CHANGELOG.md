@@ -33,6 +33,10 @@ releases may include breaking changes).
 - A schedule that waits for its backup goes on when the database does not
   answer for a moment. The chain ended there, and left stopped the server it
   was to start again.
+- A template that declares a variable the panel sets itself (`TZ`, `HOME`,
+  `STARTUP`, `SERVER_PORT`, `SERVER_IP`, `SERVER_MEMORY`) gives servers that
+  start: the cluster refused them. The server's own `TZ` goes before the
+  panel's; for the others, the panel's value stands.
 
 ## [0.23.0] - 2026-12-24
 

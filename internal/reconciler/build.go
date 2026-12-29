@@ -1036,14 +1036,38 @@ func buildEnv(env map[string]string, secretKeys []string) []corev1.EnvVar {
 // values via secretKeyRef) plus the Wings-injected globals that imported eggs
 // assume but never declare as variables.
 func gameEnv(s *models.Server, t *models.Template, secretKeys []string) []corev1.EnvVar {
-	return append(buildEnv(s.Env, secretKeys), wingsEnv(s, t)...)
+	globals := wingsEnv(s, t)
+	if s.Env["TZ"] != "" {
+		// A zone the template lets its server choose goes before the panel's.
+		globals = slices.DeleteFunc(globals, func(e corev1.EnvVar) bool { return e.Name == "TZ" })
+	}
+	return append(buildEnv(s.Env, secretKeys), globals...)
+}
+
+// oneOfEach keeps the last entry of each name. A template may declare a variable
+// that is also one of the globals, and Kubernetes refuses a container that names
+// one twice.
+func oneOfEach(env []corev1.EnvVar) []corev1.EnvVar {
+	last := make(map[string]int, len(env))
+	for i, e := range env {
+		last[e.Name] = i
+	}
+	out := make([]corev1.EnvVar, 0, len(last))
+	for i, e := range env {
+		if last[e.Name] == i {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // literalEnv has Kubernetes give each value as it is written. In a container's
 // env, $(NAME) stands for a variable defined before it, a secret one included,
 // and $$ for one $: a value typed by a user could show a secret of the server,
 // and a password with $$ lost a character. A value with neither is left alone.
+// The list is complete by then, and each name is kept once (oneOfEach).
 func literalEnv(env []corev1.EnvVar) []corev1.EnvVar {
+	env = oneOfEach(env)
 	for i, e := range env {
 		if strings.Contains(e.Value, "$(") || strings.Contains(e.Value, "$$") {
 			env[i].Value = strings.ReplaceAll(e.Value, "$", "$$")
