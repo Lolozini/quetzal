@@ -599,16 +599,30 @@ function InviteSettingsCard({ settings, isSuperadmin }: { settings: SecuritySett
   );
 }
 
+// SettingsUnread stands for a settings form until its values are read. Empty, the
+// form would be saved over them.
+function SettingsUnread({ error, retry }: { error: string; retry: () => void }) {
+  const { t } = useT();
+  if (!error) return <p className="muted">{t("Loading…")}</p>;
+  return (
+    <>
+      <div className="error" role="alert">{error}</div>
+      <button style={{ marginTop: 8 }} onClick={retry}>{t("Retry")}</button>
+    </>
+  );
+}
+
 function NetworkSettingsCard() {
   const fieldId = useId();
   const { t } = useT();
-  const [settings, setSettings] = useState<NetworkSettings>({ endpointHost: "", nodeAddress: "" });
+  const [settings, setSettings] = useState<NetworkSettings | null>(null);
   const [host, setHost] = useState("");
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function load() {
+    setError("");
     try {
       const s = await api.networkSettings();
       setSettings(s);
@@ -643,7 +657,7 @@ function NetworkSettingsCard() {
       <p className="muted">
         {t("Public hostname shown to players in server endpoints and the SFTP connection, instead of the raw node IP. Point a DNS record at your node, then enter it here.")}
       </p>
-      <form onSubmit={save}>
+      {!settings ? <SettingsUnread error={error} retry={load} /> : <form onSubmit={save}>
         <label htmlFor={`${fieldId}-endpoint-host`}>{t("Endpoint hostname (blank = use node IP)")}</label>
         <input aria-describedby={!!settings.nodeAddress ? `${fieldId}-endpoint-help` : undefined} id={`${fieldId}-endpoint-host`} value={host} onChange={(e) => setHost(e.target.value)} placeholder="play.example.com" />
         {settings.nodeAddress && (
@@ -654,7 +668,7 @@ function NetworkSettingsCard() {
         {msg && <div className="notice">{msg}</div>}
         {error && <div className="error" role="alert">{error}</div>}
         <button className="primary" style={{ marginTop: 12 }} disabled={busy}>{busy ? t("Saving…") : t("Save")}</button>
-      </form>
+      </form>}
     </div>
   );
 }
@@ -666,6 +680,7 @@ function EmailSettingsCard() {
     host: "", port: "", username: "", password: "", from: "", replyTo: "", tls: "starttls", publicUrl: "",
   };
   const [form, setForm] = useState<EmailSettingsInput>(empty);
+  const [read, setRead] = useState(false);
   const [hasPassword, setHasPassword] = useState(false);
   const [configured, setConfigured] = useState(false);
   const [testTo, setTestTo] = useState("");
@@ -674,8 +689,10 @@ function EmailSettingsCard() {
   const [busy, setBusy] = useState(false);
 
   async function load() {
+    setError("");
     try {
       const s = await api.emailSettings();
+      setRead(true);
       setConfigured(s.configured);
       setHasPassword(s.hasPassword);
       setForm({
@@ -725,9 +742,9 @@ function EmailSettingsCard() {
       <h2>{t("Email (SMTP)")}</h2>
       <p className="muted">
         {t("Outbound email for self-service password reset.")}{" "}
-        {configured ? t("Currently configured.") : t("Not configured — password reset is disabled.")}
+        {!read ? null : configured ? t("Currently configured.") : t("Not configured — password reset is disabled.")}
       </p>
-      <form onSubmit={save}>
+      {!read ? <SettingsUnread error={error} retry={load} /> : <><form onSubmit={save}>
         <div className="grid2">
           <div><label htmlFor={`${fieldId}-smtp-host`}>{t("SMTP host (blank = disable)")}</label><input id={`${fieldId}-smtp-host`} value={form.host} onChange={set("host")} placeholder="smtp.example.com" /></div>
           <div><label htmlFor={`${fieldId}-smtp-port`}>{t("Port")}</label><input aria-describedby={!!tlsHint(t, form.port, form.tls) ? `${fieldId}-tls-help` : undefined} id={`${fieldId}-smtp-port`} value={form.port} onChange={set("port")} placeholder="587" /></div>
@@ -767,7 +784,7 @@ function EmailSettingsCard() {
       <div className="row" style={{ marginTop: 12 }}>
         <input aria-label={t("test recipient (or your email)")} value={testTo} onChange={(e) => setTestTo(e.target.value)} placeholder={t("test recipient (or your email)")} style={{ flex: 1 }} />
         <button type="button" onClick={test} disabled={!configured}>{t("Send test email")}</button>
-      </div>
+      </div></>}
     </div>
   );
 }

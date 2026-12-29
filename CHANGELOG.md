@@ -99,6 +99,9 @@ releases may include breaking changes).
 - A linked server that a subuser cannot see is no longer listed as deleted under
   *Reachable servers*, nor refused when they save the list, which left them only
   to cut it off from its proxy. Links to deleted servers go with the next save.
+- The network and email settings wait until they are read to be edited. When the
+  read failed, the form was shown empty, and saving it erased the settings, the
+  SMTP password included.
 
 ## [0.23.0] - 2026-12-24
 
