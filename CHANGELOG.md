@@ -51,6 +51,8 @@ releases may include breaking changes).
   the game. It was lost.
 - An archive of a folder a running server writes to is made with the files
   there are: one deleted or shortened meanwhile stopped it.
+- A file saved or sent over another keeps its permissions: a start script
+  stays executable, and a file that only its owner reads stays so.
 
 ## [0.23.0] - 2026-12-24
 

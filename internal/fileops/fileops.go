@@ -359,6 +359,9 @@ func execute(r *os.Root, op string, args []string, in io.Reader, out io.Writer) 
 			return conflict("the upload holds %d of %d bytes", fi.Size(), want)
 		}
 		if op == "upload-finish-file" {
+			if err := keepMode(r, a[1], f); err != nil {
+				return err
+			}
 			return r.Rename(a[0], a[1])
 		}
 		if err := r.MkdirAll(a[1], 0755); err != nil {
@@ -448,6 +451,9 @@ func atomicWrite(r *os.Root, dst, expected string, in io.Reader) error {
 	}
 	defer parent.Remove(tmp)
 	n, err := io.Copy(f, in)
+	if err == nil {
+		err = keepMode(parent, filepath.Base(dst), f)
+	}
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
@@ -464,6 +470,31 @@ func atomicWrite(r *os.Root, dst, expected string, in io.Reader) error {
 		}
 	}
 	return parent.Rename(tmp, filepath.Base(dst))
+}
+
+// keepMode gives f, about to replace name, the permissions of the file there: a
+// script stays executable, and a file only its owner reads stays so. Replacing
+// one of another account changes its owner, who must still read it: it only
+// keeps what it can be run by.
+func keepMode(r *os.Root, name string, f *os.File) error {
+	was, err := r.Lstat(name)
+	if os.IsNotExist(err) || err == nil && !was.Mode().IsRegular() {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	is, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	mode := was.Mode().Perm()
+	a, okA := was.Sys().(*syscall.Stat_t)
+	b, okB := is.Sys().(*syscall.Stat_t)
+	if !okA || !okB || a.Uid != b.Uid {
+		mode = is.Mode().Perm() | mode&0o111
+	}
+	return f.Chmod(mode)
 }
 
 func available(r *os.Root, name string) error {
