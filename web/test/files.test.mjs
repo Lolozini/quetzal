@@ -79,3 +79,29 @@ test("a new file never replaces one", async (t) => {
   assert.equal(page.get('[role="alert"]').textContent, "a file or a folder with this name already exists");
   assert.equal(page.all("textarea").length, 0);
 });
+
+test("a file that is not UTF-8 text is not opened in the editor", async (t) => {
+  const contents = {
+    "level.dat": [0x1f, 0x8b, 0x08, 0x00, 0xe9, 0xff, 0x41],
+    "zeros.dat": [0x41, 0x00, 0x42],
+    "latin1.cfg": [0x6d, 0x6f, 0x74, 0x64, 0x3d, 0xe9],
+  };
+  const page = await files(t, (method, route, path) =>
+    route === "/content" ? new Response(new Uint8Array(contents[path])) : Object.keys(contents).map((n) => file(n)));
+  for (const name of Object.keys(contents)) {
+    await page.open(name);
+    assert.equal(page.all("textarea").length, 0, name);
+    assert.equal(page.get('[role="status"] a').getAttribute("href"), `/api/servers/1/files/content?path=${name}&download=1`);
+  }
+});
+
+test("a text file is saved as it was read, once something changed", async (t) => {
+  const page = await files(t, (method, route) =>
+    method === "PUT" ? null : route === "/content" ? new Response("\uFEFFmotd=été\n") : [file("a.cfg")]);
+  await page.open("a.cfg");
+  assert.equal(page.get("button.primary").disabled, true);
+  await page.fill("textarea", page.get("textarea").value + "x=1\n");
+  await page.click("button.primary");
+  assert.equal(page.sent()[0].body, "\uFEFFmotd=été\nx=1\n");
+  assert.equal(page.get("button.primary").disabled, true);
+});

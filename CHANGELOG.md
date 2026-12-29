@@ -87,6 +87,9 @@ releases may include breaking changes).
 - "New file" in the file manager no longer empties a file that is already there.
   Writing a file through the API takes `create=1` to only create it, and answers
   409 (`file_exists`) when something has its name.
+- The file manager no longer opens in its editor a file that is not UTF-8 text,
+  such as a world's `level.dat` or a configuration in Latin-1: saving it damaged
+  it. It offers the download instead, and *Save* waits for a change.
 
 ## [0.23.0] - 2026-12-24
 

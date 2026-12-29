@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { api, FileEntry, errorMessage } from "../api";
 import { useT, formatWhen } from "../i18n";
+import { decodeText } from "../text";
 import { forgetUpload, sendInPieces, UploadTarget } from "../upload";
 
 const EDIT_MAX = 1 << 20; // 1 MiB: larger files are download-only
@@ -26,6 +27,8 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState<{ path: string; content: string } | null>(null);
   const [saved, setSaved] = useState("");
+  // The file last opened, when the editor cannot hold it.
+  const [notText, setNotText] = useState("");
   const [original, setOriginal] = useState("");
   const dirty = editing !== null && editing.content !== original;
   useEffect(() => {
@@ -87,6 +90,7 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
   function nav(p: string) {
     if (!mayDiscard()) return;
     setEditing(null);
+    setNotText("");
     if (p === path) return;
     setActionsFor(null);
     setListing(null);
@@ -111,8 +115,14 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
     }
     if (!mayDiscard()) return;
     setError("");
+    setNotText("");
     try {
-      const content = await api.readFile(id, p);
+      const content = decodeText(await api.readFile(id, p));
+      if (content === null) {
+        setEditing(null);
+        setNotText(p);
+        return;
+      }
       setEditing({ path: p, content });
       setOriginal(content);
       setSaved("");
@@ -470,6 +480,12 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
             </table>
           </div>
 
+          {notText && (
+            <p className="notice" role="status">
+              {t("/{path} is not UTF-8 text: saving it from here would damage it.", { path: notText })}{" "}
+              <a href={api.fileDownloadUrl(id, notText)}>{t("Download")}</a>
+            </p>
+          )}
           {editing && (
             <div style={{ marginTop: 12 }}>
               <h3>{t("Editing")} <code>/{editing.path}</code></h3>
@@ -481,7 +497,7 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
                 style={{ width: "100%", minHeight: 320, fontFamily: "var(--font-mono)" }}
               />
               <div className="row" style={{ marginTop: 8 }}>
-                <button className="primary" onClick={save} disabled={saving}>{t("Save")}</button>
+                <button className="primary" onClick={save} disabled={saving || !dirty}>{t("Save")}</button>
                 <button disabled={saving} onClick={() => { if (mayDiscard()) setEditing(null); }}>{t("Close")}</button>
                 {saved && <span className="notice">{saved}</span>}
               </div>

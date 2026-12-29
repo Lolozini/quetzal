@@ -1075,12 +1075,12 @@ export const api = {
   // the req() helper; the browser sends a same-origin Origin so CSRF passes.
   listFiles: (id: number, path: string) =>
     req<FileEntry[]>("GET", `/api/servers/${id}/files?path=${encodeURIComponent(path)}`),
-  readFile: async (id: number, path: string): Promise<string> => {
+  readFile: async (id: number, path: string): Promise<ArrayBuffer> => {
     const res = await fetch(`/api/servers/${id}/files/content?path=${encodeURIComponent(path)}`, {
       credentials: "include",
     });
     if (!res.ok) throw await refused(res);
-    return res.text();
+    return res.arrayBuffer();
   },
   writeFile: async (id: number, path: string, body: BodyInit): Promise<void> => {
     const res = await fetch(`/api/servers/${id}/files/content?path=${encodeURIComponent(path)}`, {
