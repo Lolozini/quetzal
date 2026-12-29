@@ -105,3 +105,25 @@ test("a text file is saved as it was read, once something changed", async (t) =>
   assert.equal(page.sent()[0].body, "\uFEFFmotd=été\nx=1\n");
   assert.equal(page.get("button.primary").disabled, true);
 });
+
+test("a file slow to open does not replace what was typed since", async (t) => {
+  const slow = Promise.withResolvers();
+  const page = await files(t, (method, route, path) =>
+    route !== "/content" ? [file("fast.txt"), file("slow.txt")] : path === "slow.txt" ? slow.promise : new Response("fast"));
+  await page.open("slow.txt");
+  await page.open("fast.txt");
+  await page.fill("textarea", "fast, and mine");
+  await page.settle(() => slow.resolve(new Response("slow")));
+  assert.equal(page.get("textarea").value, "fast, and mine");
+});
+
+test("typing in the open file gives up the one asked for before", async (t) => {
+  const slow = Promise.withResolvers();
+  const page = await files(t, (method, route, path) =>
+    route !== "/content" ? [file("fast.txt"), file("slow.txt")] : path === "slow.txt" ? slow.promise : new Response("fast"));
+  await page.open("fast.txt");
+  await page.open("slow.txt");
+  await page.fill("textarea", "fast, and mine");
+  await page.settle(() => slow.resolve(new Response("slow")));
+  assert.equal(page.get("textarea").value, "fast, and mine");
+});

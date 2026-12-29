@@ -36,6 +36,9 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
     return () => onDirtyChange(false);
   }, [dirty, onDirtyChange]);
 
+  // The number of what the editor was last given: a file asked for, or text typed
+  // meanwhile, which that file must not replace when it comes.
+  const edits = useRef(0);
   function mayDiscard() {
     return !saving && (!dirty || window.confirm(t("Discard unsaved changes?")));
   }
@@ -89,6 +92,7 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
 
   function nav(p: string) {
     if (!mayDiscard()) return;
+    edits.current++;
     setEditing(null);
     setNotText("");
     if (p === path) return;
@@ -114,10 +118,12 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
       return;
     }
     if (!mayDiscard()) return;
+    const n = ++edits.current;
     setError("");
     setNotText("");
     try {
       const content = decodeText(await api.readFile(id, p));
+      if (n !== edits.current) return;
       if (content === null) {
         setEditing(null);
         setNotText(p);
@@ -127,12 +133,13 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
       setOriginal(content);
       setSaved("");
     } catch (err) {
-      setError(err);
+      if (n === edits.current) setError(err);
     }
   }
 
   async function save() {
     if (!editing) return;
+    edits.current++;
     setSaving(true);
     setError("");
     try {
@@ -158,10 +165,13 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
       return;
     }
     const p = join(path, name);
+    const n = ++edits.current;
     setError("");
     try {
       await api.createFile(id, p);
       changed();
+      if (n !== edits.current) return;
+      setNotText("");
       setEditing({ path: p, content: "" });
       setOriginal("");
       setSaved("");
@@ -491,14 +501,14 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
               <h3>{t("Editing")} <code>/{editing.path}</code></h3>
               <textarea aria-label={t("Editing") + " /" + editing.path}
                 value={editing.content}
-                onChange={(e) => { setEditing({ ...editing, content: e.target.value }); setSaved(""); }}
+                onChange={(e) => { edits.current++; setEditing({ ...editing, content: e.target.value }); setSaved(""); }}
                 spellCheck={false}
                 disabled={saving}
                 style={{ width: "100%", minHeight: 320, fontFamily: "var(--font-mono)" }}
               />
               <div className="row" style={{ marginTop: 8 }}>
                 <button className="primary" onClick={save} disabled={saving || !dirty}>{t("Save")}</button>
-                <button disabled={saving} onClick={() => { if (mayDiscard()) setEditing(null); }}>{t("Close")}</button>
+                <button disabled={saving} onClick={() => { if (mayDiscard()) { edits.current++; setEditing(null); } }}>{t("Close")}</button>
                 {saved && <span className="notice">{saved}</span>}
               </div>
             </div>

@@ -90,6 +90,8 @@ releases may include breaking changes).
 - The file manager no longer opens in its editor a file that is not UTF-8 text,
   such as a world's `level.dat` or a configuration in Latin-1: saving it damaged
   it. It offers the download instead, and *Save* waits for a change.
+- A file slow to open in the file manager no longer replaces what was typed in
+  the editor since.
 
 ## [0.23.0] - 2026-12-24
 
