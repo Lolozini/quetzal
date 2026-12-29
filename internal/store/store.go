@@ -1875,9 +1875,25 @@ func (s *Store) DeleteBackup(id uint) error {
 // MarkBackupDeleting moves a succeeded backup into the Deleting phase, where the
 // controller forgets its restic snapshot before the row is finally removed. The
 // job name is cleared so the delete gets a fresh Job of its own.
+//
+// One that a restore waiting or running is made from is kept: ErrRestoreActive.
 func (s *Store) MarkBackupDeleting(id uint) error {
-	return s.db.Model(&models.Backup{}).Where("id = ?", id).
-		Updates(map[string]any{"phase": string(models.BackupDeleting), "job_name": "", "message": "", "notes": note.List(nil), "job_spec": "", "job_uid": "", "cluster_id": nil}).Error
+	res := s.db.Model(&models.Backup{}).Where("id = ? AND id NOT IN (?)", id, restoreSources(s.db)).
+		Updates(map[string]any{"phase": string(models.BackupDeleting), "job_name": "", "message": "", "notes": note.List(nil), "job_spec": "", "job_uid": "", "cluster_id": nil})
+	if res.Error != nil || res.RowsAffected == 1 {
+		return res.Error
+	}
+	if _, err := s.GetBackup(id); err != nil {
+		return err
+	}
+	return ErrRestoreActive
+}
+
+// restoreSources selects the backups that restores not yet done are made from.
+func restoreSources(tx *gorm.DB) *gorm.DB {
+	return tx.Session(&gorm.Session{NewDB: true}).Model(&models.Backup{}).Select("source_id").
+		Where("direction = ? AND phase IN ? AND source_id IS NOT NULL", models.DirRestore,
+			[]models.BackupPhase{models.BackupPending, models.BackupRunning})
 }
 
 // ClaimBackupDeletion records where its new forget Job will execute before
@@ -1907,7 +1923,8 @@ func (s *Store) PruneBackups(serverID uint, target string, keepLast int) error {
 }
 
 // pruneBackups counts together the backups of one schedule with a retention of
-// its own, or, for scheduleID 0, all the server's other backups.
+// its own, or, for scheduleID 0, all the server's other backups. The one a
+// restore waiting or running is made from stays until a later backup's turn.
 func pruneBackups(tx *gorm.DB, serverID, scheduleID uint, target string, keepLast int) error {
 	if keepLast <= 0 {
 		return nil
@@ -1931,7 +1948,7 @@ func pruneBackups(tx *gorm.DB, serverID, scheduleID uint, target string, keepLas
 	if len(old) == 0 {
 		return nil
 	}
-	return tx.Model(&models.Backup{}).Where("id IN ? AND phase = ?", old, models.BackupSucceeded).
+	return tx.Model(&models.Backup{}).Where("id IN ? AND phase = ? AND id NOT IN (?)", old, models.BackupSucceeded, restoreSources(tx)).
 		Updates(map[string]any{"phase": models.BackupDeleting, "job_name": "", "message": "", "notes": note.List(nil), "job_spec": "", "job_uid": "", "cluster_id": nil}).Error
 }
 

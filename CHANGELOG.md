@@ -22,6 +22,9 @@ releases may include breaking changes).
   backups and restores. The deletion is tried again ten minutes later, and a
   backup left deleting in a target the panel no longer uses can be deleted from
   the list.
+- The backup a restore waits for is no longer removed by the retention, nor by
+  hand, before the restore is done. A backup that finished meanwhile could
+  push it out, and the restore then failed.
 
 ## [0.23.0] - 2026-12-24
 

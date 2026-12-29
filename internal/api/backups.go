@@ -468,7 +468,10 @@ func (s *Server) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 	cfg, cfgErr := s.Store.GetBackupConfig()
 	elsewhere := cfgErr == nil && otherTarget(b, cfg)
 	if b.Direction == models.DirBackup && b.Phase == models.BackupSucceeded && !elsewhere {
-		if err := s.Store.MarkBackupDeleting(b.ID); err != nil {
+		if err := s.Store.MarkBackupDeleting(b.ID); errors.Is(err, store.ErrRestoreActive) {
+			writeCode(w, http.StatusConflict, "restore_active", restoreActiveMessage)
+			return
+		} else if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
