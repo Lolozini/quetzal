@@ -203,6 +203,9 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
   const [stats, setStats] = useState<ServerStats | null>(null);
   const [history, setHistory] = useState<Sample[]>([]);
   const [error, setError] = useState<unknown>(null);
+  // The last poll that failed, cleared by the next one that answers. Apart from
+  // error, which a refused action leaves until the next action.
+  const [unread, setUnread] = useState<unknown>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
   const [idleDraft, setIdleDraft] = useState<string | null>(null);
@@ -246,11 +249,12 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
         const revision = hibRevision.current;
         const s = await api.server(id);
         if (!active) return;
+        setUnread(null);
         // A poll begun before a policy save must not put its old value back.
         if (revision === hibRevision.current && !hibSaving.current) setSrv(s);
         phase = s.status?.phase ?? "";
       } catch (e) {
-        if (active) setError(e);
+        if (active) setUnread(e);
       }
       // No pod when the server is offline: skip the stats call entirely (avoids a
       // pointless "no pod found" every poll) and clear the panel.
@@ -419,8 +423,8 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
     return (
       <div className="card">
         <button onClick={onBack}>← {t("Back")}</button>
-        {!!error && <div className="error" role="alert">{errorMessage(error, t)}</div>}
-        {!error && <p className="muted">{t("Loading…")}</p>}
+        {!!(error || unread) && <div className="error" role="alert">{errorMessage(error || unread, t)}</div>}
+        {!error && !unread && <p className="muted">{t("Loading…")}</p>}
       </div>
     );
   }
@@ -542,7 +546,7 @@ export function ServerDetail({ id, tab, user, onBack, onDirtyChange }: { id: num
           )}
         </div>
         {notice && <div className="notice">{notice}</div>}
-        {!!error && <div className="error" role="alert">{errorMessage(error, t)}</div>}
+        {!!(error || unread) && <div className="error" role="alert">{errorMessage(error || unread, t)}</div>}
       </div>
 
       <nav className="tabs" aria-label={t("Server sections")}>

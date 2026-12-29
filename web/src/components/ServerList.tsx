@@ -15,7 +15,8 @@ export function ServerList({
 }) {
   const { t } = useT();
   const creationHelpId = useId();
-  const [servers, setServers] = useState<Server[]>([]);
+  // null until the list is read: no server is not the same as no answer.
+  const [servers, setServers] = useState<Server[] | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [query, setQuery] = useState("");
   // Debounced so typing does not fire a request per keystroke; the list also
@@ -31,7 +32,9 @@ export function ServerList({
     const load = async () => {
       try {
         const s = await api.servers(search);
-        if (active) setServers(s);
+        if (!active) return;
+        setServers(s);
+        setError(null);
       } catch (e) {
         if (active) setError(e);
       }
@@ -61,7 +64,9 @@ export function ServerList({
       </div>
       {!canCreate && <CreationRestriction id={creationHelpId} onRefresh={onUserRefresh} />}
       {!!error && <div className="error" role="alert">{errorMessage(error, t)}</div>}
-      {servers.length === 0 ? (
+      {!servers ? (
+        !error && <p className="muted">{t("Loading…")}</p>
+      ) : servers.length === 0 ? (
         <p className="muted">
           {search ? t("No server matches that search.") : canCreate ? t("No servers yet. Create one to get started.") : t("No servers yet.")}
         </p>

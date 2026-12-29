@@ -109,6 +109,9 @@ releases may include breaking changes).
 - After a change of template, the server's page says what it reset to the new
   template's defaults. The message disappeared at once, with the form it was in.
   The server's activity names those variables too.
+- The server list, a server's page and its schedules drop the error of a refresh
+  that failed once the next one answers: it stayed until the page was reloaded.
+  The list says "No servers yet" only once it has been read.
 
 ## [0.23.0] - 2026-12-24
 
