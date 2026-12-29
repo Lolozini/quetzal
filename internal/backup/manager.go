@@ -693,7 +693,7 @@ func (m *Manager) processDeleting(ctx context.Context) {
 				}
 				continue
 			}
-		} else if busy[b.ServerID] || m.now().Before(m.retryDeletion[b.ID]) {
+		} else if busy[b.ServerID] || srv.Transfer != nil || m.now().Before(m.retryDeletion[b.ID]) {
 			continue
 		}
 		if unreachable(b) {

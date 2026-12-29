@@ -1899,11 +1899,24 @@ func restoreSources(tx *gorm.DB) *gorm.DB {
 }
 
 // ClaimBackupDeletion records where its new forget Job will execute before
-// submission. Unlike the old backup Job, it needs no source data volume.
-func (s *Store) ClaimBackupDeletion(id uint, jobName string, clusterID uint) (bool, error) {
-	res := s.db.Model(&models.Backup{}).Where("id = ? AND phase = ? AND job_name = ''", id, models.BackupDeleting).
-		Updates(map[string]any{"job_name": jobName, "cluster_id": clusterID})
-	return res.RowsAffected == 1, res.Error
+// submission. Unlike the old backup Job, it needs no source data volume. A
+// server being moved to another cluster takes none until it is there.
+func (s *Store) ClaimBackupDeletion(id uint, jobName string, clusterID uint) (claimed bool, err error) {
+	b, err := s.GetBackup(id)
+	if err != nil {
+		return false, err
+	}
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		srv, err := lockServer(tx, b.ServerID)
+		if err != nil || srv.Transfer != nil || srv.ClusterID != clusterID {
+			return err
+		}
+		res := tx.Model(&models.Backup{}).Where("id = ? AND phase = ? AND job_name = ''", id, models.BackupDeleting).
+			Updates(map[string]any{"job_name": jobName, "cluster_id": clusterID})
+		claimed = res.RowsAffected == 1
+		return res.Error
+	})
+	return claimed, err
 }
 
 // ReleaseBackupDeletion takes a snapshot deletion back to where nothing has

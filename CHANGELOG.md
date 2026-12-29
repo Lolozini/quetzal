@@ -78,6 +78,9 @@ releases may include breaking changes).
 - Administrators see in a banner, in the server's activity and at `GET
   /api/transfer-copies` which moved servers still have a copy on their old
   cluster after ten minutes.
+- A server whose backup cannot be deleted from the backup target can be moved
+  to another cluster. The deletion waits for the end of the move, and is tried
+  again from there.
 
 ## [0.23.0] - 2026-12-24
 

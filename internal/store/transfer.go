@@ -49,9 +49,8 @@ func (s *Store) BeginServerTransfer(id, target uint, when time.Time) (*models.Tr
 		if left != 0 {
 			return ErrSourceCopyLeft
 		}
-		var active int64
-		if err := tx.Model(&models.Backup{}).Where("server_id = ? AND phase IN ?", id,
-			[]models.BackupPhase{models.BackupPending, models.BackupRunning, models.BackupDeleting}).Count(&active).Error; err != nil {
+		active, err := busyOperations(tx, id, 0)
+		if err != nil {
 			return err
 		}
 		if active != 0 {
@@ -64,6 +63,18 @@ func (s *Store) BeginServerTransfer(id, target uint, when time.Time) (*models.Tr
 			Updates(models.Server{Transfer: transfer, DesiredState: models.StateStopped}).Error
 	})
 	return transfer, err
+}
+
+// busyOperations counts what a server's move waits for, except one operation. A
+// snapshot deletion counts while it has a Job. One that waits, for its turn or
+// after a failure, asks nothing of any cluster: it is not claimed during a
+// transfer (ClaimBackupDeletion), and runs from the server's new cluster.
+func busyOperations(tx *gorm.DB, serverID, except uint) (n int64, err error) {
+	err = tx.Model(&models.Backup{}).
+		Where("server_id = ? AND id <> ? AND (phase IN ? OR (phase = ? AND (job_name <> '' OR forgotten = ?)))", serverID, except,
+			[]models.BackupPhase{models.BackupPending, models.BackupRunning}, models.BackupDeleting, true).
+		Count(&n).Error
+	return n, err
 }
 
 // CreateTransferOperation publishes the operation and its link together. A
@@ -128,11 +139,8 @@ func (s *Store) AdvanceServerTransfer(id uint) error {
 		if b.Phase != models.BackupSucceeded {
 			return ErrTransferChanged
 		}
-		// Retention can enqueue forget Jobs when this snapshot completes.
-		// Let them finish on the source before changing namespace placement.
-		var active int64
-		if err := tx.Model(&models.Backup{}).Where("server_id = ? AND id <> ? AND phase IN ?", id, t.BackupID,
-			[]models.BackupPhase{models.BackupPending, models.BackupRunning, models.BackupDeleting}).Count(&active).Error; err != nil {
+		active, err := busyOperations(tx, id, t.BackupID)
+		if err != nil {
 			return err
 		}
 		if active != 0 {
