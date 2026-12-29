@@ -17,11 +17,13 @@ releases may include breaking changes).
   on the server's folder itself. The connection was closed without an answer.
 - Deleting a server purges its backups even when the page that asked for it is
   closed before the answer.
-- A backup whose snapshot cannot be deleted, because the store refuses it or the
-  backup target has changed since, no longer holds back the server's other
-  backups and restores. The deletion is tried again ten minutes later, and a
-  backup left deleting in a target the panel no longer uses can be deleted from
-  the list.
+- A backup whose snapshot cannot be deleted, because the store refuses it or
+  the backup target has changed since, no longer holds back the server's other
+  backups and restores: the deletion is tried again ten minutes later. A
+  backup left deleting in a target the panel no longer uses can be deleted
+  from the list, by the button too. A lock that an operation cut short left in
+  the store no longer has to be removed by hand: the next operation removes it
+  once it is half an hour old, if the store lets it, and fails until then.
 - The backup a restore waits for is no longer removed by the retention, nor by
   hand, before the restore is done. A backup that finished meanwhile could
   push it out, and the restore then failed.

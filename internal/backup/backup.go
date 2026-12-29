@@ -203,6 +203,22 @@ func BuildSecret(p Params) *corev1.Secret {
 	}
 }
 
+// pastStaleLocks makes the script's restic commands go past the lock that one
+// killed, or refused the deletion of its own lock, left behind: it used to stop
+// every operation of the server until someone removed it by hand. Exit 11 means
+// the repository is locked; unlock then removes only the locks nobody has
+// refreshed for 30 minutes -- a live restic does every five -- or whose process
+// is gone from this very pod, so one that works elsewhere keeps its own and the
+// command fails as before.
+const pastStaleLocks = `restic() {
+  code=0
+  command restic "$@" || code=$?
+  [ "$code" = 11 ] || return "$code"
+  command restic unlock >&2 || return 11
+  command restic "$@"
+}
+`
+
 // BuildJob renders the one-shot Job for an operation: restic for a backup, a
 // restore or a snapshot deletion, the MariaDB client for a database import. A
 // backup of a server with databases dumps them first, in init containers, and
@@ -327,6 +343,8 @@ case "$existing" in
 esac
 `, p.Slug, tag, run)
 	}
+
+	script = pastStaleLocks + script
 
 	backoff := int32(1)
 	// An import runs once. Its file is not idempotent -- without the wipe, its

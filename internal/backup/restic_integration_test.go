@@ -152,3 +152,38 @@ func TestResticRetentionTracksChangingDatabasePaths(t *testing.T) {
 		t.Fatalf("recovery history differs from repository: %+v %v", rows, err)
 	}
 }
+
+// A lock whose restic was killed does not stop the server's next operations;
+// that of one still at work does, and is left alone.
+func TestResticGoesPastAnAbandonedLock(t *testing.T) {
+	run, _ := realRestic(t)
+	script := func(p Params) string { return BuildJob(p).Spec.Template.Spec.Containers[0].Command[2] }
+	copyOf := func(id uint) Params {
+		return Params{Slug: "locked", BackupID: id, Direction: models.DirBackup, KeepLast: 2}
+	}
+	drop := copyOf(1)
+	drop.Forget = true
+	for id := uint(1); id <= 2; id++ {
+		if _, err := run(script(copyOf(id))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A backup that waits for its input holds a lock.
+	out, err := run(`mkfifo "$RESTIC_REPOSITORY.in"
+(exec 3<>"$RESTIC_REPOSITORY.in"; exec restic backup --stdin <&3 >/dev/null 2>&1) &
+pid=$!
+while [ -z "$(ls "$RESTIC_REPOSITORY/locks")" ]; do sleep 0.1; done
+rc=0
+(` + script(drop) + `) || rc=$?
+kill -9 $pid; wait $pid
+[ "$rc" = 11 ]`)
+	if err != nil {
+		t.Fatalf("a deletion beside a live backup: %v\n%s", err, out)
+	}
+	if out, err := run(`ls "$RESTIC_REPOSITORY/locks" | wc -l`); err != nil || strings.TrimSpace(out) != "1" {
+		t.Fatalf("locks left by the killed backup = %q, %v; want its one", out, err)
+	}
+	if out, err := run(script(drop)); err != nil {
+		t.Errorf("a deletion after a killed backup: %v\n%s", err, out)
+	}
+}

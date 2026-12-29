@@ -171,11 +171,11 @@ export function Backups({ id, readOnly = false, canDatabases = false }: { id: nu
                         still pending has neither, and can be called off. */}
                     <button
                       className="danger"
-                      disabled={IN_FLIGHT.includes(b.phase)}
-                      title={IN_FLIGHT.includes(b.phase) ? t("Wait for this operation to finish.") : ""}
+                      disabled={inFlight(b)}
+                      title={inFlight(b) ? t("Wait for this operation to finish.") : ""}
                       onClick={() => remove(b)}
                     >
-                      {b.phase === "Deleting" ? t("Deleting…") : b.phase === "Pending" ? t("Cancel") : t("Delete")}
+                      {b.phase === "Deleting" && inFlight(b) ? t("Deleting…") : b.phase === "Pending" ? t("Cancel") : t("Delete")}
                     </button>
                       </>
                     )}
@@ -304,6 +304,13 @@ function BackupConfigForm({ cfg, onSaved }: { cfg: BackupConfig | null; onSaved:
 // Phases that own a live Job: nothing may be deleted while one is in flight.
 // A pending operation has none yet, and is cancelled instead.
 const IN_FLIGHT = ["Running", "Deleting"];
+
+// inFlight says whether a record is held by its operation. One left deleting in
+// a target the panel no longer uses is not: nothing can delete its snapshot, and
+// the record alone goes.
+function inFlight(b: Backup): boolean {
+  return IN_FLIGHT.includes(b.phase) && !(b.phase === "Deleting" && b.otherTarget);
+}
 
 function phaseClass(p: string): string {
   if (p === "Succeeded") return "Running";
