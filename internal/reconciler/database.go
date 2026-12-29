@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"strconv"
-	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -259,7 +258,7 @@ func (r *Reconciler) gcManagedDBNamespaces(ctx context.Context, valid map[string
 	if err := r.Client.List(ctx, &list, client.MatchingLabels{dbComponentLabel: dbComponentValue}); err != nil {
 		return err
 	}
-	var deleted map[string]time.Time
+	var deleted map[string]models.ServerTombstone
 	if r.Store != nil {
 		var err error
 		if deleted, err = r.Store.DatabaseHostTombstones(); err != nil {
@@ -281,9 +280,9 @@ func (r *Reconciler) gcManagedDBNamespaces(ctx context.Context, valid map[string
 			log.Printf("refusing to collect namespace %q: it carries the managed-database label but is not a name Quetzal would have chosen", ns.Name)
 			continue
 		}
-		if removed, ok := deleted[ns.Name]; r.Store != nil && (!ok || ns.CreationTimestamp.After(removed)) {
+		if t := deleted[ns.Name]; r.Store != nil && !t.Owned(ns.Labels[dbHostLabel], ns.CreationTimestamp.Time) {
 			r.warnOnce("db-orphan-unknown|"+ns.Name+"|"+string(ns.UID),
-				"namespace %q holds a managed database with no host in the panel's database, which never deleted one there: if the panel's database was restored from a backup, the host was made since. It is kept; delete it by hand once you are sure", ns.Name)
+				"namespace %q holds a managed database that is no host's of the panel's database, nor of one deleted from it: if that database was restored from a backup, the host was made since. It is kept; delete it by hand once you are sure", ns.Name)
 			continue
 		}
 		if err := r.Client.Delete(ctx, ns, client.Preconditions{UID: &ns.UID, ResourceVersion: &ns.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
