@@ -55,6 +55,8 @@ releases may include breaking changes).
   stays executable, and a file that only its owner reads stays so.
 - Setting a value in a YAML configuration file keeps the rest of a map that
   has a number or a boolean for a key. The map was emptied first.
+- A variable set to a word such as `nan` or `Infinity` is written as text in a
+  JSON configuration file, which was not written at all.
 
 ## [0.23.0] - 2026-12-24
 
