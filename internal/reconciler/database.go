@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strconv"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -247,7 +248,9 @@ func BuildManagedDBNetworkPolicy(h *models.DatabaseHost, allowed []string) *netw
 // gcManagedDBNamespaces deletes managed-database namespaces whose host row is
 // gone (mirrors GCOrphanNamespaces for servers, including its ownership rule:
 // another control plane's database namespace looks orphaned here while being
-// live there, and dropping it would destroy that data).
+// live there, and dropping it would destroy that data). As for servers, only the
+// namespace of a host this database deleted is collected: one it never knew was
+// made after the copy a restored database came from.
 func (r *Reconciler) gcManagedDBNamespaces(ctx context.Context, valid map[string]bool) error {
 	if r.InstanceID == "" {
 		return nil
@@ -255,6 +258,13 @@ func (r *Reconciler) gcManagedDBNamespaces(ctx context.Context, valid map[string
 	var list corev1.NamespaceList
 	if err := r.Client.List(ctx, &list, client.MatchingLabels{dbComponentLabel: dbComponentValue}); err != nil {
 		return err
+	}
+	var deleted map[string]time.Time
+	if r.Store != nil {
+		var err error
+		if deleted, err = r.Store.DatabaseHostTombstones(); err != nil {
+			return err // nothing can be told apart: collect nothing
+		}
 	}
 	for i := range list.Items {
 		ns := &list.Items[i]
@@ -269,6 +279,11 @@ func (r *Reconciler) gcManagedDBNamespaces(ctx context.Context, valid map[string
 		// alone would take kube-system with it.
 		if !models.IsManagedDBNamespace(ns.Name) {
 			log.Printf("refusing to collect namespace %q: it carries the managed-database label but is not a name Quetzal would have chosen", ns.Name)
+			continue
+		}
+		if removed, ok := deleted[ns.Name]; r.Store != nil && (!ok || ns.CreationTimestamp.After(removed)) {
+			r.warnOnce("db-orphan-unknown|"+ns.Name+"|"+string(ns.UID),
+				"namespace %q holds a managed database with no host in the panel's database, which never deleted one there: if the panel's database was restored from a backup, the host was made since. It is kept; delete it by hand once you are sure", ns.Name)
 			continue
 		}
 		if err := r.Client.Delete(ctx, ns, client.Preconditions{UID: &ns.UID, ResourceVersion: &ns.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {

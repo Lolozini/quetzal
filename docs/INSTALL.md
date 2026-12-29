@@ -494,7 +494,8 @@ To restore, stop the panel (`kubectl -n quetzal scale deploy/quetzal
 Start the panel again on the version the copy was taken with, or a later one.
 It then brings the cluster to what the copy says: a server deleted since comes
 back, without its files, and one created since is unknown to it. The namespace of
-the latter is kept, files included, and the controller's log names it.
+the latter is kept, files included, and the controller's log names it. The same
+goes for a managed database host.
 
 ## Registering another cluster
 

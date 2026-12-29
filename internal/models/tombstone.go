@@ -8,6 +8,9 @@ import "time"
 // made after the backup a restored database came from, and is left for an
 // administrator to judge. A count or a date could not tell them apart, since a
 // restored database catches up with both as servers are made again.
+//
+// A managed database host leaves one too, without a slug. An administrator may
+// give its namespace's name again: one made after RemovedAt is another host's.
 type ServerTombstone struct {
 	Namespace string `gorm:"primaryKey;size:63"`
 	Slug      string `gorm:"size:64"`

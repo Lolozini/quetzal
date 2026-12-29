@@ -115,14 +115,44 @@ func (s *Store) SetDatabaseHostStatus(id uint, reachable bool, msg string) error
 }
 
 // DeleteDatabaseHost removes a host row, and with it the databases of deleted
-// servers still to be dropped there: nothing can reach them any more.
+// servers still to be dropped there: nothing can reach them any more. The
+// namespace of a managed one is then the panel's to collect
+// (models.ServerTombstone).
 func (s *Store) DeleteDatabaseHost(id uint) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		var h models.DatabaseHost
+		if err := tx.Select("id", "kind", "namespace").First(&h, id).Error; err != nil {
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		} else if h.Kind == models.DBHostManaged {
+			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&models.ServerTombstone{
+				Namespace: h.ManagedNamespace(), RemovedAt: time.Now(),
+			}).Error; err != nil {
+				return err
+			}
+		}
 		if err := tx.Where("host_id = ?", id).Delete(&models.DatabaseCleanup{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(&models.DatabaseHost{}, id).Error
 	})
+}
+
+// DatabaseHostTombstones returns the namespaces of the managed hosts the panel
+// deleted, and when.
+func (s *Store) DatabaseHostTombstones() (map[string]time.Time, error) {
+	var rows []models.ServerTombstone
+	if err := s.db.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := map[string]time.Time{}
+	for _, t := range rows {
+		if models.IsManagedDBNamespace(t.Namespace) {
+			out[t.Namespace] = t.RemovedAt
+		}
+	}
+	return out, nil
 }
 
 // DatabaseHostAdminPassword returns the decrypted admin password for a host.

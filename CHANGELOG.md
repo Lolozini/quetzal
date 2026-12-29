@@ -9,6 +9,10 @@ releases may include breaking changes).
 
 ### Fixed
 
+- A managed database host that the panel's database does not know is kept, as a
+  server already was: its namespace is only deleted when the panel deleted the
+  host. Putting back a copy of the panel's database taken before a host was made
+  deleted that host with its volume. The controller's log names what it keeps.
 - A file operation sent to the API with no `path` is answered and recorded as one
   on the server's folder itself. The connection was closed without an answer.
 - Deleting a server purges its backups even when the page that asked for it is
