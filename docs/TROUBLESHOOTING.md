@@ -108,6 +108,14 @@ makes the existing backups unreadable.
 A backup that stays Pending waits for the server: for a transfer or a restore to
 end, or for its data to be free.
 
+## A server moved, and its old cluster is away
+
+A server moved to another cluster runs there while its old copy, stopped, waits to
+be deleted from the first one. If that takes more than ten minutes, a banner names
+it to administrators and the server's activity says so; `GET /api/transfer-copies`
+gives the reason. If the cluster is gone for good, remove it from **Clusters**: the
+panel then stops looking for the copy, which nothing deletes any more.
+
 ## The panel itself
 
 ```sh

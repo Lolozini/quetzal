@@ -101,6 +101,18 @@ export interface OrphanNamespaces {
   graceSeconds: number;
 }
 
+// TransferCopy is what a finished transfer left on the cluster a server came
+// from. The controller deletes it as soon as it can; late says it is taking long.
+export interface TransferCopy {
+  server: string;
+  namespace: string;
+  clusterId: number;
+  cluster: string;
+  since: string;
+  late: boolean;
+  reason?: string;
+}
+
 // LoginResult is either the authenticated user or a 2FA challenge: when the
 // account has two-factor enabled, the password step returns twoFactorRequired
 // and the client must resubmit with a code. A challenge has no user ID; a
@@ -894,6 +906,7 @@ export const api = {
   testEmail: (to?: string) => req<void>("POST", "/api/email-settings/test", { to }),
   // Network settings (admin): the DNS name published in external endpoints.
   networkSettings: () => req<NetworkSettings>("GET", "/api/network-settings"),
+  transferCopies: () => req<TransferCopy[]>("GET", "/api/transfer-copies"),
   orphanNamespaces: () => req<OrphanNamespaces[]>("GET", "/api/orphan-namespaces"),
   setNetworkSettings: (endpointHost: string) =>
     req<void>("PUT", "/api/network-settings", { endpointHost }),

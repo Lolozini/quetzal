@@ -523,6 +523,35 @@ paths:
                     graceSeconds: { type: integer, description: How long a namespace stays unreferenced before it is deleted }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/transfer-copies:
+    get:
+      tags: [Servers]
+      summary: Copies that transfers left on their source clusters (admin)
+      description: >-
+        A server moved to another cluster runs there as soon as its data is
+        restored; its old copy, stopped, is then deleted from the cluster it came
+        from, and tried again for as long as that cluster does not answer. Lists
+        those still to be deleted. Removing the cluster from the panel gives them
+        up. Needs the `servers` admin permission.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    server: { type: string, description: The server's slug }
+                    namespace: { type: string }
+                    clusterId: { type: integer }
+                    cluster: { type: string, description: The cluster's name }
+                    since: { type: string, format: date-time, description: When the server was released on its new cluster }
+                    late: { type: boolean, description: It has been told in the server's activity as taking long }
+                    reason: { type: string, description: What the last try waited for }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/network-settings:
     get:
       tags: [Servers]

@@ -9,6 +9,7 @@ import { Account } from "./Account";
 import { Lockup } from "./Brand";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { OrphanBanner } from "./OrphanBanner";
+import { TransferCopiesBanner } from "./TransferCopiesBanner";
 
 type View =
   | { name: "list" }
@@ -125,6 +126,7 @@ export function Dashboard({ user, onLogout, onUserRefresh }: { user: User; onLog
         </nav>
       </header>
       <OrphanBanner user={user} />
+      <TransferCopiesBanner user={user} />
       <main className="container">
         {/* The page's own title, for a screen reader's outline and the tab. */}
         <h1 className="sr-only">{pageTitle}</h1>

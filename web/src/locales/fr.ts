@@ -1278,6 +1278,10 @@ export const fr: Record<string, string> = {
     "C’est trop pour les supprimer seul : aucun n’est supprimé. Si la base a été restaurée depuis une sauvegarde, ce ne sont pas des orphelins : supprimez les namespaces à la main quand vous en êtes sûr.",
   "Each is deleted, volume included, after {hours} h unless its server comes back. If the database was just restored from a backup, stop the controller and check before then.":
     "Chacun est supprimé, volume compris, au bout de {hours} h, sauf si son serveur revient. Si la base vient d’être restaurée depuis une sauvegarde, arrêtez le contrôleur et vérifiez avant.",
+  "Servers moved to another cluster still have their old copy":
+    "Des serveurs déplacés ont encore leur ancienne copie sur le cluster d’origine",
+  "These copies are stopped, and the controller goes on trying to delete them. If a cluster is gone for good, remove it from the clusters.":
+    "Ces copies sont arrêtées, et le contrôleur continue d’essayer de les supprimer. Si un cluster a disparu pour de bon, retirez-le des clusters.",
 
   // What a status, an operation or a line of the activity says (notes.ts)
   "{username}: {permissions}":

@@ -75,6 +75,9 @@ releases may include breaking changes).
   a cluster from the panel gives up the copies left there. The database schema
   is number 3; 0.23.0 still runs on it, but leaves these copies where they
   are.
+- Administrators see in a banner, in the server's activity and at `GET
+  /api/transfer-copies` which moved servers still have a copy on their old
+  cluster after ten minutes.
 
 ## [0.23.0] - 2026-12-24
 
