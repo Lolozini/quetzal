@@ -47,6 +47,8 @@ releases may include breaking changes).
   name.
 - A player of a UDP game who joins a sleeping server while the panel restarts
   wakes it once the panel is back: only their first packet asked.
+- The first command typed in the console after its server restarted reaches
+  the game. It was lost.
 
 ## [0.23.0] - 2026-12-24
 

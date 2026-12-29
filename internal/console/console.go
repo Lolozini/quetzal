@@ -277,32 +277,11 @@ func Stream(ctx context.Context, ws *websocket.Conn, cs kubernetes.Interface, cf
 		}
 	}()
 
-	// stdin: a long-lived pipe fed by the WS reader; a pump owns the write end so
-	// the reader never blocks, and the attach loop re-reads it across restarts.
+	// stdin: the lines the WS reader takes, which never blocks on it, for
+	// whichever container is attached.
 	stdin := make(chan string, 64)
-	pr, pw := io.Pipe()
-	// Closing the read end on the way out releases the pump below. A line typed
-	// while no container was attached left it blocked writing into the pipe with
-	// nobody reading, and it outlived the session: a goroutine per such console.
-	defer pr.Close()
 	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				_ = pw.Close()
-				return
-			case line := <-stdin:
-				if !allowed() {
-					_ = pw.Close()
-					return
-				}
-				if _, err := io.WriteString(pw, line+"\n"); err != nil {
-					return
-				}
-			}
-		}
-	}()
-	go func() {
+		unsent := ""
 		for ctx.Err() == nil {
 			pod, err := waitForRunningPod(ctx, cs, ns, slug)
 			if err != nil {
@@ -313,7 +292,9 @@ func Stream(ctx context.Context, ws *websocket.Conn, cs kubernetes.Interface, cf
 			}
 			// Errors here are usually transient (container restarting); the loop
 			// waits for the next running container and re-attaches.
-			_ = attachStdin(ctx, cs, cfg, ns, pod, pr)
+			unsent = attachLines(ctx, stdin, unsent, allowed, func(r io.Reader) {
+				_ = attachStdin(ctx, cs, cfg, ns, pod, r)
+			})
 			sleep(ctx, time.Second)
 		}
 	}()
@@ -431,6 +412,44 @@ func wholeRunes(b []byte) int {
 		}
 	}
 	return len(b)
+}
+
+// attachLines feeds one attach session the lines to type, unsent first, until
+// it ends, and returns the line it had for it and could not give it. Each
+// session has a pipe of its own: a session that ended leaves a reader waiting on
+// its pipe, which on a shared one took the first line meant for the next
+// container, and lost it.
+func attachLines(ctx context.Context, lines <-chan string, unsent string, allowed func() bool, attach func(io.Reader)) string {
+	pr, pw := io.Pipe()
+	ended, fed := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(fed)
+		defer pw.Close()
+		for {
+			if unsent == "" {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ended:
+					return
+				case line := <-lines:
+					unsent = line + "\n"
+				}
+			}
+			if !allowed() {
+				return
+			}
+			if _, err := io.WriteString(pw, unsent); err != nil {
+				return
+			}
+			unsent = ""
+		}
+	}()
+	attach(pr)
+	close(ended)
+	_ = pr.Close()
+	<-fed
+	return unsent
 }
 
 func attachStdin(ctx context.Context, cs kubernetes.Interface, cfg *rest.Config, ns, pod string, stdin io.Reader) error {
