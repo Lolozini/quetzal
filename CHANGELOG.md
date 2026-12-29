@@ -25,6 +25,8 @@ releases may include breaking changes).
 - The backup a restore waits for is no longer removed by the retention, nor by
   hand, before the restore is done. A backup that finished meanwhile could
   push it out, and the restore then failed.
+- A database host is only deleted once the panel has made sure that no server
+  has a database on it. A count that failed was read as none.
 
 ## [0.23.0] - 2026-12-24
 

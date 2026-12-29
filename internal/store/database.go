@@ -114,14 +114,19 @@ func (s *Store) SetDatabaseHostStatus(id uint, reachable bool, msg string) error
 		Updates(models.DatabaseHost{Reachable: reachable, StatusMessage: msg, LastCheckedAt: &now}).Error
 }
 
+// ErrDatabaseHostInUse refuses to remove a host that holds servers' databases.
+var ErrDatabaseHostInUse = errors.New("the database host still has databases")
+
 // DeleteDatabaseHost removes a host row, and with it the databases of deleted
 // servers still to be dropped there: nothing can reach them any more. The
 // namespace of a managed one is then the panel's to collect
-// (models.ServerTombstone).
+// (models.ServerTombstone). One that still has a server's database is kept
+// (ErrDatabaseHostInUse): the row is locked, as CreateServerDatabase does, so
+// that none is added meanwhile.
 func (s *Store) DeleteDatabaseHost(id uint) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		var h models.DatabaseHost
-		if err := tx.Select("id", "created_at", "kind", "namespace").First(&h, id).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "created_at", "kind", "namespace").First(&h, id).Error; err != nil {
 			if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
@@ -130,6 +135,13 @@ func (s *Store) DeleteDatabaseHost(id uint) error {
 			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&gone).Error; err != nil {
 				return err
 			}
+		}
+		var left int64
+		if err := tx.Model(&models.ServerDatabase{}).Where("host_id = ?", id).Count(&left).Error; err != nil {
+			return err
+		}
+		if left > 0 {
+			return ErrDatabaseHostInUse
 		}
 		if err := tx.Where("host_id = ?", id).Delete(&models.DatabaseCleanup{}).Error; err != nil {
 			return err

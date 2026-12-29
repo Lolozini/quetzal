@@ -57,7 +57,11 @@ func TestADeletedServersDatabasesAreQueuedForTheirHost(t *testing.T) {
 	if err != nil || len(again) != 1 || again[0].Attempts != 1 || again[0].LastError != "refused" {
 		t.Errorf("after an hour = %+v (%v)", again, err)
 	}
-	// A host that is removed takes what it was owed with it.
+	// A host that is removed, once no server has a database there, takes what it
+	// was owed with it.
+	if err := s.db.Where("server_id = ?", other.ID).Delete(&models.ServerDatabase{}).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := s.DeleteDatabaseHost(host.ID); err != nil {
 		t.Fatal(err)
 	}

@@ -365,12 +365,18 @@ func (s *Server) handleDeleteDatabaseHost(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if n, _ := s.Store.CountDatabasesOnHost(h.ID); n > 0 {
-		writeErr(w, http.StatusConflict, apierr.Newf("database_host_in_use", apierr.Params{"databases": n}, "host still has %d database(s); delete them first", n))
+	n, err := s.Store.CountDatabasesOnHost(h.ID)
+	if err == nil && n == 0 {
+		if err = s.Store.DeleteDatabaseHost(h.ID); errors.Is(err, store.ErrDatabaseHostInUse) {
+			n, err = s.Store.CountDatabasesOnHost(h.ID) // added meanwhile
+		}
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := s.Store.DeleteDatabaseHost(h.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if n > 0 {
+		writeErr(w, http.StatusConflict, apierr.Newf("database_host_in_use", apierr.Params{"databases": n}, "host still has %d database(s); delete them first", n))
 		return
 	}
 	// The controller GCs the managed workload once the row is gone.
