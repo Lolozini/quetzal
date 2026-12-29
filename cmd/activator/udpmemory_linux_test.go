@@ -31,11 +31,15 @@ func TestUDPFlowsHoldNoBufferWhileTheyWait(t *testing.T) {
 		clients[i] = c
 	}
 	// Datagrams sent all at once overflow the listener's socket and are lost
-	// on the way in: send again until every client has its flow.
+	// on the way in, the same clients' each time: they go a few at a time, and
+	// again until every client has its flow.
 	deadline := time.Now().Add(20 * time.Second)
 	for p.udpFlows.Load() < maxUDPFlows && time.Now().Before(deadline) {
-		for _, c := range clients {
+		for i, c := range clients {
 			_, _ = c.Write([]byte("x"))
+			if i%32 == 31 {
+				time.Sleep(time.Millisecond)
+			}
 		}
 		waitFor(func() bool { return p.udpFlows.Load() == maxUDPFlows }, 500*time.Millisecond)
 	}
