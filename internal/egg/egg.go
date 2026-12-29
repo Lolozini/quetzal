@@ -4,6 +4,7 @@
 package egg
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -142,15 +143,15 @@ func ToTemplate(data []byte) (*models.Template, error) {
 	// Config files (config.files -> map path -> {parser, find}).
 	if len(e.Config.Files) > 0 {
 		var files map[string]struct {
-			Parser string            `json:"parser"`
-			Find   map[string]string `json:"find"`
+			Parser string                     `json:"parser"`
+			Find   map[string]json.RawMessage `json:"find"`
 		}
 		if err := decodeMaybeString(e.Config.Files, &files); err == nil {
 			for path, spec := range files {
 				t.ConfigFiles = append(t.ConfigFiles, models.ConfigFile{
 					Path:   path,
 					Parser: models.ConfigFileParser(spec.Parser),
-					Find:   spec.Find,
+					Find:   findValues(spec.Find),
 				})
 			}
 		}
@@ -171,6 +172,24 @@ func ToTemplate(data []byte) (*models.Template, error) {
 	}
 
 	return t, nil
+}
+
+// findValues reads the values an egg sets in a config file: text, or a number or
+// a boolean, whose text gives the same value once it is written. An object is a
+// replacement conditional on the value already there, which is not supported:
+// that key is left as the file has it, and the others are set.
+func findValues(find map[string]json.RawMessage) map[string]string {
+	out := make(map[string]string, len(find))
+	for key, raw := range find {
+		var text string
+		switch raw = bytes.TrimSpace(raw); {
+		case json.Unmarshal(raw, &text) == nil && !bytes.Equal(raw, []byte("null")):
+			out[key] = text
+		case len(raw) > 0 && !bytes.ContainsAny(raw[:1], "{[n"):
+			out[key] = string(raw)
+		}
+	}
+	return out
 }
 
 var enumRuleRe = regexp.MustCompile(`\bin:([^|]+)`)

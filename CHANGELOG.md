@@ -37,6 +37,11 @@ releases may include breaking changes).
   `STARTUP`, `SERVER_PORT`, `SERVER_IP`, `SERVER_MEMORY`) gives servers that
   start: the cluster refused them. The server's own `TZ` goes before the
   panel's; for the others, the panel's value stands.
+- Importing an egg keeps its configuration files when one of the values it
+  sets is a number, a boolean or a conditional replacement: one was enough to
+  lose them all, and the server ran on the game's default port. A conditional
+  replacement is not supported, and leaves its key as it is. Import such an
+  egg again to get its files.
 
 ## [0.23.0] - 2026-12-24
 
