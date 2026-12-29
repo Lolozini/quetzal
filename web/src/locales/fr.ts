@@ -332,8 +332,8 @@ export const fr: Record<string, string> = {
   Ver: "Ver",
   Export: "Exporter",
   "Edit {slug}": "Modifier {slug}",
-  "Native template JSON. The slug is fixed; changes bump the version and restart affected servers on the next reconcile.":
-    "JSON natif du modèle. Le slug est figé ; les changements incrémentent la version et redémarrent les serveurs concernés à la prochaine réconciliation.",
+  "Native template JSON. The slug is fixed. Changes make a new version: a server that is running keeps the one it started with until it restarts.":
+    "JSON natif du modèle. Le slug est figé. Les changements créent une nouvelle version : un serveur en marche garde celle avec laquelle il a démarré jusqu'à son prochain redémarrage.",
   "Import an egg": "Importer un egg",
   "Paste a Pterodactyl/Pelican egg, or a template exported from another install. If a template already has its name, you choose whether to replace it or to add this one beside it.":
     "Collez un egg Pterodactyl/Pelican, ou un modèle exporté d'une autre installation. Si un modèle porte déjà son nom, vous choisissez de le remplacer ou d'ajouter celui-ci à côté.",

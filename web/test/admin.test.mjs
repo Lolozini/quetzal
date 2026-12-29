@@ -26,3 +26,10 @@ for (const [section, url, kept] of [
     assert.equal(page.all('[role="alert"]').length, 0);
   });
 }
+
+test("editing a template does not promise to restart its servers", async (t) => {
+  const template = { id: 1, slug: "game", name: "Game", version: 1 };
+  const page = await admin(t, "templates", (method, url) => (url === "/api/templates" ? [template] : url.startsWith("/api/templates/") ? template : []));
+  await page.click("button", "Edit");
+  assert.match(page.get('[id$="-edit-help"]').textContent, /a server that is running keeps the one it started with until it restarts/);
+});

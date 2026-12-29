@@ -117,6 +117,9 @@ releases may include breaking changes).
   from it. An activity that cannot be read says so, not "No activity yet".
 - The console no longer jumps to its last line while someone reads further up.
   It is a log to screen readers, and the keyboard can scroll it.
+- The template editor says what a change does to servers that are running: they
+  keep the version they started with until they restart. It announced that they
+  would be restarted.
 
 ## [0.23.0] - 2026-12-24
 
