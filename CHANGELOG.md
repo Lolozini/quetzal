@@ -45,6 +45,8 @@ releases may include breaking changes).
 - A DNS server that does not answer for a moment no longer cuts the servers
   off from a database host, or the backups from a store, named by a private
   name.
+- A player of a UDP game who joins a sleeping server while the panel restarts
+  wakes it once the panel is back: only their first packet asked.
 
 ## [0.23.0] - 2026-12-24
 

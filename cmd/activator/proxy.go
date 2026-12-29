@@ -588,6 +588,8 @@ type udpFlow struct {
 	// player is set by the flow's first player packet (wakeGate.playerPacket):
 	// until then it is a query, which neither wakes the server nor keeps it up.
 	player bool
+	// asked is when the flow last asked for the server to be woken.
+	asked time.Time
 	// lastKind is the kind of the client's last datagram, lastNonGame when it
 	// last sent a query, a ping or a handshake, and nonGame whether it has since
 	// the server's last datagram.
@@ -868,6 +870,11 @@ func (p *proxy) gaveWay(ip string) {
 // activator answers that it sleeps.
 const pongWait = 500 * time.Millisecond
 
+// udpAskAgain is how long a player's flow waits before it asks again for a
+// server that has not answered it. The waker's cooldown holds back those that
+// follow a callback the panel took.
+const udpAskAgain = 2 * time.Second
+
 func (p *proxy) serveUDP(pc *net.UDPConn, backendAddr string) {
 	defer pc.Close()
 	done := make(chan struct{})
@@ -928,16 +935,20 @@ func (p *proxy) serveUDP(pc *net.UDPConn, backendAddr string) {
 		// A query neither wakes the server nor keeps it up; the first player
 		// packet of a flow wakes it, whether the flow opened with one or with
 		// a query (a client refreshing the server list before joining).
-		if !f.player && p.gate.playerPacket(kind) {
-			f.player = true
+		// One whose server has not answered yet asks again as it writes: the first
+		// callback may have failed.
+		if first := !f.player; p.gate.playerPacket(kind) && (first || f.lastReply.IsZero() && now.Sub(f.asked) >= udpAskAgain) {
+			f.player, f.asked = true, now
 			// Aside: the callback may take seconds to answer, and the table is
 			// locked. The waker's cooldown lets one through at a time.
 			//
 			// For no source: a datagram's is whatever its sender wrote there. Counted,
 			// forged ones would use up the wakes of a player, and lock them out.
 			go p.waker.trigger("")
-			p.udp.queries.Remove(f.elem)
-			f.elem, f.in = p.udp.pending.PushBack(f), &p.udp.pending
+			if first {
+				p.udp.queries.Remove(f.elem)
+				f.elem, f.in = p.udp.pending.PushBack(f), &p.udp.pending
+			}
 		}
 		if f.in != &p.udp.live {
 			f.in.MoveToBack(f.elem)
