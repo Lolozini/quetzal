@@ -96,6 +96,8 @@ releases may include breaking changes).
   try.
 - Renaming, moving and compressing files works on NFS and CephFS volumes, over
   SFTP as in the panel, and still never replaces a file that has the new name.
+- A schedule that stops a server, waits and starts it again does so even when
+  the database misses a read as the wait ends.
 
 ## [0.23.0] - 2026-12-24
 

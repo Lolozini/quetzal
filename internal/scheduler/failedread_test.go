@@ -60,3 +60,39 @@ func TestAChainOutlivesAFailedRead(t *testing.T) {
 		})
 	}
 }
+
+// Nor does one that fails as the chain comes back from a long delay.
+func TestAChainComesBackThroughAFailedRead(t *testing.T) {
+	st := testStore(t)
+	srv := &models.Server{Slug: "s", Namespace: "ns", DesiredState: models.StateRunning}
+	_ = st.CreateServer(srv)
+	now := time.Now()
+	past := now.Add(-time.Minute)
+	sc := &models.Schedule{ServerID: srv.ID, Name: "pause", Cron: "0 4 1 1 *", Enabled: true, NextRun: &past,
+		Tasks: []models.ScheduleTask{{Action: models.SchedStop}, {Action: models.SchedStart, TimeOffset: 600}}}
+	_ = st.CreateSchedule(sc)
+	m := &mockExec{st: st}
+	s := New(st, m)
+	s.Now = func() time.Time { return now }
+	s.Sleep = func(context.Context, time.Duration) error { return nil }
+	fail := false
+	if err := st.DB().Callback().Query().Before("gorm:query").Register("test:read", func(tx *gorm.DB) {
+		if fail && tx.Statement.Table == "servers" {
+			fail = false
+			_ = tx.AddError(errors.New("terminating connection due to administrator command"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runTick(s, context.Background())
+	now = now.Add(11 * time.Minute)
+	fail = true
+	for range 3 {
+		runTick(s, context.Background())
+		now = now.Add(time.Minute)
+	}
+	got, _ := st.GetSchedule(sc.ID)
+	if seq := strings.Join(m.sequence(), ","); fail || seq != "stop,start" {
+		t.Fatalf("the chain did %s and ended with %q: the server stays stopped", seq, got.LastStatus)
+	}
+}

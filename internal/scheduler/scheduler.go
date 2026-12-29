@@ -321,7 +321,10 @@ const resumeLimit = 24 * time.Hour
 // database, after each task; a cancelled context leaves the chain where it
 // was, for the next controller to carry on, and a long delay for a later Tick.
 func (s *Scheduler) runChain(ctx context.Context, sc *models.Schedule, run *models.ScheduleRun, carried, resumed bool) (note.List, bool) {
-	if _, err := s.Store.GetServer(sc.ServerID); err != nil {
+	if _, err := read(ctx, s, func() (*models.Server, error) { return s.Store.GetServer(sc.ServerID) }); err != nil {
+		if ctx.Err() != nil {
+			return nil, false // for the next controller to carry on
+		}
 		// The server is gone (deleted out from under the schedule): remove the
 		// orphan so it stops firing and spamming errors.
 		if errors.Is(err, store.ErrNotFound) {
