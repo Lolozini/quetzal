@@ -115,6 +115,8 @@ releases may include breaking changes).
 - A server's activity keeps the entries between two pages read: once "Load
   older" was used, those that new ones pushed off the first page disappeared
   from it. An activity that cannot be read says so, not "No activity yet".
+- The console no longer jumps to its last line while someone reads further up.
+  It is a log to screen readers, and the keyboard can scroll it.
 
 ## [0.23.0] - 2026-12-24
 
