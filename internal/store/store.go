@@ -1944,7 +1944,9 @@ func (s *Store) PruneBackups(serverID uint, target string, keepLast int) error {
 
 // pruneBackups counts together the backups of one schedule with a retention of
 // its own, or, for scheduleID 0, all the server's other backups. The one a
-// restore waiting or running is made from stays until a later backup's turn.
+// restore waiting or running is made from stays until a later backup's turn, as
+// does one whose own Job is still to be cleaned up: its cluster may be out of
+// reach for good, and that must not hold back the backup that has just ended.
 func pruneBackups(tx *gorm.DB, serverID, scheduleID uint, target string, keepLast int) error {
 	if keepLast <= 0 {
 		return nil
@@ -1956,19 +1958,10 @@ func pruneBackups(tx *gorm.DB, serverID, scheduleID uint, target string, keepLas
 		Order("id desc").Offset(keepLast).Pluck("id", &old).Error; err != nil {
 		return err
 	}
-	var pendingCleanup int64
-	if len(old) > 0 {
-		if err := tx.Model(&models.Backup{}).Where("id IN ? AND job_name <> ''", old).Count(&pendingCleanup).Error; err != nil {
-			return err
-		}
-	}
-	if pendingCleanup != 0 {
-		return fmt.Errorf("retention is waiting for earlier backup Job cleanup")
-	}
 	if len(old) == 0 {
 		return nil
 	}
-	return tx.Model(&models.Backup{}).Where("id IN ? AND phase = ? AND id NOT IN (?)", old, models.BackupSucceeded, restoreSources(tx)).
+	return tx.Model(&models.Backup{}).Where("id IN ? AND phase = ? AND job_name = '' AND id NOT IN (?)", old, models.BackupSucceeded, restoreSources(tx)).
 		Updates(map[string]any{"phase": models.BackupDeleting, "job_name": "", "message": "", "notes": note.List(nil), "job_spec": "", "job_uid": "", "cluster_id": nil}).Error
 }
 

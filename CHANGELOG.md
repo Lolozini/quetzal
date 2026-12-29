@@ -104,6 +104,9 @@ releases may include breaking changes).
   permissions, such as SMB ones.
 - A template is no longer deleted when the panel cannot tell whether servers
   still use it.
+- A backup no longer stays unfinished, with every operation of its server
+  behind it, because an older one's Job could not be cleaned up, on a cluster
+  that is gone for instance: the retention passes over that one.
 
 ## [0.23.0] - 2026-12-24
 

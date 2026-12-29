@@ -1306,3 +1306,44 @@ func TestDatabaseHostsFromBeforeTheTrustKeepTheirWay(t *testing.T) {
 		t.Error("a host made after the migration was trusted by it")
 	}
 }
+
+// Retention passes over a backup whose own Job is still to be cleaned up, which
+// may be for good, and still takes the others in excess.
+func TestRetentionPassesOverABackupStillToClean(t *testing.T) {
+	s := newTestStore(t)
+	srv := &models.Server{Slug: "p", Namespace: "ns"}
+	if err := s.CreateServer(srv); err != nil {
+		t.Fatal(err)
+	}
+	var bs []*models.Backup
+	for _, job := range []string{"left-behind", "", ""} {
+		b := &models.Backup{ServerID: srv.ID, Direction: models.DirBackup, Phase: models.BackupSucceeded, JobName: job}
+		if err := s.CreateBackup(b); err != nil {
+			t.Fatal(err)
+		}
+		bs = append(bs, b)
+	}
+	last := &models.Backup{ServerID: srv.ID, Direction: models.DirBackup, Phase: models.BackupRunning}
+	if err := s.CreateBackup(last); err != nil {
+		t.Fatal(err)
+	}
+	last.Phase = models.BackupSucceeded
+	if err := s.CompleteBackup(last, models.BackupRunning, 2); err != nil {
+		t.Fatalf("the backup that ended is held back: %v", err)
+	}
+	for i, want := range []models.BackupPhase{models.BackupSucceeded, models.BackupDeleting, models.BackupSucceeded} {
+		if b, err := s.GetBackup(bs[i].ID); err != nil || b.Phase != want {
+			t.Errorf("backup %d: %+v, %v, want %s", i, b, err, want)
+		}
+	}
+	// Its turn comes once it is cleaned up.
+	if err := s.ClearBackupJob(bs[0].ID, "left-behind"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PruneBackups(srv.ID, "", 2); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := s.GetBackup(bs[0].ID); err != nil || b.Phase != models.BackupDeleting {
+		t.Errorf("once cleaned up: %+v, %v", b, err)
+	}
+}
