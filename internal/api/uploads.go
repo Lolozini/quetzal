@@ -377,7 +377,10 @@ const uploadGiveUp = 7 * 24 * time.Hour
 // A variable for the tests.
 var uploadPodWait = 5 * time.Second
 
-var errNoDataPod = errors.New("the server's files cannot be reached")
+var (
+	errNoDataPod  = errors.New("the server's files cannot be reached")
+	errUploadBusy = errors.New("a request is working on it")
+)
 
 // CollectUploads removes the uploads left alone past their expiry, temporary
 // file first. A server whose files cannot be reached right now keeps its
@@ -432,6 +435,13 @@ func (s *Server) collectUpload(ctx context.Context, srv *models.Server, up *mode
 	pod, err := s.dataPodName(look, cs, srv.Namespace, srv.Slug)
 	if err != nil {
 		return fmt.Errorf("%w: %v", errNoDataPod, err)
+	}
+	// A request may have taken it since it was listed. The claim ends by itself
+	// when the file could not be removed.
+	if got, err := s.Store.LockUpload(up.ID, time.Now().Add(fileOpTimeout+time.Minute)); err != nil {
+		return err
+	} else if !got {
+		return errUploadBusy
 	}
 	return s.removeUploadTemp(ctx, cs, cfg, srv.Namespace, pod, s.dataRoot(srv), up)
 }

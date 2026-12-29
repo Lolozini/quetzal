@@ -374,6 +374,17 @@ func TestCollectUploads(t *testing.T) {
 	if err := h.st.TouchUpload(id, time.Now().Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	// A request that began in time, such as unpacking an archive, still uses it.
+	if ok, err := h.st.LockUpload(id, time.Now().Add(time.Hour)); err != nil || !ok {
+		t.Fatalf("lock the upload = %v, %v", ok, err)
+	}
+	h.s.CollectUploads(context.Background())
+	if _, err := os.Stat(tmp); err != nil {
+		t.Fatalf("an upload being put in place was collected: %v", err)
+	}
+	if err := h.st.TouchUpload(id, time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
 	h.s.CollectUploads(context.Background())
 	if _, err := os.Stat(tmp); !os.IsNotExist(err) {
 		t.Errorf("the expired upload's file is still there: %v", err)

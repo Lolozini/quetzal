@@ -89,6 +89,8 @@ releases may include breaking changes).
   comes second is refused.
 - What was left of an upload's piece whose sender was cut off, and that
   arrived with the next piece, no longer ends up in the middle of the file.
+- An archive that takes more than a day to arrive and unpack is no longer
+  collected as an abandoned upload while it is being unpacked.
 
 ## [0.23.0] - 2026-12-24
 

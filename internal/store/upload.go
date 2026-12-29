@@ -65,9 +65,10 @@ func (s *Store) DeleteUpload(id string) error {
 }
 
 // ExpiredUploads lists the uploads left alone past their expiry, for
-// collection.
+// collection. One a request works on is not alone: an archive takes hours to
+// unpack.
 func (s *Store) ExpiredUploads() ([]models.FileUpload, error) {
 	var out []models.FileUpload
-	err := s.db.Where("expires_at < ?", time.Now()).Find(&out).Error
+	err := s.db.Where("expires_at < ? AND locked_until < ?", time.Now(), time.Now()).Find(&out).Error
 	return out, err
 }
