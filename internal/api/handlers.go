@@ -203,6 +203,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.Store.GetUserByUsername(req.Username)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		// Not a wrong password: neither said as one nor counted.
+		refuseUnknown(w, r, err)
+		return
+	}
 	// Brute-force throttle (bounds password and TOTP-code guessing): a browser
 	// that signed in to this account before counts on its own, any other
 	// against the account (device.go). Cleared on a fully successful login.

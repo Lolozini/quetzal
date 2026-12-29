@@ -63,6 +63,8 @@ releases may include breaking changes).
 - An archive sent to a server whose pod cannot be reached at the end is kept,
   and finishing can be tried again. It had to be sent once more, and its file
   stayed on the volume.
+- Signing in while the database does not answer says so (503) instead of
+  saying the password is wrong, and is not counted as a failed attempt.
 
 ## [0.23.0] - 2026-12-24
 
