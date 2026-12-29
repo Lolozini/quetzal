@@ -323,17 +323,19 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.auditFiles(r, srv, "files.write", note.Text(up.Path), err)
 	}
-	if errors.As(err, new(nothingDone)) || err != nil && up.Kind == models.UploadFile {
+	if errors.As(err, new(nothingDone)) || err != nil && (up.Kind == models.UploadFile || ex == nil || ex.Code() < 0) {
 		// Everything arrived; only the last step failed, such as the
 		// destination's directory being removed meanwhile. The upload stays,
 		// so that finishing can be tried again rather than sending it all
-		// over.
+		// over. So does an archive whose command never said how it ended: it
+		// may not have run, and its file would be left with nothing to
+		// collect it.
 		_ = s.Store.TouchUpload(up.ID, time.Now().Add(uploadIdle))
 		writeFileOpError(w, "the upload could not be put in place", err)
 		return
 	}
 	// Archive completion removes its temporary file whether or not it
-	// unpacked, so the upload is over either way.
+	// unpacked, once it has run, so the upload is over either way.
 	_ = s.Store.DeleteUpload(up.ID)
 	if err != nil {
 		writeFileOpError(w, "extract failed", err)

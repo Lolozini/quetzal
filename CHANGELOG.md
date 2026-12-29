@@ -60,6 +60,9 @@ releases may include breaking changes).
 - Over SFTP, a plain rename onto a file already there is refused, as OpenSSH
   does, instead of replacing it. A client that asks to replace it
   (`posix-rename@openssh.com`) still does.
+- An archive sent to a server whose pod cannot be reached at the end is kept,
+  and finishing can be tried again. It had to be sent once more, and its file
+  stayed on the volume.
 
 ## [0.23.0] - 2026-12-24
 
