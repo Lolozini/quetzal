@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -506,6 +507,15 @@ func available(r *os.Root, name string) error {
 		return nil
 	}
 	return err
+}
+
+// RenameNew renames an entry of the volume to a name nothing has: fs.ErrExist
+// otherwise.
+func RenameNew(r *os.Root, from, to string) error {
+	if _, err := r.Lstat(to); err == nil {
+		return fs.ErrExist
+	}
+	return renameNew(r, from, to)
 }
 
 // renameNew pins both parents and uses an atomic no-replace rename. A check

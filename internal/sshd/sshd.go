@@ -524,7 +524,8 @@ func (r *root) Filecmd(req *sftp.Request) error {
 		if err != nil {
 			return err
 		}
-		return r.dir.Rename(p, to)
+		// As in the protocol, and in OpenSSH, a plain rename replaces nothing.
+		return fileops.RenameNew(r.dir, p, to)
 	case "Rmdir", "Remove":
 		return r.dir.Remove(p)
 	case "Mkdir":
@@ -532,6 +533,20 @@ func (r *root) Filecmd(req *sftp.Request) error {
 	default:
 		return sftp.ErrSSHFxOpUnsupported
 	}
+}
+
+// PosixRename is posix-rename@openssh.com, which a client asks for to replace the
+// file already there, if any.
+func (r *root) PosixRename(req *sftp.Request) error {
+	from, err := r.safe(req.Filepath, false)
+	if err != nil {
+		return err
+	}
+	to, err := r.safe(req.Target, false)
+	if err != nil {
+		return err
+	}
+	return r.dir.Rename(from, to)
 }
 
 // symlink creates link pointing at target, both as the client wrote them.
@@ -771,6 +786,19 @@ func (l loggedCmd) Filecmd(req *sftp.Request) error {
 		default:
 			l.logOp(strings.ToLower(req.Method), req.Filepath)
 		}
+	}
+	return err
+}
+
+// PosixRename logs the rename that replaces as the other one.
+func (l loggedCmd) PosixRename(req *sftp.Request) error {
+	c, ok := l.FileCmder.(sftp.PosixRenameFileCmder)
+	if !ok {
+		return sftp.ErrSSHFxOpUnsupported
+	}
+	err := c.PosixRename(req)
+	if err == nil {
+		l.logOp("rename", fromTo(req.Filepath, req.Target))
 	}
 	return err
 }

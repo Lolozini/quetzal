@@ -57,6 +57,9 @@ releases may include breaking changes).
   has a number or a boolean for a key. The map was emptied first.
 - A variable set to a word such as `nan` or `Infinity` is written as text in a
   JSON configuration file, which was not written at all.
+- Over SFTP, a plain rename onto a file already there is refused, as OpenSSH
+  does, instead of replacing it. A client that asks to replace it
+  (`posix-rename@openssh.com`) still does.
 
 ## [0.23.0] - 2026-12-24
 
