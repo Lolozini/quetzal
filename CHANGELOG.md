@@ -110,6 +110,8 @@ releases may include breaking changes).
 - Cancelling a backup or a restore as it starts no longer leaves its Secret,
   with the backup target's credentials, in the server's namespace until the
   next operation.
+- A database that does not answer for a moment no longer closes the backup
+  Jobs' way to a backup target on a private address.
 
 ## [0.23.0] - 2026-12-24
 

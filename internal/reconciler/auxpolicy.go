@@ -2,6 +2,7 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/url"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/lolozini/quetzal/internal/models"
+	"github.com/lolozini/quetzal/internal/store"
 )
 
 // The activator and the backup Jobs run in a server's namespace next to the
@@ -94,7 +96,11 @@ func (r *Reconciler) ensureAuxPolicies(ctx context.Context, s *models.Server, t 
 	if err := r.readNodes(ctx); err != nil {
 		return err
 	}
-	peers := append(r.peersFor(s, false), r.backupTargetPeers()...)
+	target, err := r.backupTargetPeers()
+	if err != nil {
+		return err // the policy in place keeps its way to the target
+	}
+	peers := append(r.peersFor(s, false), target...)
 	return r.apply(ctx, BuildJobsNetworkPolicy(s, append(peers, r.nodePeers()...)))
 }
 
@@ -196,13 +202,16 @@ func portOr(s string, def int32) (int32, bool) {
 // a private address, which the internet rule does not cover: a MinIO in the
 // cluster, a NAS on the LAN. A Service of the cluster is reached through its
 // namespace, on any port: the one it listens on may not be the Service's.
-func (r *Reconciler) backupTargetPeers() []EgressPeer {
+func (r *Reconciler) backupTargetPeers() ([]EgressPeer, error) {
 	if r.Store == nil {
-		return nil
+		return nil, nil
 	}
 	cfg, err := r.Store.GetBackupConfig()
-	if err != nil || cfg == nil || strings.TrimSpace(cfg.Endpoint) == "" {
-		return nil
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	if cfg == nil || strings.TrimSpace(cfg.Endpoint) == "" {
+		return nil, nil
 	}
 	host, portStr, err := net.SplitHostPort(strings.TrimSpace(cfg.Endpoint))
 	if err != nil {
@@ -210,10 +219,10 @@ func (r *Reconciler) backupTargetPeers() []EgressPeer {
 	}
 	port, ok := portOr(portStr, defaultPort(cfg.UseSSL))
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	if ns, ok := r.serviceNamespace(host); ok {
-		return []EgressPeer{{Namespace: ns}}
+		return []EgressPeer{{Namespace: ns}}, nil
 	}
 	var peers []EgressPeer
 	for _, ip := range r.addresses(host) {
@@ -221,7 +230,7 @@ func (r *Reconciler) backupTargetPeers() []EgressPeer {
 			peers = append(peers, peer)
 		}
 	}
-	return peers
+	return peers, nil
 }
 
 // addresses is host itself when it is an address, else what it resolves to.
