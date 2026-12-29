@@ -66,3 +66,46 @@ test("the schedules drop the error of a poll once another answers", async (t) =>
   await page.poll();
   assert.deepEqual(alerts(page), []);
 });
+
+test("the activity keeps every entry between the pages read", async (t) => {
+  let last = 250;
+  let up = true;
+  const page = await polled(t, "/src/components/ServerDetail.tsx", "ServerDetail", (method, url) => {
+    if (url === "/api/servers/1") return server;
+    if (!url.startsWith("/api/servers/1/events")) return [];
+    if (!up) return down();
+    const before = Number(new URL(url, "http://x").searchParams.get("before")) || last + 1;
+    return Array.from({ length: Math.min(100, before - 1) }, (_, i) => ({ id: before - 1 - i, type: "t", message: `n${before - 1 - i}.` }));
+  }, { id: 1, tab: "activity", user: root, onBack() {}, onDirtyChange() {} });
+  const ids = () => page.all("tbody tr").map((r) => Number(r.lastChild.textContent.slice(1, -1)));
+  const descending = (from, to) => Array.from({ length: from - to + 1 }, (_, i) => from - i);
+  assert.deepEqual(ids(), descending(250, 151));
+  await page.click("button", "Load older");
+  // New entries push the first page down.
+  last = 260;
+  await page.poll();
+  assert.deepEqual(ids(), descending(260, 51));
+  await page.click("button", "Load older");
+  await page.click("button", "Load older");
+  assert.deepEqual(ids(), descending(260, 1));
+  assert.match(page.text(), /That is the whole log/);
+  up = false;
+  await page.poll();
+  assert.deepEqual(alerts(page), ["Unavailable"]);
+  assert.equal(ids().length, 260);
+  // More of them than a page came in since: the rest is there to be asked for.
+  up = true;
+  last = 400;
+  await page.poll();
+  assert.deepEqual(ids(), descending(400, 301));
+  await page.click("button", "Load older");
+  assert.deepEqual(ids(), descending(400, 201));
+});
+
+test("an activity that cannot be read is not an empty one", async (t) => {
+  const page = await polled(t, "/src/components/ServerDetail.tsx", "ServerDetail", (method, url) =>
+    url === "/api/servers/1" ? server : url.startsWith("/api/servers/1/events") ? down() : [],
+  { id: 1, tab: "activity", user: root, onBack() {}, onDirtyChange() {} });
+  assert.deepEqual(alerts(page), ["Unavailable"]);
+  assert.doesNotMatch(page.text(), /No activity yet/);
+});

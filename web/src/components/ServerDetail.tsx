@@ -1013,34 +1013,63 @@ function SFTPCard({ id, initialEnabled, username, canToggle }: { id: number; ini
   );
 }
 
+// joinEntries puts the newest page on top of the entries already read. A page
+// that shares none of them may have left some out in between: the list begins
+// again from it, and "Load older" fetches the rest.
+function joinEntries(had: EventEntry[], page: EventEntry[]): EventEntry[] {
+  const last = page[page.length - 1];
+  if (!last) return had;
+  const at = had.findIndex((e) => e.id === last.id);
+  return at < 0 ? page : [...page, ...had.slice(at + 1)];
+}
+
 // ServerActivity is the per-server timeline. It reads the events feed (a superset
 // of the audit log: every audited action emits an event, plus the controller's
 // own lifecycle events) so crashes, OOM kills and restarts show up alongside user
 // actions — not just in notifications.
 function ServerActivity({ id, slug }: { id: number; slug: string }) {
   const { t } = useT();
-  const [entries, setEntries] = useState<EventEntry[]>([]);
-  const [older, setOlder] = useState<EventEntry[]>([]);
-  const [end, setEnd] = useState(false);
+  // Every entry read so far, newest first; null until the first answer.
+  const [entries, setEntries] = useState<EventEntry[] | null>(null);
+  const [unread, setUnread] = useState<unknown>(null);
+  // The last entry of the whole log, once nothing was found before it.
+  const [oldest, setOldest] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
-  // The newest page is polled; pages fetched with the cursor are kept aside so a
-  // refresh does not throw away what the reader asked to see.
+  // The newest page is polled and joined to what is already there: an entry it
+  // no longer holds stays, whether or not older pages were asked for.
   useEffect(() => {
-    const load = () => api.serverEvents(id).then(setEntries).catch(() => {});
+    let active = true;
+    const load = async () => {
+      try {
+        const page = await api.serverEvents(id);
+        if (!active) return;
+        setEntries((had) => joinEntries(had ?? [], page));
+        setUnread(null);
+      } catch (e) {
+        if (active) setUnread(e);
+      }
+    };
     load();
     const iv = setInterval(load, 5000);
-    return () => clearInterval(iv);
+    return () => {
+      active = false;
+      clearInterval(iv);
+    };
   }, [id]);
-  const shown = [...entries, ...older.filter((o) => !entries.some((e) => e.id === o.id))];
+  const shown = entries ?? [];
+  const end = shown.length > 0 && shown[shown.length - 1].id === oldest;
   async function more() {
     if (busy || end || shown.length === 0) return;
     setBusy(true);
+    const cursor = shown[shown.length - 1].id;
     try {
-      const page = await api.serverEvents(id, shown[shown.length - 1].id);
-      setOlder((prev) => [...prev, ...page]);
-      if (page.length === 0) setEnd(true);
-    } catch {
-      // Keep what is on screen; the button stays available.
+      const page = await api.serverEvents(id, cursor);
+      // The list began again meanwhile (see joinEntries): this page is not what
+      // follows it.
+      setEntries((had) => (had?.length && had[had.length - 1].id === cursor ? [...had, ...page] : had));
+      if (page.length === 0) setOldest(cursor);
+    } catch (e) {
+      setUnread(e);
     } finally {
       setBusy(false);
     }
@@ -1058,7 +1087,10 @@ function ServerActivity({ id, slug }: { id: number; slug: string }) {
   return (
     <div className="card">
       <Collapsible title={t("Activity")} count={shown.length}>
-        {shown.length === 0 ? (
+        {!!unread && <div className="error" role="alert">{errorMessage(unread, t)}</div>}
+        {!entries ? (
+          !unread && <p className="muted">{t("Loading…")}</p>
+        ) : shown.length === 0 ? (
           <p className="muted">{t("No activity yet.")}</p>
         ) : (
           <table>

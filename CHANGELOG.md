@@ -112,6 +112,9 @@ releases may include breaking changes).
 - The server list, a server's page and its schedules drop the error of a refresh
   that failed once the next one answers: it stayed until the page was reloaded.
   The list says "No servers yet" only once it has been read.
+- A server's activity keeps the entries between two pages read: once "Load
+  older" was used, those that new ones pushed off the first page disappeared
+  from it. An activity that cannot be read says so, not "No activity yet".
 
 ## [0.23.0] - 2026-12-24
 
