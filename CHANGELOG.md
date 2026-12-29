@@ -65,6 +65,8 @@ releases may include breaking changes).
   stayed on the volume.
 - Signing in while the database does not answer says so (503) instead of
   saying the password is wrong, and is not counted as a failed attempt.
+- A cluster is only deleted once the panel has made sure that no server is
+  being moved to or from it. A read that failed was taken as none.
 
 ## [0.23.0] - 2026-12-24
 
