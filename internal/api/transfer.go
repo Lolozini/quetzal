@@ -60,7 +60,7 @@ func (s *Server) transferTarget(req transferRequest) (*models.Cluster, error) {
 	case slug != "":
 		c, err := s.Store.GetClusterBySlug(slug)
 		if err != nil {
-			return nil, apierr.Newf("cluster_unknown", apierr.Params{"cluster": slug}, "unknown cluster %q", slug)
+			return nil, unlessFailed(err, apierr.Newf("cluster_unknown", apierr.Params{"cluster": slug}, "unknown cluster %q", slug))
 		}
 		if req.TargetCluster != 0 && req.TargetCluster != c.ID {
 			return nil, apierr.Newf("transfer_target_ambiguous", apierr.Params{"cluster": slug, "targetCluster": req.TargetCluster}, "cluster %q and targetCluster %d are two different clusters", slug, req.TargetCluster)
@@ -69,7 +69,7 @@ func (s *Server) transferTarget(req transferRequest) (*models.Cluster, error) {
 	case req.TargetCluster != 0:
 		c, err := s.Store.GetCluster(req.TargetCluster)
 		if err != nil {
-			return nil, apierr.New("cluster_unknown_target", "unknown target cluster")
+			return nil, unlessFailed(err, apierr.New("cluster_unknown_target", "unknown target cluster"))
 		}
 		return c, nil
 	}
@@ -142,7 +142,7 @@ func (s *Server) handleTransferServer(w http.ResponseWriter, r *http.Request) {
 	// The target must be a real, registered cluster.
 	target, err := s.transferTarget(req)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		writeRequestError(w, err)
 		return
 	}
 	if target.ID == srv.ClusterID {

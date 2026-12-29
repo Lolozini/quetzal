@@ -105,7 +105,7 @@ func (s *Server) handleDeleteSSHKey(w http.ResponseWriter, r *http.Request) {
 	}
 	key, err := s.Store.GetSSHKey(id)
 	if err != nil || key.UserID != u.ID {
-		writeCode(w, http.StatusNotFound, "key_not_found", "key not found")
+		writeMissing(w, err, "key_not_found", "key not found")
 		return
 	}
 	if err := s.Store.DeleteSSHKey(key.ID); err != nil {

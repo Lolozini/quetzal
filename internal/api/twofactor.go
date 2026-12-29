@@ -164,7 +164,7 @@ func (s *Server) handleAdminDisable2FA(w http.ResponseWriter, r *http.Request) {
 	}
 	target, err := s.Store.GetUser(uid)
 	if err != nil {
-		writeCode(w, http.StatusNotFound, "user_not_found", "user not found")
+		writeMissing(w, err, "user_not_found", "user not found")
 		return
 	}
 	// Same boundary the update and delete paths draw: a scoped users-admin

@@ -476,7 +476,7 @@ func (s *Server) handleCreateServerDatabase(w http.ResponseWriter, r *http.Reque
 	}
 	host, err := s.Store.GetDatabaseHost(req.HostID)
 	if err != nil {
-		writeCode(w, http.StatusBadRequest, "database_host_unknown", "unknown database host")
+		writeRequestError(w, unlessFailed(err, apierr.New("database_host_unknown", "unknown database host")))
 		return
 	}
 	conn, err := s.adminConn(host)
@@ -738,7 +738,7 @@ func (s *Server) lookupServerDatabase(w http.ResponseWriter, r *http.Request, se
 	}
 	d, err := s.Store.GetServerDatabase(id)
 	if err != nil || d.ServerID != serverID {
-		writeCode(w, http.StatusNotFound, "database_not_found", "database not found")
+		writeMissing(w, err, "database_not_found", "database not found")
 		return nil, false
 	}
 	return d, true

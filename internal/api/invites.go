@@ -214,7 +214,7 @@ func (s *Server) handleDeleteInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	inv, err := s.Store.GetServerInvite(srv.ID, iid)
 	if err != nil {
-		writeCode(w, http.StatusNotFound, "invitation_not_found", "invitation not found")
+		writeMissing(w, err, "invitation_not_found", "invitation not found")
 		return
 	}
 	if err := s.Store.DeleteServerInvite(inv.ID); err != nil {
@@ -235,12 +235,12 @@ func (s *Server) inviteFromToken(w http.ResponseWriter, token string) (*models.S
 	}
 	inv, err := s.Store.GetServerInviteByHash(hashToken(token))
 	if err != nil {
-		writeCode(w, http.StatusNotFound, "invitation_expired", "this invitation is no longer valid")
+		writeMissing(w, err, "invitation_expired", "this invitation is no longer valid")
 		return nil, nil, false
 	}
 	srv, err := s.Store.GetServer(inv.ServerID)
 	if err != nil {
-		writeCode(w, http.StatusNotFound, "invitation_expired", "this invitation is no longer valid")
+		writeMissing(w, err, "invitation_expired", "this invitation is no longer valid")
 		return nil, nil, false
 	}
 	return inv, srv, true
@@ -294,7 +294,7 @@ func (s *Server) handleAcceptInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Store.AcceptServerInvite(inv, u.ID); err != nil {
-		writeCode(w, http.StatusNotFound, "invitation_expired", "this invitation is no longer valid")
+		writeMissing(w, err, "invitation_expired", "this invitation is no longer valid")
 		return
 	}
 	s.auditNote(r, srv.ID, "access.grant", grantedByInvitation(u, inv))

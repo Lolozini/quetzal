@@ -18,7 +18,7 @@ import (
 )
 
 // codesInSource collects the codes the server can answer: the literals given to
-// apierr.New, Newf and Detail and to writeCode, wherever they are, and the codes
+// apierr.New, Newf and Detail, to writeCode and to writeMissing, wherever they are, and the codes
 // of the sentinels and of the statuses.
 func codesInSource(t *testing.T) map[string]bool {
 	t.Helper()
@@ -49,7 +49,7 @@ func codesInSource(t *testing.T) map[string]bool {
 			at := -1
 			switch fn := call.Fun.(type) {
 			case *ast.Ident:
-				if fn.Name == "writeCode" {
+				if fn.Name == "writeCode" || fn.Name == "writeMissing" {
 					at = 2
 				}
 			case *ast.SelectorExpr:
