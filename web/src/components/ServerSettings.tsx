@@ -26,6 +26,9 @@ export function ServerSettings({ server, onSaved, canSwitchTemplate, canEditStar
   }, [server.templateId]);
 
   const editable = (tmpl?.variables ?? []).filter((v) => v.editable);
+  // Kept here: a change of template takes its form off the page while the new
+  // template is read, and what the change reset is said nowhere else on it.
+  const [reinstalled, setReinstalled] = useState("");
 
   return (
     <>
@@ -40,7 +43,7 @@ export function ServerSettings({ server, onSaved, canSwitchTemplate, canEditStar
       <ResourcesForm server={server} onSaved={onSaved} />
       {tmpl && (tmpl.ports?.length ?? 0) === 0 && <ServerPorts server={server} onSaved={onSaved} />}
       {tmpl?.features?.includes("eula") && <EULAToggle server={server} onSaved={onSaved} />}
-      {tmpl && <Reinstall server={server} current={tmpl} onSaved={onSaved} canSwitch={canSwitchTemplate} />}
+      {tmpl && <Reinstall server={server} current={tmpl} onSaved={onSaved} canSwitch={canSwitchTemplate} msg={reinstalled} setMsg={setReinstalled} />}
     </div>
     </>
   );
@@ -286,7 +289,14 @@ type FilesMode = "keep" | "clean" | "wipe";
 // template on the way -- another egg for the same game (Paper to Fabric, keeping
 // the world) or another game -- and to another of its images. Only the owner or
 // an administrator may switch (canSwitch), which is also who the API lets.
-function Reinstall({ server, current, onSaved, canSwitch }: { server: Server; current: Template; onSaved: (s: Server) => void; canSwitch: boolean }) {
+function Reinstall({ server, current, onSaved, canSwitch, msg, setMsg }: {
+  server: Server;
+  current: Template;
+  onSaved: (s: Server) => void;
+  canSwitch: boolean;
+  msg: string;
+  setMsg: (m: string) => void;
+}) {
   const fieldId = useId();
   const { t, tn } = useT();
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -300,7 +310,6 @@ function Reinstall({ server, current, onSaved, canSwitch }: { server: Server; cu
   // The top of the server's files, for the preview; null when it cannot be read.
   const [top, setTop] = useState<FileEntry[] | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
-  const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 

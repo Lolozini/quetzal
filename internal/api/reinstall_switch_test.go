@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -141,6 +142,19 @@ func TestReinstallCanChangeTheTemplate(t *testing.T) {
 	// difficulties. Both take the new defaults and are reported.
 	if !reflect.DeepEqual(rep.Reset, []string{"DIFFICULTY", "SERVER_JARFILE"}) {
 		t.Errorf("reset = %v, want [DIFFICULTY SERVER_JARFILE]", rep.Reset)
+	}
+	// The reply is read once: the activity keeps the list.
+	var events []struct{ Type, Message string }
+	er, err := alice.Get(url + "/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer er.Body.Close()
+	json.NewDecoder(er.Body).Decode(&events)
+	if !slices.ContainsFunc(events, func(e struct{ Type, Message string }) bool {
+		return e.Type == "server.reinstall" && strings.Contains(e.Message, "DIFFICULTY, SERVER_JARFILE")
+	}) {
+		t.Errorf("the activity does not name the variables reset: %+v", events)
 	}
 	s, _ := st.GetServer(created.ID)
 	fabric, _ := st.GetTemplateBySlug("egg-fabric")

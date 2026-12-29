@@ -1757,6 +1757,10 @@ func (s *Server) handleReinstallServer(w http.ResponseWriter, r *http.Request) {
 			detail += ", its own startup command dropped"
 			p["startupDropped"] = true
 		}
+		if len(reset) > 0 {
+			detail += ", reset to the template's defaults: " + strings.Join(reset, ", ")
+			p["reset"] = reset
+		}
 	} else if image != srv.Image {
 		p["fromImage"], p["image"] = srv.Image, image
 		detail = fmt.Sprintf("image %s -> %s, %s", srv.Image, image, detail)

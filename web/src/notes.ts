@@ -156,6 +156,7 @@ const texts: Record<string, (t: TFunc, p: Params) => string> = {
       p.wipe ? t("files deleted") : t("files kept"),
       p.keep && t("except {files}", { files: p.keep }),
       p.startupDropped && t("its own startup command dropped"),
+      p.reset && t("reset to the template's defaults: {vars}", { vars: p.reset }),
     ].filter(Boolean).join(", "),
   repository_password_wrong: (t) => t("the repository password does not open this server's backups: they were made with another one"),
   restarting: (t) => t("restarting: the game is stopped first, and starts again once it is down"),

@@ -106,6 +106,9 @@ releases may include breaking changes).
   and the panel's database (accounts, servers, settings) was lost each time its
   pod was replaced. An installation set that way needs a volume or PostgreSQL
   before this upgrade, which replaces the pod.
+- After a change of template, the server's page says what it reset to the new
+  template's defaults. The message disappeared at once, with the form it was in.
+  The server's activity names those variables too.
 
 ## [0.23.0] - 2026-12-24
 

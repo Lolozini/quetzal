@@ -42,3 +42,24 @@ test("a choice the template no longer offers is shown as it is", async (t) => {
   assert.equal(field(page, "MODE").value, "insane");
   assert.equal(field(page, "MODE").selectedOptions[0].textContent, "insane (no longer offered)");
 });
+
+test("what a change of template reset stays on the page", async (t) => {
+  const other = { id: 8, slug: "other", name: "Other", variables: [], images: [{ ref: "img", displayName: "Img", default: true }], hasInstall: true };
+  const from = { ...template, slug: "game", hasInstall: true, images: other.images };
+  const before = { ...server, image: "img" };
+  const after = { ...before, templateId: 8 };
+  const page = await settings(t, (method, url) => {
+    if (url === "/api/templates") return [from, other];
+    if (method === "POST") return { status: "reinstalling", reset: ["MODE"] };
+    if (url === "/api/servers/1") return after;
+  }, before);
+  page.window.Element.prototype.scrollIntoView = () => {};
+  await page.settle(() => page.get('input[id$="-template"]').focus());
+  const option = page.get('[role="option"]', "Other");
+  await page.settle(() => option.dispatchEvent(new page.window.Event("mousedown", { bubbles: true })));
+  await page.click(page.get("button", "Switch template"));
+  assert.equal(page.saved.templateId, 8);
+  await page.put(after);
+  await page.settle();
+  assert.match(page.text(), /Reset to the new template's defaults: MODE\./);
+});

@@ -1596,6 +1596,7 @@ export const fr: Record<string, string> = {
     "fichiers gardés",
   "except {files}":
     "sauf {files}",
+  "reset to the template's defaults: {vars}": "remis aux valeurs par défaut du modèle : {vars}",
   "its own startup command dropped":
     "sa commande de démarrage propre abandonnée",
   "restored backup #{backup}":
