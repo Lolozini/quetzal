@@ -417,10 +417,10 @@ func (s *Scheduler) step(ctx context.Context, sc *models.Schedule, run *models.S
 	// Cancellation is checked after every delay, immediately before the
 	// task. Already dispatched side effects (notably backups) remain
 	// independent operations; cancelling never deletes their records.
-	if !s.active(sc.ID, run.Generation) {
+	if active, err := s.active(ctx, sc.ID, run.Generation); err != nil || !active {
 		return false, said, false
 	}
-	srv, err := s.Store.GetServer(sc.ServerID)
+	srv, err := read(ctx, s, func() (*models.Server, error) { return s.Store.GetServer(sc.ServerID) })
 	if err != nil {
 		return false, serverUnavailable, true
 	}
@@ -464,12 +464,29 @@ func (s *Scheduler) saveRun(id uint, run *models.ScheduleRun) bool {
 	return err == nil && saved
 }
 
-func (s *Scheduler) active(id uint, generation uint64) bool {
-	active, err := s.Store.ScheduleRunActive(id, generation)
-	if err != nil {
-		log.Printf("scheduler: check chain %d: %v", id, err)
+func (s *Scheduler) active(ctx context.Context, id uint, generation uint64) (bool, error) {
+	return read(ctx, s, func() (bool, error) { return s.Store.ScheduleRunActive(id, generation) })
+}
+
+// readTries is how many times in a row a chain reads the database, backupPoll
+// apart, before it takes it as unreadable: about ten minutes, past the restart
+// of a database.
+const readTries = 120
+
+// read reads the database for a chain under way. One that does not answer for a
+// moment is no reason to leave the server where the chain has brought it,
+// stopped for one: it is asked again. ErrNotFound is an answer.
+func read[T any](ctx context.Context, s *Scheduler, get func() (T, error)) (T, error) {
+	for try := 1; ; try++ {
+		v, err := get()
+		if err == nil || errors.Is(err, store.ErrNotFound) || try == readTries {
+			return v, err
+		}
+		log.Printf("scheduler: the database did not answer a chain, which waits for it: %v", err)
+		if serr := s.sleep(ctx, backupPoll); serr != nil {
+			return v, serr
+		}
 	}
-	return err == nil && active
 }
 
 func result(err error) (bool, note.Note) {
@@ -546,10 +563,10 @@ func (s *Scheduler) runTask(ctx context.Context, srv *models.Server, sc *models.
 func (s *Scheduler) awaitBackup(ctx context.Context, id, scheduleID uint, generation uint64) error {
 	deadline := s.now().Add(backupWait)
 	for {
-		if !s.active(scheduleID, generation) {
+		if active, err := s.active(ctx, scheduleID, generation); err != nil || !active {
 			return errors.New("schedule cancelled or checkpoint unavailable")
 		}
-		b, err := s.Store.GetBackup(id)
+		b, err := read(ctx, s, func() (*models.Backup, error) { return s.Store.GetBackup(id) })
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			return note.New("task_backup_deleted", "the backup was deleted before it finished")

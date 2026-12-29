@@ -30,6 +30,9 @@ releases may include breaking changes).
 - Saving the backup settings without typing the keys and the repository
   password again fails when the stored ones cannot be read, instead of erasing
   them.
+- A schedule that waits for its backup goes on when the database does not
+  answer for a moment. The chain ended there, and left stopped the server it
+  was to start again.
 
 ## [0.23.0] - 2026-12-24
 
