@@ -81,6 +81,9 @@ releases may include breaking changes).
 - A server whose backup cannot be deleted from the backup target can be moved
   to another cluster. The deletion waits for the end of the move, and is tried
   again from there.
+- The file manager no longer shows a folder's listing that arrives late under
+  the folder opened since, where deleting an entry deleted the one of that name
+  there. The question before a deletion gives the whole path.
 
 ## [0.23.0] - 2026-12-24
 

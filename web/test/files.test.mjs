@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { open } from "./browser.mjs";
+
+const dir = (name) => ({ name, size: 0, mtime: 0, dir: true });
+const file = (name, size = 10) => ({ name, size, mtime: 0, dir: false });
+
+// The pane's listing is asked by the panel, and the tree beside it asks for the
+// same folders: an answer is held back for both.
+async function files(t, answer) {
+  const page = await open(t, "/src/components/Files.tsx", (method, url, body) => {
+    const u = new URL(url, "http://panel.test");
+    return answer(method, u.pathname.replace("/api/servers/1/files", ""), u.searchParams.get("path"), body, u);
+  });
+  await page.show("Files", { id: 1, onDirtyChange: () => {} });
+  await page.settle();
+  page.names = () => page.all("td.file-name a").map((a) => a.textContent.slice(3));
+  page.open = (name) => page.click(page.all("td.file-name a").find((a) => a.textContent.endsWith(" " + name)));
+  return page;
+}
+
+test("a folder's late listing is not shown under another", async (t) => {
+  const slow = Promise.withResolvers();
+  const page = await files(t, (method, route, path) => {
+    if (method !== "GET") return null;
+    return path === "backup" ? slow.promise : [dir("backup"), dir("live")];
+  });
+  await page.open("backup");
+  // Nothing of the folder just left is offered under the new one's path.
+  assert.deepEqual(page.names(), []);
+  assert.ok(!page.text().includes("Empty directory."), "the folder is said empty before it was read");
+  await page.click("a", "root");
+  await page.settle(() => slow.resolve([dir("world")]));
+  assert.deepEqual(page.names(), ["backup", "live"]);
+});
+
+test("an operation that ends after the folder was left does not bring it back", async (t) => {
+  const slow = Promise.withResolvers();
+  const page = await files(t, (method, route, path) => {
+    if (route === "/copy") return slow.promise;
+    return path === "backup" ? [dir("world")] : [dir("backup"), file("a.txt")];
+  });
+  await page.click('button[aria-label="Actions for a.txt"]');
+  await page.click("button", "Copy");
+  await page.open("backup");
+  assert.deepEqual(page.names(), ["world"]);
+  await page.settle(() => slow.resolve({ name: "a copy.txt" }));
+  assert.deepEqual(page.names(), ["world"]);
+});
+
+test("a deletion says which folder it is in", async (t) => {
+  const page = await files(t, (method, route, path) => (path === "backup" ? [dir("world"), file("a.txt")] : [dir("backup")]));
+  await page.open("backup");
+  await page.click('button[aria-label="Actions for world"]');
+  await page.click(".row-actions button.danger");
+  assert.equal(page.asked.at(-1), 'Delete "/backup/world" and everything inside it?');
+  assert.equal(page.sent().at(-1).url, "/api/servers/1/files?path=backup%2Fworld");
+
+  await page.click('input[aria-label="Select all"]');
+  await page.click(".notice button.danger");
+  assert.equal(page.asked.at(-1), "Delete 2 selected items in /backup, folders included?");
+});
+
+test("a selection does not outlive its listing", async (t) => {
+  let down = false;
+  const page = await files(t, () => (down ? new Response("", { status: 502 }) : [dir("world")]));
+  await page.click('input[aria-label="world"]');
+  assert.ok(page.text().includes("1 selected"));
+  down = true;
+  await page.click("button", "Refresh");
+  assert.ok(!page.text().includes("1 selected"));
+});

@@ -18,7 +18,8 @@ type SortKey = "name" | "size" | "mtime";
 export function Files({ id, offline = false, visible = true, onDirtyChange }: { id: number; offline?: boolean; visible?: boolean; onDirtyChange: (dirty: boolean) => void }) {
   const { t, tn } = useT();
   const [path, setPath] = useState(""); // relative to the data root
-  const [entries, setEntries] = useState<FileEntry[]>([]);
+  const [listing, setListing] = useState<FileEntry[] | null>(null); // null until the folder is read
+  const entries = listing ?? [];
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   // Only a write in flight holds the editor: a listing refresh must not.
@@ -49,23 +50,32 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
     name: string; sent: number; total: number; resumed: boolean; uploadId: string; abort: AbortController;
   } | null>(null);
 
+  // The folder shown, which an operation that started in another one reads too
+  // when it ends, and the number of the last listing asked for. A listing is only
+  // shown if none was asked since: under another folder's path, its names would
+  // be deleted there.
+  const shown = useRef(path);
+  const asked = useRef(0);
   const load = useCallback(async () => {
+    const n = ++asked.current;
     setError("");
     setBusy(true);
     try {
-      setEntries(await api.listFiles(id, path));
-      setSelected(new Set());
+      const got = await api.listFiles(id, shown.current);
+      if (n !== asked.current) return;
+      setListing(got);
     } catch (e) {
-      setEntries([]);
+      if (n !== asked.current) return;
+      setListing([]);
       setError(e);
-    } finally {
-      setBusy(false);
     }
-  }, [id, path]);
+    setSelected(new Set());
+    setBusy(false);
+  }, [id]);
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, path]);
   // The tab stays mounted while hidden; coming back to it re-reads the folder,
   // which the console or SFTP may have changed meanwhile.
   const wasVisible = useRef(visible);
@@ -77,7 +87,11 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
   function nav(p: string) {
     if (!mayDiscard()) return;
     setEditing(null);
+    if (p === path) return;
     setActionsFor(null);
+    setListing(null);
+    setSelected(new Set());
+    shown.current = p;
     setPath(p);
   }
   function changed() {
@@ -169,7 +183,8 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
   }
 
   async function remove(e: FileEntry) {
-    if (!window.confirm(e.dir ? t('Delete "{name}" and everything inside it?', { name: e.name }) : t('Delete "{name}"?', { name: e.name }))) return;
+    const name = "/" + join(path, e.name);
+    if (!window.confirm(e.dir ? t('Delete "{name}" and everything inside it?', { name }) : t('Delete "{name}"?', { name }))) return;
     try {
       await api.deleteFile(id, join(path, e.name));
       const removed = join(path, e.name);
@@ -248,7 +263,7 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
   const sel = [...selected];
 
   function removeSelected() {
-    if (!window.confirm(tn("Delete the selected item, and what it holds if it is a folder?", "Delete {n} selected items, folders included?", sel.length))) return;
+    if (!window.confirm(tn("Delete the item selected in {folder}, and what it holds if it is a folder?", "Delete {n} selected items in {folder}, folders included?", sel.length, { folder: "/" + path }))) return;
     const closesEditor = editing && sel.some((n) => {
       const removed = join(path, n);
       return editing.path === removed || editing.path.startsWith(removed + "/");
@@ -449,7 +464,7 @@ export function Files({ id, offline = false, visible = true, onDirtyChange }: { 
                   </Fragment>
                 ))}
                 {entries.length === 0 && !error && (
-                  <tr><td colSpan={5} className="muted">{t("Empty directory.")}</td></tr>
+                  <tr><td colSpan={5} className="muted">{listing ? t("Empty directory.") : t("Loading…")}</td></tr>
                 )}
               </tbody>
             </table>

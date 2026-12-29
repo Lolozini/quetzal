@@ -862,8 +862,8 @@ export const fr: Record<string, string> = {
   Archive: "Archiver",
   "Clear selection": "Tout désélectionner",
   Copy: "Copier",
-  "Delete {n} selected items, folders included?": "Supprimer les {n} éléments sélectionnés, dossiers compris ?",
-  "Delete the selected item, and what it holds if it is a folder?": "Supprimer l'élément sélectionné, et son contenu s'il s'agit d'un dossier ?",
+  "Delete {n} selected items in {folder}, folders included?": "Supprimer les {n} éléments sélectionnés dans {folder}, dossiers compris ?",
+  "Delete the item selected in {folder}, and what it holds if it is a folder?": "Supprimer l'élément sélectionné dans {folder}, et son contenu s'il s'agit d'un dossier ?",
   Extract: "Extraire",
   'Extract "{file}" here? Existing files with the same names are overwritten.':
     "Extraire « {file} » ici ? Les fichiers existants de même nom seront écrasés.",
