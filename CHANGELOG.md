@@ -115,6 +115,9 @@ releases may include breaking changes).
 - The API no longer answers that an upload, a database, a key, an invitation,
   a template or an account does not exist when the database failed to answer:
   it is a 500, and the request can be made again.
+- Setting a value in a game's YAML file no longer rewrites the rest: `enabled:
+  yes` stays what the game reads as true, a date gains no time, and comments
+  are kept.
 
 ## [0.23.0] - 2026-12-24
 
