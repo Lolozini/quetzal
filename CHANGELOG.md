@@ -91,6 +91,9 @@ releases may include breaking changes).
   arrived with the next piece, no longer ends up in the middle of the file.
 - An archive that takes more than a day to arrive and unpack is no longer
   collected as an abandoned upload while it is being unpacked.
+- Choosing again a file whose upload was cut no longer starts it over when the
+  panel cannot be reached at that moment: what was sent is kept for the next
+  try.
 
 ## [0.23.0] - 2026-12-24
 

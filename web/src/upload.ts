@@ -83,7 +83,8 @@ export async function sendInPieces(
       offset = u.received;
       chunkMax = u.chunkMax;
       resumed = offset > 0;
-    } catch {
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 404)) throw e; // still there, only out of reach for now
       delete resume[key]; // expired or finished elsewhere: start again
     }
   }
