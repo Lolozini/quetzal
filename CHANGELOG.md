@@ -7,6 +7,11 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+### Fixed
+
+- A file operation sent to the API with no `path` is answered and recorded as one
+  on the server's folder itself. The connection was closed without an answer.
+
 ## [0.23.0] - 2026-12-24
 
 This release puts a code beside what the panel says: a server's status, a backup,

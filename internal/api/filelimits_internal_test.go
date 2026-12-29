@@ -333,6 +333,24 @@ func TestANameThatIsNotTextIsRecorded(t *testing.T) {
 	}
 }
 
+// A request that names no path is about the server's folder itself, and is
+// answered and recorded like any other.
+func TestAnOperationWithNoPathIsAnsweredAndRecorded(t *testing.T) {
+	h, c := newUploadHarness(t)
+	if code, out := send(t, c, http.MethodPost, h.files("/mkdir"), nil, ""); code != http.StatusNoContent {
+		t.Errorf("a folder with no path = %d %v, want 204: it is there", code, out)
+	}
+	if got := h.audited(t, "files.mkdir"); len(got) != 1 || got[0] != "alice: /" {
+		t.Errorf("recorded %q", got)
+	}
+	if code, out := send(t, c, http.MethodPut, h.files("/content"), []byte("x"), ""); code < 400 || out["error"] == nil {
+		t.Errorf("a file with no path = %d %v, want the reason it was refused", code, out)
+	}
+	if got := h.audited(t, "files.write"); len(got) != 1 || got[0] != "alice: / (failed, may be partly done)" {
+		t.Errorf("recorded %q", got)
+	}
+}
+
 // The short operations too are recorded when their client leaves before the
 // answer: the pod does them all the same.
 func TestAShortOperationIsRecordedWithoutItsClient(t *testing.T) {

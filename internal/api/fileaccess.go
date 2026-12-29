@@ -87,7 +87,10 @@ func (s *Server) auditFiles(r *http.Request, srv *models.Server, action string, 
 		return strings.ReplaceAll(strings.ToValidUTF8(t, "\uFFFD"), "\x00", "\uFFFD")
 	}
 	detail := clean(what.String())
-	said := note.Newf(what.Code, note.Of(what).Map(clean)[0].Params, "%s", detail)
+	if detail == "" {
+		detail = "/" // no path named: the server's folder itself
+	}
+	said := note.Newf(what.Code, note.List{what}.Map(clean)[0].Params, "%s", detail)
 	if err != nil {
 		failed := note.Newf("file_operation_failed", nil, "%s (failed, may be partly done)", detail)
 		if said.Code != "" {
