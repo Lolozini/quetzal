@@ -98,6 +98,8 @@ releases may include breaking changes).
   SFTP as in the panel, and still never replaces a file that has the new name.
 - A schedule that stops a server, waits and starts it again does so even when
   the database misses a read as the wait ends.
+- Saving or uploading over a file works on volumes that refuse to change
+  permissions, such as SMB ones.
 
 ## [0.23.0] - 2026-12-24
 

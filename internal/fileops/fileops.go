@@ -501,8 +501,19 @@ func keepMode(r *os.Root, name string, f *os.File) error {
 	if !okA || !okB || a.Uid != b.Uid {
 		mode = is.Mode().Perm() | mode&0o111
 	}
-	return f.Chmod(mode)
+	if mode == is.Mode().Perm() {
+		return nil
+	}
+	// A volume that gives every file the same permissions, as SMB does, refuses
+	// to change them: there are none to keep.
+	if err := chmod(f, mode); err != nil && !errors.Is(err, syscall.EPERM) && !errors.Is(err, syscall.EOPNOTSUPP) {
+		return err
+	}
+	return nil
 }
+
+// chmod is a variable for the tests.
+var chmod = (*os.File).Chmod
 
 func available(r *os.Root, name string) error {
 	_, err := r.Lstat(name)

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -29,6 +30,28 @@ func TestAWriteKeepsTheMode(t *testing.T) {
 			if fi.Mode().Perm() != mode {
 				t.Errorf("%s: mode %v became %v", op, mode, fi.Mode().Perm())
 			}
+		}
+	}
+}
+
+// A volume that refuses to change permissions still takes a file over another.
+func TestReplacingAFileWhereItsModeCannotBeSet(t *testing.T) {
+	was := chmod
+	t.Cleanup(func() { chmod = was })
+	for _, refusal := range []error{syscall.EPERM, syscall.EOPNOTSUPP} {
+		chmod = func(f *os.File, _ os.FileMode) error {
+			return &os.PathError{Op: "chmod", Path: f.Name(), Err: refusal}
+		}
+		root := t.TempDir()
+		name := filepath.Join(root, "start.sh")
+		if err := os.WriteFile(name, []byte("old"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if out, code := runOperation(t, root, "write", strings.NewReader("new"), name, "3"); code != 0 {
+			t.Fatalf("%v: %q, %d", refusal, out, code)
+		}
+		if b, _ := os.ReadFile(name); string(b) != "new" {
+			t.Errorf("%v: the file holds %q", refusal, b)
 		}
 	}
 }
