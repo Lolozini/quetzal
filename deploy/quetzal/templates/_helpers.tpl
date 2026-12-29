@@ -50,6 +50,9 @@ two ways of naming one server at once, or PostgreSQL with nothing to reach.
 */}}
 {{- define "quetzal.validateDB" -}}
 {{- $db := .Values.db }}
+{{- if and (eq $db.driver "sqlite") (not .Values.persistence.enabled) }}
+  {{- fail "persistence.enabled=false needs db.driver=postgres: with no volume, the SQLite database (accounts, servers, settings) is lost each time the pod is replaced" }}
+{{- end }}
 {{- if $db.host }}
   {{- if eq $db.driver "sqlite" }}
     {{- fail "db.host is for db.driver=postgres; SQLite takes the file in db.dsn" }}

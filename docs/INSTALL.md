@@ -179,7 +179,7 @@ Common ones:
 | --- | --- |
 | `image.tag` | Image version to run (pin a release). |
 | `ingress.enabled` / `ingress.host` | Expose the panel over an Ingress. |
-| `persistence.*` | PVC for the SQLite database (the source of truth). |
+| `persistence.*` | PVC for the SQLite database (the source of truth). `persistence.enabled=false` needs `db.driver=postgres`; the chart refuses it with SQLite, whose database would go with the pod. |
 | `databaseBackup.*` | A nightly copy of the panel's own database, off by default: see [Backing up the panel's database](#backing-up-the-panels-database). |
 | `persistence.existingClaim` | Mount a claim you made yourself instead (a pre-provisioned volume, or an existing install you are moving onto this chart). |
 | `secretKey.existingSecret` | Take the encryption key from your own Secret rather than one the chart generates. |

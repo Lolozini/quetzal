@@ -102,6 +102,10 @@ releases may include breaking changes).
 - The network and email settings wait until they are read to be edited. When the
   read failed, the form was shown empty, and saving it erased the settings, the
   SMTP password included.
+- The chart refuses `persistence.enabled=false` with SQLite. It was accepted,
+  and the panel's database (accounts, servers, settings) was lost each time its
+  pod was replaced. An installation set that way needs a volume or PostgreSQL
+  before this upgrade, which replaces the pod.
 
 ## [0.23.0] - 2026-12-24
 
