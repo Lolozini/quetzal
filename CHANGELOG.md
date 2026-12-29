@@ -53,6 +53,8 @@ releases may include breaking changes).
   there are: one deleted or shortened meanwhile stopped it.
 - A file saved or sent over another keeps its permissions: a start script
   stays executable, and a file that only its owner reads stays so.
+- Setting a value in a YAML configuration file keeps the rest of a map that
+  has a number or a boolean for a key. The map was emptied first.
 
 ## [0.23.0] - 2026-12-24
 

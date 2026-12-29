@@ -410,16 +410,38 @@ func applyStructured(path string, vals map[string]string, marshal marshalFn, unm
 
 // setNested sets value at the dotted path, creating intermediate maps. If an
 // intermediate node exists but is not a map, it is replaced.
-func setNested(m map[string]any, path []string, value any) {
-	for i := 0; i < len(path)-1; i++ {
-		next, ok := m[path[i]].(map[string]any)
-		if !ok {
+//
+// A YAML map with a key that is not text (a number, a boolean) is a
+// map[any]any: a key of the path names the one there that reads the same.
+func setNested(m any, path []string, value any) {
+	for i, name := range path {
+		var next any
+		var set func(any)
+		switch m := m.(type) {
+		case map[string]any:
+			next, set = m[name], func(v any) { m[name] = v }
+		case map[any]any:
+			var key any = name
+			for k := range m {
+				if fmt.Sprint(k) == name {
+					key = k
+					break
+				}
+			}
+			next, set = m[key], func(v any) { m[key] = v }
+		}
+		if i == len(path)-1 {
+			set(value)
+			return
+		}
+		switch next.(type) {
+		case map[string]any, map[any]any:
+		default:
 			next = map[string]any{}
-			m[path[i]] = next
+			set(next)
 		}
 		m = next
 	}
-	m[path[len(path)-1]] = value
 }
 
 // coerce turns a string into a bool/int/float when it cleanly looks like one,
