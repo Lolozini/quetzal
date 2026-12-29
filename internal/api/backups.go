@@ -454,8 +454,12 @@ func (s *Server) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusConflict, "backup_running", "this operation is still running; wait for it to finish before deleting it")
 		return
 	case models.BackupDeleting:
-		w.WriteHeader(http.StatusNoContent) // already on its way out
-		return
+		// Already on its way out, unless its snapshot is in a target the panel
+		// no longer uses: nothing can delete it there, and only the record can go.
+		if cfg, err := s.Store.GetBackupConfig(); err != nil || !otherTarget(b, cfg) || b.JobName != "" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 	}
 	// Only a succeeded backup has a snapshot to forget; failed operations and
 	// restore records are just history and can go straight away. So does a

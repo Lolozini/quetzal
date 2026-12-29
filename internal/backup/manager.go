@@ -44,7 +44,15 @@ type Manager struct {
 	// by the one it runs on, so that one Manager alone decides what a server's
 	// next operation is.
 	Only func(clusterID uint) bool
+
+	// retryDeletion holds, by backup, when a snapshot deletion that failed is
+	// tried again. A Manager's passes run one at a time.
+	retryDeletion map[uint]time.Time
 }
+
+// deletionRetry is how long a snapshot deletion that failed leaves its server's
+// repository to the other operations before it is tried again.
+const deletionRetry = 10 * time.Minute
 
 // server returns an operation's server, and whether this Manager is the one to
 // deal with it.
@@ -615,6 +623,9 @@ func (m *Manager) processDeleting(ctx context.Context) {
 		return
 	}
 	cfg, cfgErr := m.Store.GetBackupConfig()
+	unreachable := func(b *models.Backup) bool {
+		return cfgErr != nil || cfg == nil || (b.Target != "" && b.Target != TargetID(cfg))
+	}
 	busy := m.busyServers()
 	for i := range del {
 		b := &del[i]
@@ -656,6 +667,10 @@ func (m *Manager) processDeleting(ctx context.Context) {
 					if err := m.Store.UpdateBackup(b); err != nil {
 						continue
 					}
+					if m.retryDeletion == nil {
+						m.retryDeletion = map[uint]time.Time{}
+					}
+					m.retryDeletion[b.ID] = m.now().Add(deletionRetry)
 					if err := cleanup(ctx, cs, srv.Namespace, b); err != nil {
 						log.Printf("backup: delete %d: cleanup: %v", b.ID, err)
 					}
@@ -669,10 +684,19 @@ func (m *Manager) processDeleting(ctx context.Context) {
 			if err != nil || len(pods.Items) != 0 {
 				continue
 			}
-		} else if busy[b.ServerID] {
+			// Nothing of the Job is left. One that failed, or that cannot be
+			// submitted again for now, gives the server back to its other
+			// operations rather than hold it until the snapshot can be deleted.
+			if b.Message != "" || unreachable(b) {
+				if err := m.Store.ReleaseBackupDeletion(b.ID, b.JobName); err != nil {
+					log.Printf("backup: delete %d: %v", b.ID, err)
+				}
+				continue
+			}
+		} else if busy[b.ServerID] || m.now().Before(m.retryDeletion[b.ID]) {
 			continue
 		}
-		if cfgErr != nil || cfg == nil || (b.Target != "" && b.Target != TargetID(cfg)) {
+		if unreachable(b) {
 			continue // preserve ownership until the original target is reachable
 		}
 		access, secret, pass, err := m.Store.BackupSecrets(cfg)
@@ -694,6 +718,7 @@ func (m *Manager) processDeleting(ctx context.Context) {
 				continue
 			}
 			b.JobName = JobName(p)
+			delete(m.retryDeletion, b.ID)
 		}
 		busy[b.ServerID] = true
 		if _, err := cs.BatchV1().Jobs(p.Namespace).Create(ctx, BuildJob(p), metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {

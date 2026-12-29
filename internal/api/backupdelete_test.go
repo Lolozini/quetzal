@@ -333,4 +333,23 @@ func TestBackupsFromAPreviousTargetAreNotRestorable(t *testing.T) {
 	if _, err := st.GetBackup(legacy.ID); err == nil {
 		t.Error("the record is still there, waiting on a snapshot deletion that cannot run")
 	}
+
+	// One whose deletion had begun before the target changed goes the same way,
+	// unless a Job of it is still there.
+	target("old-bucket")
+	left := &models.Backup{ServerID: created.ID, Direction: models.DirBackup, Phase: models.BackupDeleting, Target: "elsewhere", JobName: "quetzal-forget-9"}
+	if err := st.CreateBackup(left); err != nil {
+		t.Fatal(err)
+	}
+	for _, there := range []bool{true, false} {
+		if code := deleteAs(t, admin, base+"/"+itoa(left.ID)); code != http.StatusNoContent {
+			t.Errorf("deleting a backup left deleting = %d, want 204", code)
+		}
+		if _, err := st.GetBackup(left.ID); (err == nil) != there {
+			t.Errorf("the record is there = %v, want %v", err == nil, there)
+		}
+		if err := st.ReleaseBackupDeletion(left.ID, left.JobName); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

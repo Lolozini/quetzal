@@ -17,6 +17,11 @@ releases may include breaking changes).
   on the server's folder itself. The connection was closed without an answer.
 - Deleting a server purges its backups even when the page that asked for it is
   closed before the answer.
+- A backup whose snapshot cannot be deleted, because the store refuses it or the
+  backup target has changed since, no longer holds back the server's other
+  backups and restores. The deletion is tried again ten minutes later, and a
+  backup left deleting in a target the panel no longer uses can be deleted from
+  the list.
 
 ## [0.23.0] - 2026-12-24
 

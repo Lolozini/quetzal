@@ -1888,6 +1888,15 @@ func (s *Store) ClaimBackupDeletion(id uint, jobName string, clusterID uint) (bo
 	return res.RowsAffected == 1, res.Error
 }
 
+// ReleaseBackupDeletion takes a snapshot deletion back to where nothing has
+// started for it: its Job is gone, and the server's other operations may run
+// before the next one.
+func (s *Store) ReleaseBackupDeletion(id uint, jobName string) error {
+	return s.db.Model(&models.Backup{}).
+		Where("id = ? AND phase = ? AND job_name = ?", id, models.BackupDeleting, jobName).
+		Updates(map[string]any{"job_name": "", "cluster_id": nil}).Error
+}
+
 // PruneBackups queues excess recovery points for deletion in this target only,
 // leaving those of schedules with a retention of their own.
 // Records survive until their individual forget Jobs have durably succeeded.
