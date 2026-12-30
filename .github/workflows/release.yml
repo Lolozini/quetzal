@@ -56,6 +56,22 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # `latest` is main's newest commit (see ci.yml): a tag put on an older one,
+      # or on a release candidate, does not take it.
+      - name: Does this tag move latest?
+        id: head
+        run: |
+          head=$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | cut -f1)
+          is_head=false
+          case "$GITHUB_REF_NAME" in
+            *-*) echo "::notice::a pre-release: latest stays where it is" ;;
+            *) if [ "$head" = "$(git rev-parse HEAD)" ]; then
+                 is_head=true
+               else
+                 echo "::notice::main is at ${head:0:7}: latest stays where it is"
+               fi ;;
+          esac
+          echo "is_head=$is_head" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -69,7 +85,9 @@ jobs:
             type=ref,event=tag
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ steps.head.outputs.is_head }}
+          # By default the action adds `latest` to any tag's image on its own.
+          flavor: latest=false
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       - name: Package Helm chart
         run: |

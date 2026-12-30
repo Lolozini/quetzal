@@ -492,7 +492,7 @@ jobs:
   # built with stamped version metadata by the separate release workflow.
   image:
     runs-on: ubuntu-latest
-    needs: [lint, test, test-postgres, web]
+    needs: [lint, test, test-postgres, web, e2e]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read

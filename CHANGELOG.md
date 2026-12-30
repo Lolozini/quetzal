@@ -171,6 +171,8 @@ releases may include breaking changes).
   refused for one of them no longer keeps the others.
 - On PostgreSQL, signing in with a name that holds a NUL character no longer
   answers that the database is unavailable.
+- The `latest` image waits for the end-to-end tests, and a release put on an
+  older commit of `main`, or a pre-release, no longer takes it.
 
 ## [0.23.0] - 2026-12-24
 
