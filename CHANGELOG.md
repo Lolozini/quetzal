@@ -173,6 +173,9 @@ releases may include breaking changes).
   answers that the database is unavailable, and asking the API for something
   whose name holds one, or whose number is out of range, is a 400 or a 404, no
   longer a 500.
+- A cluster registered twice in the panel no longer costs a server its files: a
+  transfer from one entry to the other is cancelled, and the deletion of an old
+  copy passes over the namespace the server runs in.
 - The `latest` image waits for the end-to-end tests, and a release put on an
   older commit of `main`, or a pre-release, no longer takes it.
 

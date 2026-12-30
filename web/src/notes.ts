@@ -221,6 +221,7 @@ const texts: Record<string, (t: TFunc, p: Params) => string> = {
   transfer_requested: (t, p) => t("to cluster {cluster}", p),
   transfer_restore_failed: (t) => t("the restore failed"),
   transfer_restore_lost: (t) => t("the record of its restore was lost"),
+  transfer_same_cluster: (t) => t("both are the same cluster, registered twice"),
   turned_off: (t) => t("turned off"),
   turned_on: (t) => t("turned on"),
   two_factor_policy: (t, p) => ({ off: t("turned off"), admins: t("administrators"), all: t("everyone") })[String(p.policy)] ?? String(p.policy),

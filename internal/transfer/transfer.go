@@ -160,6 +160,22 @@ func (m *Manager) advanceBackingUp(ctx context.Context, srv *models.Server) {
 	}
 	switch b.Phase {
 	case models.BackupSucceeded:
+		// A target that is the source registered again has the server's own
+		// namespace, which ending the transfer, or undoing it, would delete.
+		if t.SourceUID != "" {
+			cs, err := m.ClientsFor(t.TargetCluster)
+			if err != nil {
+				return // target unreachable; retry
+			}
+			there, err := cs.Clientset.CoreV1().Namespaces().Get(ctx, srv.Namespace, metav1.GetOptions{})
+			if err != nil && !apierrors.IsNotFound(err) {
+				return
+			}
+			if err == nil && string(there.UID) == t.SourceUID {
+				m.rollback(ctx, srv, note.Of(note.New("transfer_same_cluster", "both are the same cluster, registered twice")))
+				return
+			}
+		}
 		// The data is safely in S3; hand the server to the target cluster. The
 		// next reconcile creates the namespace + an empty volume there.
 		if err := m.Store.AdvanceServerTransfer(srv.ID); err != nil {

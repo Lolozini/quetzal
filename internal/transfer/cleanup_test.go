@@ -272,3 +272,49 @@ func TestATransferWaitsForTheSourceToAskForNoPod(t *testing.T) {
 		t.Error("the snapshot still waits for a source at rest")
 	}
 }
+
+// A cluster registered twice: what the first entry has is the server that runs
+// under the second, not a copy of it.
+func TestAnOldCopyThatIsTheServerIsKept(t *testing.T) {
+	h, back := away(t)
+	if err := h.st.DB().Create(&models.Cluster{ID: 3, Slug: "again", Name: "again"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	clients := h.m.ClientsFor
+	h.m.ClientsFor = func(id uint) (cluster.Clients, error) {
+		if id == 3 {
+			return cluster.Clients{Clientset: h.src}, nil
+		}
+		return clients(id)
+	}
+	if err := h.st.DB().Model(&models.Server{}).Where("id = ?", h.srv.ID).Update("cluster_id", 3).Error; err != nil {
+		t.Fatal(err)
+	}
+	back()
+	h.process()
+	if !h.oldCopy() || h.left(t) != 0 {
+		t.Errorf("namespace there = %v, %d left; want the server's kept and nothing left to do", h.oldCopy(), h.left(t))
+	}
+}
+
+// A transfer between two entries of one cluster ends before it touches the
+// server's namespace.
+func TestATransferToTheSameClusterIsCancelled(t *testing.T) {
+	src := namespace()
+	src.UID = "first"
+	h := newHarness(t, []runtime.Object{src, pvc()}, nil)
+	h.m.ClientsFor = func(uint) (cluster.Clients, error) { return cluster.Clients{Clientset: h.src}, nil }
+	h.startTransfer(t, models.StateRunning)
+	h.process()
+	succeed(t, h, h.reload(t).Transfer.BackupID)
+	for range 3 {
+		h.process()
+	}
+	s := h.reload(t)
+	if s.Transfer != nil || s.ClusterID != srcCluster || s.DesiredState != models.StateRunning || !h.oldCopy() || h.left(t) != 0 {
+		t.Errorf("server %s on cluster %d, transfer %+v, namespace there = %v, %d left; want it back as it was", s.DesiredState, s.ClusterID, s.Transfer, h.oldCopy(), h.left(t))
+	}
+	if h.told(t, "transfer_cancelled") != 1 {
+		t.Error("the transfer that was cancelled is not told")
+	}
+}

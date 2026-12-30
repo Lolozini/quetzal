@@ -1536,6 +1536,8 @@ export const fr: Record<string, string> = {
     "la restauration a échoué",
   "the record of its restore was lost":
     "la trace de sa restauration a été perdue",
+  "both are the same cluster, registered twice":
+    "les deux sont le même cluster, enregistré deux fois",
   "{username} (invitation to {email})":
     "{username} (invitation à {email})",
   "{username} (servers handed to {to}: {servers})":

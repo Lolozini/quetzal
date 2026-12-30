@@ -10,6 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/lolozini/quetzal/internal/models"
 	"github.com/lolozini/quetzal/internal/note"
@@ -97,6 +98,7 @@ func (m *Manager) deleteSource(ctx context.Context, c *models.SourceCleanup) (wa
 	} else if err != nil {
 		return "", err
 	}
+	var inUse types.UID
 	srv, err := m.Store.GetServerBySlug(c.Slug)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -127,6 +129,15 @@ func (m *Manager) deleteSource(ctx context.Context, c *models.SourceCleanup) (wa
 		if !ready {
 			return "the server has no volume on its cluster", nil
 		}
+		// One cluster may be registered twice: the namespace on the one is then
+		// the server's on the other.
+		used, err := cs.Clientset.CoreV1().Namespaces().Get(ctx, srv.Namespace, metav1.GetOptions{})
+		if err != nil && !apierrors.IsNotFound(err) {
+			return "the server's cluster does not answer", nil
+		}
+		if err == nil {
+			inUse = used.UID
+		}
 	}
 
 	instance, err := m.Store.InstanceID()
@@ -144,6 +155,10 @@ func (m *Manager) deleteSource(ctx context.Context, c *models.SourceCleanup) (wa
 	}
 	if err != nil {
 		return "that cluster does not answer", nil
+	}
+	if inUse != "" && ns.UID == inUse {
+		log.Printf("transfer %s: clusters %d and %d are the same one; the server runs in namespace %q, which is kept", c.Slug, c.ClusterID, srv.ClusterID, c.Namespace)
+		return "", nil
 	}
 	if !isSource(ns, c) {
 		log.Printf("transfer %s: namespace %q on cluster %d was made after the transfer; it is not the copy left there and is kept", c.Slug, c.Namespace, c.ClusterID)

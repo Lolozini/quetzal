@@ -3015,6 +3015,7 @@ components:
         - transfer_requested
         - transfer_restore_failed
         - transfer_restore_lost
+        - transfer_same_cluster
         - turned_off
         - turned_on
         - two_factor_policy
