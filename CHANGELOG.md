@@ -176,6 +176,8 @@ releases may include breaking changes).
 - A cluster registered twice in the panel no longer costs a server its files: a
   transfer from one entry to the other is cancelled, and the deletion of an old
   copy passes over the namespace the server runs in.
+- A server that an earlier version moved back to its first cluster no longer has
+  a copy there that is forever left to delete, and can be transferred again.
 - The `latest` image waits for the end-to-end tests, and a release put on an
   older commit of `main`, or a pre-release, no longer takes it.
 

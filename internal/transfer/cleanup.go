@@ -113,10 +113,12 @@ func (m *Manager) deleteSource(ctx context.Context, c *models.SourceCleanup) (wa
 		}
 	case err != nil:
 		return "", err
-	case srv.ClusterID == c.ClusterID:
-		return "the database says the server is on that cluster", nil
 	case srv.Transfer != nil:
 		return "another transfer of the server is under way", nil
+	case srv.ClusterID == c.ClusterID:
+		// Moved back by an earlier version, which does not know of copies left:
+		// the namespace there is the server's.
+		return "", nil
 	default:
 		cs, err := m.ClientsFor(srv.ClusterID)
 		if err != nil {

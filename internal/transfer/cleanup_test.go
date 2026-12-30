@@ -318,3 +318,16 @@ func TestATransferToTheSameClusterIsCancelled(t *testing.T) {
 		t.Error("the transfer that was cancelled is not told")
 	}
 }
+
+// A server that an earlier version moved back has no copy to delete there.
+func TestAServerBackOnItsOldClusterHasNoCopyThere(t *testing.T) {
+	h, back := away(t)
+	if err := h.st.DB().Model(&models.Server{}).Where("id = ?", h.srv.ID).Update("cluster_id", srcCluster).Error; err != nil {
+		t.Fatal(err)
+	}
+	back()
+	h.process()
+	if !h.oldCopy() || h.left(t) != 0 {
+		t.Errorf("namespace there = %v, %d left; want the server's kept and nothing left to do", h.oldCopy(), h.left(t))
+	}
+}
