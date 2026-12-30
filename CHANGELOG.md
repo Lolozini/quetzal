@@ -7,68 +7,104 @@ releases may include breaking changes).
 
 ## [Unreleased]
 
+## [0.23.1] - 2026-12-30
+
+A patch release that fixes what a second look at the whole panel found: ways to
+lose a server's files or a setting, listed first, and operations that a cut
+connection, or a database that misses one read, left undone or stuck. A server
+moved to another cluster now starts there without waiting for the old cluster.
+
+**Upgrading from 0.23.0** — no game and no managed database restarts. As at every
+upgrade, the data manager of each server is replaced, which ends the SFTP sessions
+and the file operations under way. What to know:
+
+- The chart refuses `persistence.enabled=false` with SQLite, which lost the panel's
+  database each time its pod was replaced: set a volume or PostgreSQL first. See
+  *Data that could be lost*.
+- An egg whose configuration files set a number, a boolean or a conditional
+  replacement was imported without them. Import it again to get them. See
+  *Servers, templates and schedules*.
+- Over SFTP, a plain rename onto a file already there is refused. A script that
+  counts on it must ask for `posix-rename@openssh.com`, or remove the file first.
+  See *Files, uploads and SFTP*.
+- The database schema goes from 2 to 3. Going back to 0.23.0 needs no restore.
+
 ### Fixed
 
+**Data that could be lost**
+
+- A cluster registered twice in the panel no longer costs a server its files: a
+  transfer from one entry to the other is cancelled, and the deletion of an old
+  copy passes over the namespace the server runs in.
 - A managed database host that the panel's database does not know is kept, as a
   server already was: its namespace is only deleted when the panel deleted the
   host. Putting back a copy of the panel's database taken before a host was made
   deleted that host with its volume. The controller's log names what it keeps.
-- A file operation sent to the API with no `path` is answered and recorded as one
-  on the server's folder itself. The connection was closed without an answer.
-- Deleting a server purges its backups even when the page that asked for it is
-  closed before the answer.
-- A backup whose snapshot cannot be deleted, because the store refuses it or
-  the backup target has changed since, no longer holds back the server's other
-  backups and restores: the deletion is tried again ten minutes later. A
-  backup left deleting in a target the panel no longer uses can be deleted
-  from the list, by the button too. A lock that an operation cut short left in
-  the store no longer has to be removed by hand: the next operation removes it
-  once it is half an hour old, if the store lets it, and fails until then.
-- The backup a restore waits for is no longer removed by the retention, nor by
-  hand, before the restore is done. A backup that finished meanwhile could
-  push it out, and the restore then failed.
-- A database host is only deleted once the panel has made sure that no server
-  has a database on it. A count that failed was read as none.
+- The chart refuses `persistence.enabled=false` with SQLite. It was accepted,
+  and the panel's database (accounts, servers, settings) was lost each time its
+  pod was replaced. An installation set that way needs a volume or PostgreSQL
+  before this upgrade, which replaces the pod.
+- The network and email settings wait until they are read to be edited. When the
+  read failed, the form was shown empty, and saving it erased the settings, the
+  SMTP password included.
 - Saving the backup settings without typing the keys and the repository
   password again fails when the stored ones cannot be read, instead of erasing
   them.
-- A schedule that waits for its backup goes on when the database does not
-  answer for a moment. The chain ended there, and left stopped the server it
-  was to start again.
-- A template that declares a variable the panel sets itself (`TZ`, `HOME`,
-  `STARTUP`, `SERVER_PORT`, `SERVER_IP`, `SERVER_MEMORY`) gives servers that
-  start: the cluster refused them. The server's own `TZ` goes before the
-  panel's; for the others, the panel's value stands.
+- The file manager no longer shows a folder's listing that arrives late under
+  the folder opened since, where deleting an entry deleted the one of that name
+  there. The question before a deletion gives the whole path.
+- "New file" in the file manager no longer empties a file that is already there.
+  Writing a file through the API takes `create=1` to only create it, and answers
+  409 (`file_exists`) when something has its name.
+- The file manager no longer opens in its editor a file that is not UTF-8 text,
+  such as a world's `level.dat` or a configuration in Latin-1: saving it damaged
+  it. It offers the download instead, and *Save* waits for a change.
+- Setting a value in a YAML configuration file keeps the rest of a map that
+  has a number or a boolean for a key. The map was emptied first.
+
+**Servers, templates and schedules**
+
 - Importing an egg keeps its configuration files when one of the values it
   sets is a number, a boolean or a conditional replacement: one was enough to
   lose them all, and the server ran on the game's default port. A conditional
   replacement is not supported, and leaves its key as it is. Import such an
   egg again to get its files.
-- A DNS server that does not answer for a moment no longer cuts the servers
-  off from a database host, or the backups from a store, named by a private
-  name.
+- A template that declares a variable the panel sets itself (`TZ`, `HOME`,
+  `STARTUP`, `SERVER_PORT`, `SERVER_IP`, `SERVER_MEMORY`) gives servers that
+  start: the cluster refused them. The server's own `TZ` goes before the
+  panel's; for the others, the panel's value stands.
+- After a change of template, the server's page says what it reset to the new
+  template's defaults. The message disappeared at once, with the form it was in.
+  The server's activity names those variables too.
+- *Save variables* only sends the variables changed on the page. It sent them
+  all, which put back over someone else's change the values the page had read,
+  and was refused as a whole when the template no longer offered the value of
+  one.
+- A linked server that a subuser cannot see is no longer listed as deleted under
+  *Reachable servers*, nor refused when they save the list, which left them only
+  to cut it off from its proxy. Links to deleted servers go with the next save.
+- Setting a value in a game's YAML file no longer rewrites the rest: `enabled:
+  yes` stays what the game reads as true, a date gains no time, and comments
+  are kept.
+- A variable set to a word such as `nan` or `Infinity` is written as text in a
+  JSON configuration file, which was not written at all.
+- A template is no longer deleted when the panel cannot tell whether servers
+  still use it.
+- A schedule that waits for its backup goes on when the database does not
+  answer for a moment. The chain ended there, and left stopped the server it
+  was to start again.
+- A schedule that stops a server, waits and starts it again does so even when
+  the database misses a read as the wait ends.
 - A player of a UDP game who joins a sleeping server while the panel restarts
   wakes it once the panel is back: only their first packet asked.
 - The first command typed in the console after its server restarted reaches
   the game. It was lost.
-- An archive of a folder a running server writes to is made with the files
-  there are: one deleted or shortened meanwhile stopped it.
-- A file saved or sent over another keeps its permissions: a start script
-  stays executable, and a file that only its owner reads stays so.
-- Setting a value in a YAML configuration file keeps the rest of a map that
-  has a number or a boolean for a key. The map was emptied first.
-- A variable set to a word such as `nan` or `Infinity` is written as text in a
-  JSON configuration file, which was not written at all.
-- Over SFTP, a plain rename onto a file already there is refused, as OpenSSH
-  does, instead of replacing it. A client that asks to replace it
-  (`posix-rename@openssh.com`) still does.
-- An archive sent to a server whose pod cannot be reached at the end is kept,
-  and finishing can be tried again. It had to be sent once more, and its file
-  stayed on the volume.
-- Signing in while the database does not answer says so (503) instead of
-  saying the password is wrong, and is not counted as a failed attempt.
-- A cluster is only deleted once the panel has made sure that no server is
-  being moved to or from it. A read that failed was taken as none.
+- A DNS server that does not answer for a moment no longer cuts the servers
+  off from a database host, or the backups from a store, named by a private
+  name.
+
+**Transfers and clusters**
+
 - A server moved to another cluster starts there as soon as its data is
   restored. It no longer waits, frozen, for the old cluster to delete its
   copy: that is done on its own, once the new volume is there to be seen, and
@@ -83,12 +119,62 @@ releases may include breaking changes).
 - A server whose backup cannot be deleted from the backup target can be moved
   to another cluster. The deletion waits for the end of the move, and is tried
   again from there.
-- A backup, a restore or a database import that is waiting its turn no longer
-  fails when the panel's database misses one read, and none starts beside
-  another one of the same server at such a moment: it waits for the next pass.
+- A cluster is only deleted once the panel has made sure that no server is
+  being moved to or from it. A read that failed was taken as none.
 - Deleting a cluster while a server is being created on it, or moved to it, no
   longer leaves that server on a cluster the panel does not know: whichever
   comes second is refused.
+
+**Backups and databases**
+
+- A backup whose snapshot cannot be deleted, because the store refuses it or
+  the backup target has changed since, no longer holds back the server's other
+  backups and restores: the deletion is tried again ten minutes later. A
+  backup left deleting in a target the panel no longer uses can be deleted
+  from the list, by the button too. A lock that an operation cut short left in
+  the store no longer has to be removed by hand: the next operation removes it
+  once it is half an hour old, if the store lets it, and fails until then.
+- The backup a restore waits for is no longer removed by the retention, nor by
+  hand, before the restore is done. A backup that finished meanwhile could
+  push it out, and the restore then failed.
+- A backup no longer stays unfinished, with every operation of its server
+  behind it, because an older one's Job could not be cleaned up, on a cluster
+  that is gone for instance: the retention passes over that one.
+- Cancelling a backup or a restore as it starts no longer leaves its Secret,
+  with the backup target's credentials, in the server's namespace until the
+  next operation.
+- A backup, a restore or a database import that is waiting its turn no longer
+  fails when the panel's database misses one read, and none starts beside
+  another one of the same server at such a moment: it waits for the next pass.
+- Deleting a server purges its backups even when the page that asked for it is
+  closed before the answer.
+- A database host is only deleted once the panel has made sure that no server
+  has a database on it. A count that failed was read as none.
+- A database that does not answer for a moment no longer closes the backup
+  Jobs' way to a backup target on a private address.
+
+**Files, uploads and SFTP**
+
+- Over SFTP, a plain rename onto a file already there is refused, as OpenSSH
+  does, instead of replacing it. A client that asks to replace it
+  (`posix-rename@openssh.com`) still does.
+- An archive of a folder a running server writes to is made with the files
+  there are: one deleted or shortened meanwhile stopped it.
+- A file saved or sent over another keeps its permissions: a start script
+  stays executable, and a file that only its owner reads stays so.
+- Saving or uploading over a file works on volumes that refuse to change
+  permissions, such as SMB ones.
+- Renaming, moving and compressing files works on NFS and CephFS volumes, over
+  SFTP as in the panel, and still never replaces a file that has the new name.
+- A file operation sent to the API with no `path` is answered and recorded as one
+  on the server's folder itself. The connection was closed without an answer.
+- A file with Windows line endings keeps them when it is saved from the file
+  manager's editor, which turned them all into Unix ones.
+- A file slow to open in the file manager no longer replaces what was typed in
+  the editor since.
+- An archive sent to a server whose pod cannot be reached at the end is kept,
+  and finishing can be tried again. It had to be sent once more, and its file
+  stayed on the volume.
 - What was left of an upload's piece whose sender was cut off, and that
   arrived with the next piece, no longer ends up in the middle of the file.
 - An archive that takes more than a day to arrive and unpack is no longer
@@ -96,42 +182,9 @@ releases may include breaking changes).
 - Choosing again a file whose upload was cut no longer starts it over when the
   panel cannot be reached at that moment: what was sent is kept for the next
   try.
-- Renaming, moving and compressing files works on NFS and CephFS volumes, over
-  SFTP as in the panel, and still never replaces a file that has the new name.
-- A schedule that stops a server, waits and starts it again does so even when
-  the database misses a read as the wait ends.
-- Saving or uploading over a file works on volumes that refuse to change
-  permissions, such as SMB ones.
-- A template is no longer deleted when the panel cannot tell whether servers
-  still use it.
-- The file manager no longer shows a folder's listing that arrives late under
-  the folder opened since, where deleting an entry deleted the one of that name
-  there. The question before a deletion gives the whole path.
-- "New file" in the file manager no longer empties a file that is already there.
-  Writing a file through the API takes `create=1` to only create it, and answers
-  409 (`file_exists`) when something has its name.
-- The file manager no longer opens in its editor a file that is not UTF-8 text,
-  such as a world's `level.dat` or a configuration in Latin-1: saving it damaged
-  it. It offers the download instead, and *Save* waits for a change.
-- A file slow to open in the file manager no longer replaces what was typed in
-  the editor since.
-- *Save variables* only sends the variables changed on the page. It sent them
-  all, which put back over someone else's change the values the page had read,
-  and was refused as a whole when the template no longer offered the value of
-  one.
-- A linked server that a subuser cannot see is no longer listed as deleted under
-  *Reachable servers*, nor refused when they save the list, which left them only
-  to cut it off from its proxy. Links to deleted servers go with the next save.
-- The network and email settings wait until they are read to be edited. When the
-  read failed, the form was shown empty, and saving it erased the settings, the
-  SMTP password included.
-- The chart refuses `persistence.enabled=false` with SQLite. It was accepted,
-  and the panel's database (accounts, servers, settings) was lost each time its
-  pod was replaced. An installation set that way needs a volume or PostgreSQL
-  before this upgrade, which replaces the pod.
-- After a change of template, the server's page says what it reset to the new
-  template's defaults. The message disappeared at once, with the form it was in.
-  The server's activity names those variables too.
+
+**The panel's pages**
+
 - The server list, a server's page and its schedules drop the error of a refresh
   that failed once the next one answers: it stayed until the page was reloaded.
   The list says "No servers yet" only once it has been read.
@@ -151,33 +204,23 @@ releases may include breaking changes).
   account or reset its two-factor authentication, which were refused.
 - Administrators see and set an account's CPU quota, in cores: only the API
   could, and the user list did not show it.
-- A file with Windows line endings keeps them when it is saved from the file
-  manager's editor, which turned them all into Unix ones.
-- A backup no longer stays unfinished, with every operation of its server
-  behind it, because an older one's Job could not be cleaned up, on a cluster
-  that is gone for instance: the retention passes over that one.
-- Cancelling a backup or a restore as it starts no longer leaves its Secret,
-  with the backup target's credentials, in the server's namespace until the
-  next operation.
-- A database that does not answer for a moment no longer closes the backup
-  Jobs' way to a backup target on a private address.
+
+**The API and signing in**
+
+- Signing in while the database does not answer says so (503) instead of
+  saying the password is wrong, and is not counted as a failed attempt.
 - The API no longer answers that an upload, a database, a key, an invitation,
   a template or an account does not exist when the database failed to answer:
   it is a 500, and the request can be made again.
-- Setting a value in a game's YAML file no longer rewrites the rest: `enabled:
-  yes` stays what the game reads as true, a date gains no time, and comments
-  are kept.
 - An API request that edits several settings of a server at once and is
   refused for one of them no longer keeps the others.
 - On PostgreSQL, signing in with a name that holds a NUL character no longer
   answers that the database is unavailable, and asking the API for something
   whose name holds one, or whose number is out of range, is a 400 or a 404, no
   longer a 500.
-- A cluster registered twice in the panel no longer costs a server its files: a
-  transfer from one entry to the other is cancelled, and the deletion of an old
-  copy passes over the namespace the server runs in.
-- A server that an earlier version moved back to its first cluster no longer has
-  a copy there that is forever left to delete, and can be transferred again.
+
+**Images**
+
 - The `latest` image waits for the end-to-end tests, and a release put on an
   older commit of `main`, or a pre-release, no longer takes it.
 
@@ -3844,7 +3887,8 @@ game servers, with no per-node agent (Kubernetes itself runs the workloads).
 
 - Licensed under **AGPL-3.0-or-later**.
 
-[Unreleased]: https://github.com/lolozini/quetzal/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/lolozini/quetzal/compare/v0.23.1...HEAD
+[0.23.1]: https://github.com/lolozini/quetzal/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/lolozini/quetzal/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/lolozini/quetzal/compare/v0.21.5...v0.22.0
 [0.21.5]: https://github.com/lolozini/quetzal/compare/v0.21.4...v0.21.5
