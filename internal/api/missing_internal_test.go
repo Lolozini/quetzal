@@ -84,3 +84,26 @@ func TestAFailedReadIsNotAMissingThing(t *testing.T) {
 		t.Errorf("the invitation's server, with a read that fails: %d %v, want 500", status, out)
 	}
 }
+
+// A value no row can have, whatever the database, names nothing: that is not a
+// failure of the panel's.
+func TestAnImpossibleValueNamesNothing(t *testing.T) {
+	h, c := newUploadHarness(t)
+	if err := h.st.DB().Exec("UPDATE users SET is_admin = ? WHERE username = 'alice'", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	server := strings.TrimSuffix(h.url, "/uploads")
+	for name, tc := range map[string]struct{ method, url, body string }{
+		"template":           {http.MethodPost, h.ts.URL + "/api/servers", `{"name":"n","template":"a\u0000b"}`},
+		"cluster":            {http.MethodPost, h.ts.URL + "/api/servers", `{"name":"n","template":"minecraft-paper","cluster":"a\u0000b"}`},
+		"cluster to move to": {http.MethodPost, server + "/transfer", `{"cluster":"a\u0000b"}`},
+		"account":            {http.MethodPost, server + "/access", `{"username":"a\u0000b","permissions":["view"]}`},
+		"upload":             {http.MethodGet, h.url + "/a%00b", ""},
+		"database":           {http.MethodGet, server + "/databases/18446744073709551615", ""},
+		"API key":            {http.MethodDelete, h.ts.URL + "/api/apikeys/9223372036854775808", ""},
+	} {
+		if status, out := send(t, c, tc.method, tc.url, []byte(tc.body), "application/json"); status != http.StatusNotFound && status != http.StatusBadRequest {
+			t.Errorf("%s: %d %v, want 400 or 404", name, status, out)
+		}
+	}
+}

@@ -170,7 +170,9 @@ releases may include breaking changes).
 - An API request that edits several settings of a server at once and is
   refused for one of them no longer keeps the others.
 - On PostgreSQL, signing in with a name that holds a NUL character no longer
-  answers that the database is unavailable.
+  answers that the database is unavailable, and asking the API for something
+  whose name holds one, or whose number is out of range, is a 400 or a 404, no
+  longer a 500.
 - The `latest` image waits for the end-to-end tests, and a release put on an
   older commit of `main`, or a pre-release, no longer takes it.
 

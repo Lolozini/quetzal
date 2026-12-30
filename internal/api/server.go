@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -820,9 +821,10 @@ func (s *Server) checkOrigin(r *http.Request) bool {
 // refuse anything that would not survive the conversion to uint. Parsed as 64
 // bits and converted, "4294967297" becomes 1 on a 32-bit build -- the caller
 // then loads, and happily acts on, a different row than the one asked for.
+// Nor is a number beyond what the database counts to an id.
 func pathID(r *http.Request, name string) (uint, bool) {
 	n, err := strconv.ParseUint(strings.TrimSpace(r.PathValue(name)), 10, 0)
-	if err != nil {
+	if err != nil || n > math.MaxInt64 {
 		return 0, false
 	}
 	return uint(n), true

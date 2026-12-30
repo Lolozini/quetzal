@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -117,10 +118,23 @@ func Open(cfg Config) (*Store, error) {
 	if err := db.Callback().Query().After("gorm:after_query").Register("quetzal:notes_of_their_message", notesOfTheirMessage); err != nil {
 		return nil, err
 	}
+	if err := db.Callback().Query().After("gorm:query").Register("quetzal:impossible_values", impossibleValues); err != nil {
+		return nil, err
+	}
 	if len(cfg.SecretKey) == 0 {
 		log.Printf("warning: QUETZAL_SECRET_KEY not set; server secrets will NOT be encrypted at rest")
 	}
 	return &Store{db: db, key: cfg.SecretKey}, nil
+}
+
+// impossibleValues makes a search for a text PostgreSQL cannot hold, one with a
+// NUL character, find nothing, as in SQLite: PostgreSQL refuses the question
+// itself, which read as a database that fails.
+func impossibleValues(tx *gorm.DB) {
+	var refused *pgconn.PgError
+	if errors.As(tx.Error, &refused) && refused.Code == "22021" { // character_not_in_repertoire
+		tx.Error = gorm.ErrRecordNotFound
+	}
 }
 
 // withBusyTimeout gives a SQLite DSN a busy timeout when it names none. The
