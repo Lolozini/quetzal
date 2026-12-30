@@ -606,8 +606,12 @@ func renameNew(r *os.Root, from, to string) error {
 	return err
 }
 
-// renameat2 is a variable for the tests, on volumes that all know it.
-var renameat2 = unix.Renameat2
+// renameat2 and unlinkat are variables for the tests, on volumes that all know
+// the first and answer the second.
+var (
+	renameat2 = unix.Renameat2
+	unlinkat  = unix.Unlinkat
+)
 
 // renameByLink renames a to b where the volume cannot refuse to replace. A
 // second link to a file is refused when the name is taken, whoever took it, and
@@ -616,8 +620,15 @@ var renameat2 = unix.Renameat2
 func renameByLink(r *os.Root, src, dst *os.File, a, b, to string) error {
 	err := unix.Linkat(int(src.Fd()), a, int(dst.Fd()), b, 0)
 	if err == nil {
-		if err = unix.Unlinkat(int(src.Fd()), a, 0); err != nil {
-			_ = unix.Unlinkat(int(dst.Fd()), b, 0)
+		err = unlinkat(int(src.Fd()), a, 0)
+		switch {
+		case errors.Is(err, syscall.ENOENT):
+			// Gone all the same: NFS asks again when an answer is lost.
+			return nil
+		case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM), errors.Is(err, syscall.EBUSY):
+			// Refused, so the old name is still there. After any other error it
+			// may not be, and the new one may be the last: both are left.
+			_ = unlinkat(int(dst.Fd()), b, 0)
 		}
 		return err
 	}

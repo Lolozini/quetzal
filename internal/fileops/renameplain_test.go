@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -65,5 +66,60 @@ func TestRenameOnAVolumeThatKnowsOnlyThePlainOne(t *testing.T) {
 		for _, name := range []string{"b", "taken", "moved"} {
 			_ = os.RemoveAll(filepath.Join(root, name))
 		}
+	}
+}
+
+// Whatever the volume answers when the old name goes, the file keeps a name.
+func TestRenameByLinkNeverLosesTheFile(t *testing.T) {
+	was, unlink := renameat2, unlinkat
+	t.Cleanup(func() { renameat2, unlinkat = was, unlink })
+	renameat2 = func(int, string, int, string, uint) error { return unix.EINVAL }
+	for name, tc := range map[string]struct {
+		gone   bool // the old name went, whatever the answer
+		answer error
+		fails  bool
+		left   string
+	}{
+		"gone, answered as not found":   {true, unix.ENOENT, false, "b"},
+		"gone, answered as an error":    {true, unix.EIO, true, "b"},
+		"still there, refused":          {false, unix.EACCES, true, "a"},
+		"still there, an unclear error": {false, unix.EIO, true, "a b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			r, err := os.OpenRoot(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			if err := os.WriteFile(filepath.Join(root, "a"), []byte("mine"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			unlinkat = func(dir int, entry string, flags int) error {
+				if entry != "a" {
+					return unlink(dir, entry, flags)
+				}
+				if tc.gone {
+					if err := unlink(dir, entry, flags); err != nil {
+						t.Error(err)
+					}
+				}
+				return tc.answer
+			}
+			if err := RenameNew(r, "a", "b"); (err != nil) != tc.fails {
+				t.Errorf("err = %v, want one: %v", err, tc.fails)
+			}
+			entries, err := os.ReadDir(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var left []string
+			for _, e := range entries {
+				left = append(left, e.Name())
+			}
+			if got := strings.Join(left, " "); got != tc.left {
+				t.Errorf("left: %q, want %q", got, tc.left)
+			}
+		})
 	}
 }
