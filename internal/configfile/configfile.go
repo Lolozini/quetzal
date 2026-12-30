@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -22,8 +23,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 // Spec is one declared config file.
@@ -73,9 +72,9 @@ func renderOne(root string, sp Spec, getenv func(string) string) error {
 	case "ini":
 		return applyINI(full, vals)
 	case "json":
-		return applyStructured(full, vals, marshalJSON, unmarshalJSON)
+		return applyJSON(full, vals)
 	case "yaml", "yml":
-		return applyStructured(full, vals, marshalYAML, unmarshalYAML)
+		return applyYAML(full, vals)
 	case "file":
 		return applyFile(full, vals)
 	case "xml":
@@ -372,21 +371,16 @@ func parseINIKey(s string) iniKey {
 	return iniKey{section: strings.TrimSpace(parts[0]), key: strings.TrimSpace(parts[1])}
 }
 
-// ---- structured (JSON / YAML), nested dot-keys with type coercion ----
+// ---- JSON, nested dot-keys with type coercion (YAML: yaml.go) ----
 
-type (
-	marshalFn   func(map[string]any) ([]byte, error)
-	unmarshalFn func([]byte, *map[string]any) error
-)
-
-func applyStructured(path string, vals map[string]string, marshal marshalFn, unmarshal unmarshalFn) error {
+func applyJSON(path string, vals map[string]string) error {
 	cur, err := readExisting(path)
 	if err != nil {
 		return err
 	}
 	doc := map[string]any{}
 	if b := bytes.TrimSpace(bytes.TrimPrefix(cur, []byte("\xef\xbb\xbf"))); len(b) > 0 {
-		if err := unmarshal(b, &doc); err != nil {
+		if err := unmarshalJSON(b, &doc); err != nil {
 			return fmt.Errorf("parse existing configuration: %w", err)
 		}
 		if doc == nil {
@@ -394,15 +388,10 @@ func applyStructured(path string, vals map[string]string, marshal marshalFn, unm
 		}
 	}
 	// Apply in sorted key order so shorter paths don't clobber nested ones set later.
-	keys := make([]string, 0, len(vals))
-	for k := range vals {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(vals)) {
 		setNested(doc, strings.Split(k, "."), coerce(vals[k]))
 	}
-	out, err := marshal(doc)
+	out, err := marshalJSON(doc)
 	if err != nil {
 		return err
 	}
@@ -411,38 +400,16 @@ func applyStructured(path string, vals map[string]string, marshal marshalFn, unm
 
 // setNested sets value at the dotted path, creating intermediate maps. If an
 // intermediate node exists but is not a map, it is replaced.
-//
-// A YAML map with a key that is not text (a number, a boolean) is a
-// map[any]any: a key of the path names the one there that reads the same.
-func setNested(m any, path []string, value any) {
-	for i, name := range path {
-		var next any
-		var set func(any)
-		switch m := m.(type) {
-		case map[string]any:
-			next, set = m[name], func(v any) { m[name] = v }
-		case map[any]any:
-			var key any = name
-			for k := range m {
-				if fmt.Sprint(k) == name {
-					key = k
-					break
-				}
-			}
-			next, set = m[key], func(v any) { m[key] = v }
-		}
-		if i == len(path)-1 {
-			set(value)
-			return
-		}
-		switch next.(type) {
-		case map[string]any, map[any]any:
-		default:
+func setNested(m map[string]any, path []string, value any) {
+	for _, name := range path[:len(path)-1] {
+		next, ok := m[name].(map[string]any)
+		if !ok {
 			next = map[string]any{}
-			set(next)
+			m[name] = next
 		}
 		m = next
 	}
+	m[path[len(path)-1]] = value
 }
 
 // coerce turns a string into a bool/int/float when it cleanly looks like one,
@@ -483,9 +450,6 @@ func unmarshalJSON(b []byte, m *map[string]any) error {
 	}
 	return nil
 }
-
-func marshalYAML(m map[string]any) ([]byte, error)    { return yaml.Marshal(m) }
-func unmarshalYAML(b []byte, m *map[string]any) error { return yaml.Unmarshal(b, m) }
 
 // ---- file (line find/replace) ----
 

@@ -918,17 +918,18 @@ type httpErr struct {
 
 func (e *httpErr) Error() string { return e.err.Error() }
 
-// updateServerEnv re-resolves and persists the server's startup variables.
+// updateServerEnv re-resolves the server's startup variables, and returns the
+// write that saves them.
 // Unspecified known variables keep their current value, and a blank secret
 // variable is preserved (so saving the form never wipes a stored password).
-func (s *Server) updateServerEnv(r *http.Request, srv *models.Server, reqEnv map[string]string) *httpErr {
+func (s *Server) updateServerEnv(r *http.Request, srv *models.Server, reqEnv map[string]string) (serverWrite, *httpErr) {
 	tmpl, err := s.Store.GetTemplate(srv.TemplateID)
 	if err != nil {
-		return &httpErr{http.StatusInternalServerError, errors.New("could not load template")}
+		return nil, &httpErr{http.StatusInternalServerError, errors.New("could not load template")}
 	}
 	currentSecret, err := s.Store.OpenSecrets(srv.SecretEnvEnc)
 	if err != nil {
-		return &httpErr{http.StatusInternalServerError, errors.New("could not read current secrets")}
+		return nil, &httpErr{http.StatusInternalServerError, errors.New("could not read current secrets")}
 	}
 	current := map[string]string{}
 	for k, v := range srv.Env {
@@ -939,10 +940,10 @@ func (s *Server) updateServerEnv(r *http.Request, srv *models.Server, reqEnv map
 	}
 	merged, verr := resolveEnvUpdate(tmpl, current, withoutHiddenBlanks(tmpl, reqEnv, userFrom(r.Context()).HasAdminPerm(models.AdminPermServers)))
 	if verr != nil {
-		return &httpErr{http.StatusBadRequest, verr}
+		return nil, &httpErr{http.StatusBadRequest, verr}
 	}
 	if err := s.addsToStartup(userFrom(r.Context()), srv, tmpl, current, merged); err != nil {
-		return &httpErr{http.StatusForbidden, err}
+		return nil, &httpErr{http.StatusForbidden, err}
 	}
 	secretNames := map[string]bool{}
 	for _, v := range tmpl.Variables {
@@ -960,15 +961,17 @@ func (s *Server) updateServerEnv(r *http.Request, srv *models.Server, reqEnv map
 	}
 	sealed, err := s.Store.SealSecrets(secretEnv)
 	if err != nil {
-		return &httpErr{http.StatusInternalServerError, errors.New("failed to seal secrets")}
+		return nil, &httpErr{http.StatusInternalServerError, errors.New("failed to seal secrets")}
 	}
-	if err := s.Store.UpdateServerEnv(srv.ID, plainEnv, sealed); err != nil {
-		return &httpErr{http.StatusInternalServerError, err}
-	}
-	srv.Env = plainEnv
-	srv.SecretEnvEnc = sealed
-	s.audit(r, srv.ID, "server.env", "")
-	return nil
+	return func() *httpErr {
+		if err := s.Store.UpdateServerEnv(srv.ID, plainEnv, sealed); err != nil {
+			return &httpErr{http.StatusInternalServerError, err}
+		}
+		srv.Env = plainEnv
+		srv.SecretEnvEnc = sealed
+		s.audit(r, srv.ID, "server.env", "")
+		return nil
+	}, nil
 }
 
 // addsToStartup refuses values that would add arguments to a server's startup
@@ -1117,26 +1120,28 @@ func resolveEnvUpdate(tmpl *models.Template, current, reqEnv map[string]string) 
 // re-ran the install script -- downloading the game again -- to go from Java 21
 // to Java 25. The rule is the creation's: the template's list is the operator's
 // curation, and only an administrator goes off it.
-func (s *Server) updateServerImage(r *http.Request, srv *models.Server, image string) *httpErr {
+func (s *Server) updateServerImage(r *http.Request, srv *models.Server, image string) (serverWrite, *httpErr) {
 	if image == "" {
-		return &httpErr{http.StatusBadRequest, apierr.New("image_required", "image is empty")}
+		return nil, &httpErr{http.StatusBadRequest, apierr.New("image_required", "image is empty")}
 	}
 	if image == srv.Image {
-		return nil
+		return nil, nil
 	}
 	tmpl, err := s.Store.GetTemplate(srv.TemplateID)
 	if err != nil {
-		return &httpErr{http.StatusInternalServerError, errors.New("could not load template")}
+		return nil, &httpErr{http.StatusInternalServerError, errors.New("could not load template")}
 	}
 	if u := userFrom(r.Context()); u == nil || (!u.HasAdminPerm(models.AdminPermServers) && !templateOffersImage(tmpl, image)) {
-		return &httpErr{http.StatusBadRequest, apierr.New("image_not_offered", "image is not one of the template's")}
+		return nil, &httpErr{http.StatusBadRequest, apierr.New("image_not_offered", "image is not one of the template's")}
 	}
-	if err := s.Store.UpdateServerImage(srv.ID, image); err != nil {
-		return &httpErr{http.StatusInternalServerError, err}
-	}
-	s.audit(r, srv.ID, "server.image", srv.Image+" -> "+image)
-	srv.Image = image
-	return nil
+	return func() *httpErr {
+		if err := s.Store.UpdateServerImage(srv.ID, image); err != nil {
+			return &httpErr{http.StatusInternalServerError, err}
+		}
+		s.audit(r, srv.ID, "server.image", srv.Image+" -> "+image)
+		srv.Image = image
+		return nil
+	}, nil
 }
 
 // maxStartupBytes bounds a server's own startup command. Egg startups run to a
@@ -1150,50 +1155,52 @@ const maxStartupBytes = 8 << 10
 // its settings is not thereby trusted to run anything there. A command that is
 // the template's own, word for word, is stored as none, so the server goes on
 // following the template.
-func (s *Server) updateServerStartup(r *http.Request, srv *models.Server, startup string) *httpErr {
+func (s *Server) updateServerStartup(r *http.Request, srv *models.Server, startup string) (serverWrite, *httpErr) {
 	if u := userFrom(r.Context()); u == nil || !u.HasAdminPerm(models.AdminPermServers) {
-		return &httpErr{http.StatusForbidden, apierr.New("startup_admin_only", "only an administrator can change a server's startup command; its variables are edited with the server's settings")}
+		return nil, &httpErr{http.StatusForbidden, apierr.New("startup_admin_only", "only an administrator can change a server's startup command; its variables are edited with the server's settings")}
 	}
 	startup = strings.TrimSpace(strings.ReplaceAll(startup, "\r\n", "\n"))
 	if len(startup) > maxStartupBytes {
-		return &httpErr{http.StatusBadRequest, apierr.Newf("startup_too_long", apierr.Params{"max": maxStartupBytes}, "the startup command is longer than %d bytes", maxStartupBytes)}
+		return nil, &httpErr{http.StatusBadRequest, apierr.Newf("startup_too_long", apierr.Params{"max": maxStartupBytes}, "the startup command is longer than %d bytes", maxStartupBytes)}
 	}
 	if strings.ContainsRune(startup, 0) {
-		return &httpErr{http.StatusBadRequest, apierr.New("startup_invalid", "the startup command contains a NUL byte")}
+		return nil, &httpErr{http.StatusBadRequest, apierr.New("startup_invalid", "the startup command contains a NUL byte")}
 	}
 	tmpl, err := s.Store.GetTemplate(srv.TemplateID)
 	if err != nil {
-		return &httpErr{http.StatusInternalServerError, errors.New("could not load template")}
+		return nil, &httpErr{http.StatusInternalServerError, errors.New("could not load template")}
 	}
 	if startup == strings.TrimSpace(tmpl.Startup) {
 		startup = ""
 	}
 	if startup == srv.Startup {
-		return nil
+		return nil, nil
 	}
-	if err := s.Store.UpdateServerStartup(srv.ID, startup); err != nil {
-		return &httpErr{http.StatusInternalServerError, err}
-	}
-	detail := note.New("startup_from_template", "back to the template's")
-	if startup != "" {
-		text := startup
-		if len(text) > 300 {
-			text = text[:300] + "…"
+	return func() *httpErr {
+		if err := s.Store.UpdateServerStartup(srv.ID, startup); err != nil {
+			return &httpErr{http.StatusInternalServerError, err}
 		}
-		detail = note.Text(text)
-	}
-	s.auditNote(r, srv.ID, "server.startup", detail)
-	srv.Startup = startup
-	return nil
+		detail := note.New("startup_from_template", "back to the template's")
+		if startup != "" {
+			text := startup
+			if len(text) > 300 {
+				text = text[:300] + "…"
+			}
+			detail = note.Text(text)
+		}
+		s.auditNote(r, srv.ID, "server.startup", detail)
+		srv.Startup = startup
+		return nil
+	}, nil
 }
 
-// updateServerResources validates and persists new CPU/memory limits, enforcing
-// the owner's quota (admins bypass).
-func (s *Server) updateServerResources(r *http.Request, srv *models.Server, rsc models.Resources) *httpErr {
+// updateServerResources validates new CPU/memory limits, and returns the write
+// that saves them, enforcing the owner's quota (admins bypass).
+func (s *Server) updateServerResources(r *http.Request, srv *models.Server, rsc models.Resources) (serverWrite, *httpErr) {
 	// Stored as checked: a blank limit is none.
 	rsc.Memory, rsc.CPU = strings.TrimSpace(rsc.Memory), strings.TrimSpace(rsc.CPU)
 	if err := validateResources(rsc); err != nil {
-		return &httpErr{http.StatusBadRequest, err}
+		return nil, &httpErr{http.StatusBadRequest, err}
 	}
 	var withinQuota func([]models.Server) error
 	if editor := userFrom(r.Context()); !editor.HasAdminPerm(models.AdminPermServers) {
@@ -1202,36 +1209,38 @@ func (s *Server) updateServerResources(r *http.Request, srv *models.Server, rsc 
 		// server whose owner had been deleted into one with no limit at all.
 		owner, err := s.Store.GetUser(srv.OwnerID)
 		if errors.Is(err, store.ErrNotFound) {
-			return &httpErr{http.StatusConflict, apierr.New("server_without_owner", "this server has no owner; an administrator must reassign it before its resources can change")}
+			return nil, &httpErr{http.StatusConflict, apierr.New("server_without_owner", "this server has no owner; an administrator must reassign it before its resources can change")}
 		}
 		if err != nil {
-			return &httpErr{http.StatusInternalServerError, errors.New("could not load the server's owner")}
+			return nil, &httpErr{http.StatusInternalServerError, errors.New("could not load the server's owner")}
 		}
 		if withinQuota, err = resourceQuota(owner, rsc.Memory, rsc.CPU); err != nil {
-			return &httpErr{http.StatusForbidden, err}
+			return nil, &httpErr{http.StatusForbidden, err}
 		}
 		// An administrator's servers answer to no quota: what theirs may use is
 		// the limit they set, which a subuser may lower.
 		if owner.HasAdminPerm(models.AdminPermServers) && (raisesLimit(srv.Resources.Memory, rsc.Memory) || raisesLimit(srv.Resources.CPU, rsc.CPU)) {
-			return &httpErr{http.StatusForbidden, apierr.New("limits_owner_only", "only an administrator can raise or remove the memory and CPU limits of an administrator's server")}
+			return nil, &httpErr{http.StatusForbidden, apierr.New("limits_owner_only", "only an administrator can raise or remove the memory and CPU limits of an administrator's server")}
 		}
 	}
-	var err error
-	if withinQuota != nil {
-		err = s.Store.UpdateServerResourcesChecked(srv.ID, srv.OwnerID, rsc, withinQuota)
-	} else {
-		err = s.Store.UpdateServerResources(srv.ID, rsc)
-	}
-	var refused *quotaError
-	switch {
-	case errors.As(err, &refused):
-		return &httpErr{http.StatusForbidden, err}
-	case err != nil:
-		return &httpErr{http.StatusInternalServerError, err}
-	}
-	srv.Resources = rsc
-	s.audit(r, srv.ID, "server.resources", strings.TrimSpace(rsc.Memory+" "+rsc.CPU))
-	return nil
+	return func() *httpErr {
+		var err error
+		if withinQuota != nil {
+			err = s.Store.UpdateServerResourcesChecked(srv.ID, srv.OwnerID, rsc, withinQuota)
+		} else {
+			err = s.Store.UpdateServerResources(srv.ID, rsc)
+		}
+		var refused *quotaError
+		switch {
+		case errors.As(err, &refused):
+			return &httpErr{http.StatusForbidden, err}
+		case err != nil:
+			return &httpErr{http.StatusInternalServerError, err}
+		}
+		srv.Resources = rsc
+		s.audit(r, srv.ID, "server.resources", strings.TrimSpace(rsc.Memory+" "+rsc.CPU))
+		return nil
+	}, nil
 }
 
 // raisesLimit reports whether next allows more than cur, a server's current
@@ -1342,6 +1351,10 @@ func validateResources(rsc models.Resources) error {
 	return nil
 }
 
+// serverWrite is a change to a server whose request has been checked. It may
+// still be refused for what only the write can tell: a quota, a node port.
+type serverWrite func() *httpErr
+
 type updateServerRequest struct {
 	// Name, when present, renames the server. Only the displayed name changes:
 	// the slug, and with it every Kubernetes object and address, stays put.
@@ -1395,6 +1408,87 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "invalid_body", "invalid body")
 		return
 	}
+	// Everything is checked before anything is written: a request refused for one
+	// of its fields used to leave those before it changed. What a write can still
+	// refuse, the owner's quota and a node port, comes first.
+	var writes []serverWrite
+	if req.Resources != nil {
+		write, err := s.updateServerResources(r, srv, *req.Resources)
+		if err != nil {
+			writeErr(w, err.code, err.err)
+			return
+		}
+		if write != nil {
+			writes = append(writes, write)
+		}
+	}
+	// The port set and/or the exposure: recomputed together, so the pool
+	// node-port allocations stay consistent with both.
+	if req.Ports != nil || req.Expose != nil || len(req.NodePorts) > 0 {
+		portsChanged := req.Ports != nil
+		newPorts := srv.Ports
+		if portsChanged {
+			sanitized, perr := sanitizePorts(*req.Ports)
+			if perr != nil {
+				writeErr(w, http.StatusBadRequest, perr)
+				return
+			}
+			if err := checkPortCount(userFrom(r.Context()), sanitized, srv.Ports); err != nil {
+				writeErr(w, http.StatusForbidden, err)
+				return
+			}
+			newPorts = sanitized
+		}
+		expose := srv.Expose
+		if req.Expose != nil {
+			expose = patchExpose(srv.Expose, *req.Expose)
+		}
+		if err := authorizeExpose(userFrom(r.Context()), &expose, srv.Expose); err != nil {
+			writeErr(w, http.StatusForbidden, err)
+			return
+		}
+		if err := validateExpose(expose, newPorts); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		if len(req.NodePorts) > 0 {
+			if !userFrom(r.Context()).HasAdminPerm(models.AdminPermServers) {
+				writeCode(w, http.StatusForbidden, "node_ports_admin_only", "only an administrator can choose a node port")
+				return
+			}
+			if err := s.checkNodePorts(req.NodePorts, expose, newPorts); err != nil {
+				writeErr(w, http.StatusBadRequest, err)
+				return
+			}
+		}
+		writes = append(writes, func() *httpErr {
+			// The server's node port entries follow the new list in the same
+			// transaction that saves it: those of ports it no longer has go back
+			// to the pool, the others stay, so unchanged external ports keep their
+			// number -- also while the server is not published on node ports,
+			// since switching back used to give it new ones, and the address its
+			// players, a box's port forwarding and an SRV record knew all to redo.
+			// A refused request changes nothing.
+			ports, err := s.setServerNetworking(srv.ID, expose, newPorts, req.NodePorts)
+			if err != nil {
+				return &httpErr{nodePortStatus(err), err}
+			}
+			srv.Expose = expose
+			srv.Ports = ports
+			detail := fmt.Sprintf("expose=%s ports=%d", expose.ServiceType(), len(ports))
+			params := note.Params{"expose": string(expose.ServiceType()), "ports": len(ports)}
+			if len(req.NodePorts) > 0 {
+				var chosen []string
+				for _, port := range slices.Sorted(maps.Keys(req.NodePorts)) {
+					chosen = append(chosen, fmt.Sprintf("%d->%d", port, req.NodePorts[port]))
+				}
+				detail += " " + strings.Join(chosen, " ")
+				params["nodePorts"] = chosen
+			}
+			s.auditNote(r, srv.ID, "server.update", note.Newf("network_updated", params, "%s", detail))
+			return nil
+		})
+	}
 	if req.Name != nil {
 		name, err := cleanServerName(*req.Name)
 		if err != nil {
@@ -1402,12 +1496,14 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if name != srv.DisplayName {
-			if err := s.Store.UpdateServerName(srv.ID, name); err != nil {
-				writeError(w, http.StatusInternalServerError, err.Error())
-				return
-			}
-			s.audit(r, srv.ID, "server.rename", name)
-			srv.DisplayName = name
+			writes = append(writes, func() *httpErr {
+				if err := s.Store.UpdateServerName(srv.ID, name); err != nil {
+					return &httpErr{http.StatusInternalServerError, err}
+				}
+				s.audit(r, srv.ID, "server.rename", name)
+				srv.DisplayName = name
+				return nil
+			})
 		}
 	}
 	if req.Hibernation != nil {
@@ -1424,24 +1520,28 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 			now := time.Now()
 			rearm = &now
 		}
-		if err := s.Store.UpdateServerHibernation(srv.ID, *req.Hibernation, rearm); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		srv.Hibernation = *req.Hibernation
-		// The policy write wakes atomically, even if this snapshot was awake.
-		if !req.Hibernation.Enabled {
-			srv.Hibernated = false
-		}
-		s.auditNote(r, srv.ID, "server.hibernation", onOff(req.Hibernation.Enabled, "true", "false"))
+		writes = append(writes, func() *httpErr {
+			if err := s.Store.UpdateServerHibernation(srv.ID, *req.Hibernation, rearm); err != nil {
+				return &httpErr{http.StatusInternalServerError, err}
+			}
+			srv.Hibernation = *req.Hibernation
+			// The policy write wakes atomically, even if this snapshot was awake.
+			if !req.Hibernation.Enabled {
+				srv.Hibernated = false
+			}
+			s.auditNote(r, srv.ID, "server.hibernation", onOff(req.Hibernation.Enabled, "true", "false"))
+			return nil
+		})
 	}
 	if req.SFTP != nil {
-		if err := s.Store.UpdateServerSFTP(srv.ID, *req.SFTP); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		srv.SFTP = *req.SFTP
-		s.auditNote(r, srv.ID, "server.sftp", onOff(req.SFTP.Enabled, "true", "false"))
+		writes = append(writes, func() *httpErr {
+			if err := s.Store.UpdateServerSFTP(srv.ID, *req.SFTP); err != nil {
+				return &httpErr{http.StatusInternalServerError, err}
+			}
+			srv.SFTP = *req.SFTP
+			s.auditNote(r, srv.ID, "server.sftp", onOff(req.SFTP.Enabled, "true", "false"))
+			return nil
+		})
 	}
 	if req.Reaches != nil {
 		slugs, held, herr := s.checkReaches(r, srv, *req.Reaches)
@@ -1449,133 +1549,80 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, herr.code, herr.err)
 			return
 		}
-		slugs, err := s.Store.UpdateServerReaches(srv.ID, slugs, held)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		// The other server's owner is told too: its log is where they look.
-		for _, slug := range slugs {
-			if slices.Contains(srv.Reaches, slug) {
-				continue
+		writes = append(writes, func() *httpErr {
+			slugs, err := s.Store.UpdateServerReaches(srv.ID, slugs, held)
+			if err != nil {
+				return &httpErr{http.StatusInternalServerError, err}
 			}
-			if target, err := s.Store.GetServerBySlug(slug); err == nil {
-				s.auditNote(r, target.ID, "server.reaches", note.Newf("link_from_added", note.Params{"server": srv.Slug}, "now reached by %s", srv.Slug))
+			// The other server's owner is told too: its log is where they look.
+			for _, slug := range slugs {
+				if slices.Contains(srv.Reaches, slug) {
+					continue
+				}
+				if target, err := s.Store.GetServerBySlug(slug); err == nil {
+					s.auditNote(r, target.ID, "server.reaches", note.Newf("link_from_added", note.Params{"server": srv.Slug}, "now reached by %s", srv.Slug))
+				}
 			}
-		}
-		srv.Reaches = slugs
-		s.audit(r, srv.ID, "server.reaches", strings.Join(slugs, ", "))
-		// An access that ended between the check and the write did not see
-		// these links.
-		theirs := slices.DeleteFunc(slices.Clone(slugs), func(slug string) bool { return slices.Contains(held, slug) })
-		if u, err := s.resolveCurrentUser(r, false); err != nil || !s.mayReach(u, theirs) {
-			s.closeLinksFrom(r, srv)
-			if again, err := s.Store.GetServer(srv.ID); err == nil {
-				srv.Reaches = again.Reaches
+			srv.Reaches = slugs
+			s.audit(r, srv.ID, "server.reaches", strings.Join(slugs, ", "))
+			// An access that ended between the check and the write did not see
+			// these links.
+			theirs := slices.DeleteFunc(slices.Clone(slugs), func(slug string) bool { return slices.Contains(held, slug) })
+			if u, err := s.resolveCurrentUser(r, false); err != nil || !s.mayReach(u, theirs) {
+				s.closeLinksFrom(r, srv)
+				if again, err := s.Store.GetServer(srv.ID); err == nil {
+					srv.Reaches = again.Reaches
+				}
 			}
-		}
+			return nil
+		})
 	}
 	if req.EULAAccepted != nil {
-		if err := s.Store.UpdateServerEULA(srv.ID, *req.EULAAccepted); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		srv.EULAAccepted = *req.EULAAccepted
-		s.auditNote(r, srv.ID, "server.eula", onOff(*req.EULAAccepted, "true", "false"))
+		writes = append(writes, func() *httpErr {
+			if err := s.Store.UpdateServerEULA(srv.ID, *req.EULAAccepted); err != nil {
+				return &httpErr{http.StatusInternalServerError, err}
+			}
+			srv.EULAAccepted = *req.EULAAccepted
+			s.auditNote(r, srv.ID, "server.eula", onOff(*req.EULAAccepted, "true", "false"))
+			return nil
+		})
 	}
 	if req.Env != nil {
-		if err := s.updateServerEnv(r, srv, *req.Env); err != nil {
+		write, err := s.updateServerEnv(r, srv, *req.Env)
+		if err != nil {
 			writeErr(w, err.code, err.err)
 			return
 		}
-	}
-	if req.Resources != nil {
-		if err := s.updateServerResources(r, srv, *req.Resources); err != nil {
-			writeErr(w, err.code, err.err)
-			return
+		if write != nil {
+			writes = append(writes, write)
 		}
 	}
 	if req.Image != nil {
-		if err := s.updateServerImage(r, srv, strings.TrimSpace(*req.Image)); err != nil {
+		write, err := s.updateServerImage(r, srv, strings.TrimSpace(*req.Image))
+		if err != nil {
 			writeErr(w, err.code, err.err)
 			return
+		}
+		if write != nil {
+			writes = append(writes, write)
 		}
 	}
 	if req.Startup != nil {
-		if err := s.updateServerStartup(r, srv, *req.Startup); err != nil {
+		write, err := s.updateServerStartup(r, srv, *req.Startup)
+		if err != nil {
+			writeErr(w, err.code, err.err)
+			return
+		}
+		if write != nil {
+			writes = append(writes, write)
+		}
+	}
+	for _, write := range writes {
+		if err := write(); err != nil {
 			writeErr(w, err.code, err.err)
 			return
 		}
 	}
-	if req.Ports == nil && req.Expose == nil && len(req.NodePorts) == 0 {
-		writeJSON(w, http.StatusOK, s.viewOf(userFrom(r.Context()), srv)) // nothing else to change
-		return
-	}
-
-	// Networking: the port set and/or the exposure. Recompute them together so
-	// the pool node-port allocations stay consistent with both.
-	portsChanged := req.Ports != nil
-	newPorts := srv.Ports
-	if portsChanged {
-		sanitized, perr := sanitizePorts(*req.Ports)
-		if perr != nil {
-			writeErr(w, http.StatusBadRequest, perr)
-			return
-		}
-		if err := checkPortCount(userFrom(r.Context()), sanitized, srv.Ports); err != nil {
-			writeErr(w, http.StatusForbidden, err)
-			return
-		}
-		newPorts = sanitized
-	}
-	expose := srv.Expose
-	if req.Expose != nil {
-		expose = patchExpose(srv.Expose, *req.Expose)
-	}
-	if err := authorizeExpose(userFrom(r.Context()), &expose, srv.Expose); err != nil {
-		writeErr(w, http.StatusForbidden, err)
-		return
-	}
-	if err := validateExpose(expose, newPorts); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	if len(req.NodePorts) > 0 {
-		if !userFrom(r.Context()).HasAdminPerm(models.AdminPermServers) {
-			writeCode(w, http.StatusForbidden, "node_ports_admin_only", "only an administrator can choose a node port")
-			return
-		}
-		if err := s.checkNodePorts(req.NodePorts, expose, newPorts); err != nil {
-			writeErr(w, http.StatusBadRequest, err)
-			return
-		}
-	}
-
-	// The server's node port entries follow the new list in the same
-	// transaction that saves it: those of ports it no longer has go back to the
-	// pool, the others stay, so unchanged external ports keep their number --
-	// also while the server is not published on node ports, since switching
-	// back used to give it new ones, and the address its players, a box's port
-	// forwarding and an SRV record knew all to redo. A refused request changes
-	// nothing.
-	ports, err := s.setServerNetworking(srv.ID, expose, newPorts, req.NodePorts)
-	if err != nil {
-		writeErr(w, nodePortStatus(err), err)
-		return
-	}
-	srv.Expose = expose
-	srv.Ports = ports
-	detail := fmt.Sprintf("expose=%s ports=%d", expose.ServiceType(), len(ports))
-	params := note.Params{"expose": string(expose.ServiceType()), "ports": len(ports)}
-	if len(req.NodePorts) > 0 {
-		var chosen []string
-		for _, port := range slices.Sorted(maps.Keys(req.NodePorts)) {
-			chosen = append(chosen, fmt.Sprintf("%d->%d", port, req.NodePorts[port]))
-		}
-		detail += " " + strings.Join(chosen, " ")
-		params["nodePorts"] = chosen
-	}
-	s.auditNote(r, srv.ID, "server.update", note.Newf("network_updated", params, "%s", detail))
 	writeJSON(w, http.StatusOK, s.viewOf(userFrom(r.Context()), srv))
 }
 
