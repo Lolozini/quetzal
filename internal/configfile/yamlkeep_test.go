@@ -96,3 +96,25 @@ func TestYAMLKeepsAFoldedText(t *testing.T) {
 		}
 	}
 }
+
+// The comments at the top and at the end of the file, apart from any key, stay
+// too, whatever the line endings.
+func TestYAMLKeepsTheCommentsAroundTheMap(t *testing.T) {
+	for was, want := range map[string]string{
+		"# title\n# by hand\n\nport: 1\n\n# the end\n": "# title\n# by hand\n\nport: 2\n\n# the end\n",
+		"# nothing yet\n# but this\n":                  "# nothing yet\n# but this\n\nport: 2\n",
+	} {
+		for _, eol := range []string{"\n", "\r\n"} {
+			dir := t.TempDir()
+			write(t, dir, "c.yml", strings.ReplaceAll(was, "\n", eol))
+			for range 2 {
+				if err := Render(dir, []Spec{{Path: "c.yml", Parser: "yaml", Find: map[string]string{"port": "2"}}}, env(nil)); err != nil {
+					t.Fatal(err)
+				}
+				if got := read(t, dir, "c.yml"); got != want {
+					t.Errorf("%q, want %q", got, want)
+				}
+			}
+		}
+	}
+}

@@ -20,7 +20,11 @@ func applyYAML(path string, vals map[string]string) error {
 		return err
 	}
 	root := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	// The document holds the comments before and after the map.
+	doc := yaml.Node{Kind: yaml.DocumentNode}
 	if b := bytes.TrimSpace(bytes.TrimPrefix(cur, []byte("\xef\xbb\xbf"))); len(b) > 0 {
+		// yaml.v3 takes a Windows line ending in a comment for two.
+		b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
 		// Decoded first: it refuses what is not a map, a key given twice and
 		// aliases that grow without end.
 		plain := map[string]any{}
@@ -30,12 +34,13 @@ func applyYAML(path string, vals map[string]string) error {
 		if plain == nil {
 			return errors.New("existing configuration must be an object")
 		}
-		var doc yaml.Node
 		if err := yaml.Unmarshal(b, &doc); err != nil {
 			return fmt.Errorf("parse existing configuration: %w", err)
 		}
-		if doc.Kind == yaml.DocumentNode {
+		if len(doc.Content) > 0 {
 			root = withoutAliases(doc.Content[0])
+		} else if b[0] == '#' {
+			doc = yaml.Node{Kind: yaml.DocumentNode, HeadComment: string(b)}
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(vals)) {
@@ -45,7 +50,8 @@ func applyYAML(path string, vals map[string]string) error {
 		}
 		setNode(root, strings.Split(k, "."), value)
 	}
-	out, err := yaml.Marshal(root)
+	doc.Content = []*yaml.Node{root}
+	out, err := yaml.Marshal(&doc)
 	if err != nil {
 		return err
 	}
