@@ -60,6 +60,11 @@ func withoutAliases(n *yaml.Node) *yaml.Node {
 	}
 	c := *n
 	c.Anchor, c.Content = "", nil
+	if c.Style&yaml.FoldedStyle != 0 {
+		// yaml.v3 writes a folded text that has an indented line with one more
+		// blank line than it read, each time.
+		c.Style = c.Style&^yaml.FoldedStyle | yaml.LiteralStyle
+	}
 	if n.Kind != yaml.MappingNode {
 		for _, child := range n.Content {
 			c.Content = append(c.Content, withoutAliases(child))

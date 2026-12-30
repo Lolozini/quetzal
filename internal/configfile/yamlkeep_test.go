@@ -72,3 +72,27 @@ func TestYAMLFillsAnEmptyFile(t *testing.T) {
 		}
 	}
 }
+
+// A folded text keeps its value, however many times the server starts.
+func TestYAMLKeepsAFoldedText(t *testing.T) {
+	for _, mark := range []string{">", ">-", ">+"} {
+		dir := t.TempDir()
+		write(t, dir, "c.yml", "motd: "+mark+"\n  one\n    further in\n  two\n  three\n\nport: 1\n")
+		motd := func() any {
+			var doc map[string]any
+			if err := yaml.Unmarshal([]byte(read(t, dir, "c.yml")), &doc); err != nil {
+				t.Fatal(err)
+			}
+			return doc["motd"]
+		}
+		was := motd()
+		for range 3 {
+			if err := Render(dir, []Spec{{Path: "c.yml", Parser: "yaml", Find: map[string]string{"port": "2"}}}, env(nil)); err != nil {
+				t.Fatal(err)
+			}
+			if got := motd(); got != was {
+				t.Fatalf("%s: %q, want %q", mark, got, was)
+			}
+		}
+	}
+}
