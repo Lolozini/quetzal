@@ -52,3 +52,41 @@ func TestARefusedEditChangesNothing(t *testing.T) {
 		t.Errorf("a request that is accepted: %d %v, %v, %+v", status, out, err, srv)
 	}
 }
+
+// A node port someone else took is only seen as the ports are saved: the limits
+// of the same request then stay as they were too.
+func TestATakenNodePortLeavesTheLimits(t *testing.T) {
+	h, c := newUploadHarness(t)
+	if err := h.st.DB().Exec("UPDATE users SET is_admin = ? WHERE username = 'alice'", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	other := &models.Server{TemplateID: h.srv.TemplateID, Slug: "other", Namespace: "quetzal-srv-other", OwnerID: h.srv.OwnerID, Image: h.srv.Image, DesiredState: models.StateStopped, Storage: h.srv.Storage}
+	if err := h.st.CreateServer(other); err != nil {
+		t.Fatal(err)
+	}
+	ports := []models.PortSpec{{Name: "game", Port: 25565, Protocol: "TCP"}}
+	if _, err := h.s.setServerNetworking(h.st, other.ID, models.Expose{Type: models.ExposeNodePort}, ports, map[int32]int32{25565: 30005}); err != nil {
+		t.Fatal(err)
+	}
+	about := strings.TrimSuffix(h.url, "/uploads")
+	edit := func(nodePort string) (int, any, *models.Server) {
+		t.Helper()
+		status, out := send(t, c, http.MethodPatch, about, []byte(`{"name":"renamed","resources":{"memory":"512Mi","cpu":"1"},"expose":{"type":"NodePort"},"ports":[{"name":"game","port":25565,"protocol":"TCP"}],"nodePorts":{"25565":`+nodePort+`}}`), "application/json")
+		srv, err := h.st.GetServer(h.srv.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return status, out["code"], srv
+	}
+	status, code, srv := edit("30005")
+	if status != http.StatusConflict || code != "node_port_taken" {
+		t.Fatalf("a node port already taken: %d %v", status, code)
+	}
+	if srv.Resources != h.srv.Resources || srv.DisplayName != h.srv.DisplayName || srv.Expose.Type != h.srv.Expose.Type {
+		t.Errorf("refused, and yet changed: %+v %q %+v", srv.Resources, srv.DisplayName, srv.Expose)
+	}
+	status, code, srv = edit("30006")
+	if status != http.StatusOK || srv.Resources.Memory != "512Mi" || srv.DisplayName != "renamed" || len(srv.Ports) != 1 || srv.Ports[0].NodePort != 30006 {
+		t.Errorf("a free one: %d %v %+v %q %+v", status, code, srv.Resources, srv.DisplayName, srv.Ports)
+	}
+}

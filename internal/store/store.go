@@ -859,24 +859,35 @@ func (s *Store) CreateServerChecked(srv *models.Server, check func(owner *models
 
 // UpdateServerResourcesChecked is UpdateServerResources for a server whose
 // owner has a quota: check sees the owner's other servers, in the transaction
-// that writes the new limits, for the same reason as CreateServerChecked.
-func (s *Store) UpdateServerResourcesChecked(id, ownerID uint, r models.Resources, check func(others []models.Server) error) error {
-	return s.db.Transaction(func(tx *gorm.DB) error {
-		owned, err := lockOwnerServers(tx, ownerID)
-		if err != nil {
-			return err
-		}
-		others := owned[:0]
-		for _, o := range owned {
-			if o.ID != id {
-				others = append(others, o)
+// that writes the new limits, for the same reason as CreateServerChecked. with
+// does what else is to be saved with them, or not at all. Either may be nil.
+//
+// The owner's row is locked first, then the node ports with may take, then the
+// server's row: SetServerNetworking alone takes the last two in that order.
+func (s *Store) UpdateServerResourcesChecked(id, ownerID uint, r models.Resources, check func(others []models.Server) error, with func(tx *Store) error) error {
+	return s.db.Transaction(func(db *gorm.DB) error {
+		tx := &Store{db: db, key: s.key}
+		if check != nil {
+			owned, err := lockOwnerServers(db, ownerID)
+			if err != nil {
+				return err
+			}
+			others := owned[:0]
+			for _, o := range owned {
+				if o.ID != id {
+					others = append(others, o)
+				}
+			}
+			if err := check(others); err != nil {
+				return err
 			}
 		}
-		if err := check(others); err != nil {
-			return err
+		if with != nil {
+			if err := with(tx); err != nil {
+				return err
+			}
 		}
-		return tx.Model(&models.Server{}).Where("id = ?", id).
-			Select("resources").Updates(models.Server{Resources: r}).Error
+		return tx.UpdateServerResources(id, r)
 	})
 }
 

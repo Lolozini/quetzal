@@ -615,7 +615,7 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 	// NodePort exposure draws stable ports from the control-plane pool, which
 	// needs the server's ID, so allocate after the row exists.
 	if req.Expose.ServiceType() == models.ExposeNodePort {
-		allocated, err := s.setServerNetworking(srv.ID, req.Expose, srv.Ports, nil)
+		allocated, err := s.setServerNetworking(s.Store, srv.ID, req.Expose, srv.Ports, nil)
 		if err != nil {
 			_ = s.Store.DeleteServer(srv.ID) // avoid a half-configured record
 			writeErr(w, nodePortStatus(err), err)
@@ -1195,8 +1195,9 @@ func (s *Server) updateServerStartup(r *http.Request, srv *models.Server, startu
 }
 
 // updateServerResources validates new CPU/memory limits, and returns the write
-// that saves them, enforcing the owner's quota (admins bypass).
-func (s *Server) updateServerResources(r *http.Request, srv *models.Server, rsc models.Resources) (serverWrite, *httpErr) {
+// that saves them, enforcing the owner's quota (admins bypass), in one
+// transaction with what it is given, if anything.
+func (s *Server) updateServerResources(r *http.Request, srv *models.Server, rsc models.Resources) (func(with func(*store.Store) error) *httpErr, *httpErr) {
 	// Stored as checked: a blank limit is none.
 	rsc.Memory, rsc.CPU = strings.TrimSpace(rsc.Memory), strings.TrimSpace(rsc.CPU)
 	if err := validateResources(rsc); err != nil {
@@ -1223,19 +1224,14 @@ func (s *Server) updateServerResources(r *http.Request, srv *models.Server, rsc 
 			return nil, &httpErr{http.StatusForbidden, apierr.New("limits_owner_only", "only an administrator can raise or remove the memory and CPU limits of an administrator's server")}
 		}
 	}
-	return func() *httpErr {
-		var err error
-		if withinQuota != nil {
-			err = s.Store.UpdateServerResourcesChecked(srv.ID, srv.OwnerID, rsc, withinQuota)
-		} else {
-			err = s.Store.UpdateServerResources(srv.ID, rsc)
-		}
+	return func(with func(*store.Store) error) *httpErr {
+		err := s.Store.UpdateServerResourcesChecked(srv.ID, srv.OwnerID, rsc, withinQuota, with)
 		var refused *quotaError
 		switch {
 		case errors.As(err, &refused):
 			return &httpErr{http.StatusForbidden, err}
 		case err != nil:
-			return &httpErr{http.StatusInternalServerError, err}
+			return &httpErr{nodePortStatus(err), err}
 		}
 		srv.Resources = rsc
 		s.audit(r, srv.ID, "server.resources", strings.TrimSpace(rsc.Memory+" "+rsc.CPU))
@@ -1410,18 +1406,18 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 	}
 	// Everything is checked before anything is written: a request refused for one
 	// of its fields used to leave those before it changed. What a write can still
-	// refuse, the owner's quota and a node port, comes first.
+	// refuse, the owner's quota and a node port, comes first and in one go.
 	var writes []serverWrite
+	var saveLimits func(with func(*store.Store) error) *httpErr
 	if req.Resources != nil {
-		write, err := s.updateServerResources(r, srv, *req.Resources)
-		if err != nil {
+		var err *httpErr
+		if saveLimits, err = s.updateServerResources(r, srv, *req.Resources); err != nil {
 			writeErr(w, err.code, err.err)
 			return
 		}
-		if write != nil {
-			writes = append(writes, write)
-		}
 	}
+	var saveNetwork func(*store.Store) error
+	var networkSaved func()
 	// The port set and/or the exposure: recomputed together, so the pool
 	// node-port allocations stay consistent with both.
 	if req.Ports != nil || req.Expose != nil || len(req.NodePorts) > 0 {
@@ -1461,7 +1457,8 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		writes = append(writes, func() *httpErr {
+		var ports []models.PortSpec
+		saveNetwork = func(st *store.Store) (err error) {
 			// The server's node port entries follow the new list in the same
 			// transaction that saves it: those of ports it no longer has go back
 			// to the pool, the others stay, so unchanged external ports keep their
@@ -1469,10 +1466,10 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 			// since switching back used to give it new ones, and the address its
 			// players, a box's port forwarding and an SRV record knew all to redo.
 			// A refused request changes nothing.
-			ports, err := s.setServerNetworking(srv.ID, expose, newPorts, req.NodePorts)
-			if err != nil {
-				return &httpErr{nodePortStatus(err), err}
-			}
+			ports, err = s.setServerNetworking(st, srv.ID, expose, newPorts, req.NodePorts)
+			return err
+		}
+		networkSaved = func() {
 			srv.Expose = expose
 			srv.Ports = ports
 			detail := fmt.Sprintf("expose=%s ports=%d", expose.ServiceType(), len(ports))
@@ -1486,8 +1483,20 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 				params["nodePorts"] = chosen
 			}
 			s.auditNote(r, srv.ID, "server.update", note.Newf("network_updated", params, "%s", detail))
+		}
+	}
+	if saveLimits != nil {
+		writes = append(writes, func() *httpErr { return saveLimits(saveNetwork) })
+	} else if saveNetwork != nil {
+		writes = append(writes, func() *httpErr {
+			if err := saveNetwork(s.Store); err != nil {
+				return &httpErr{nodePortStatus(err), err}
+			}
 			return nil
 		})
+	}
+	if networkSaved != nil {
+		writes = append(writes, func() *httpErr { networkSaved(); return nil })
 	}
 	if req.Name != nil {
 		name, err := cleanServerName(*req.Name)
@@ -1845,8 +1854,8 @@ func (s *Server) handleReinstallServer(w http.ResponseWriter, r *http.Request) {
 // Ports sharing a number (TCP + UDP) resolve to the same pool entry, so they
 // publish the same external port -- which is the point of exposing both
 // protocols on one number. The SFTP port's entry is the reconciler's to keep.
-func (s *Server) setServerNetworking(serverID uint, expose models.Expose, ports []models.PortSpec, chosen map[int32]int32) ([]models.PortSpec, error) {
-	return s.Store.SetServerNetworking(serverID, expose, ports,
+func (s *Server) setServerNetworking(st *store.Store, serverID uint, expose models.Expose, ports []models.PortSpec, chosen map[int32]int32) ([]models.PortSpec, error) {
+	return st.SetServerNetworking(serverID, expose, ports,
 		expose.ServiceType() == models.ExposeNodePort, chosen,
 		[]string{reconciler.SFTPPortName}, s.NodePortMin, s.NodePortMax)
 }
