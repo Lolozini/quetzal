@@ -160,6 +160,14 @@ func TestE2ETransferBetweenClusters(t *testing.T) {
 	if got := shell(there, describe); got != want {
 		t.Errorf("files on the second cluster:\n%s\nwant\n%s", got, want)
 	}
+	// The server does not wait for it: the old copy goes in the passes that follow.
+	until("the old copy was never deleted from the first cluster", func(*models.Server) bool {
+		left, err := st.ListSourceCleanups()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(left) == 0
+	})
 	if !gone(here) {
 		t.Error("the server's namespace is still on the first cluster")
 	}
